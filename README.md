@@ -59,6 +59,7 @@ Run `./scripts/fetch-assets.sh --help` for options (`--skip-blender`, `--skip-da
 - [Data pipeline and system architecture](docs/architecture.md)
 - [Technology stack and reference projects](docs/technology.md)
 - [Development roadmap and milestones (M0–M5)](docs/roadmap.md)
+- [M0 extraction and baking benchmarks](docs/benchmarks.md)
 - [Meta Quest 3 physical acceptance checklist](docs/quest3-acceptance-checklist.md)
 - [Agent contribution instructions](AGENTS.md)
 

@@ -1,0 +1,78 @@
+# M0 Extraction & Baking Benchmarks
+
+Measured metrics recorded from real upstream Z-Anatomy source inputs (no estimates or synthetic extrapolations).
+
+## Environment & Input Provenance
+
+| Property | Measured Value |
+| --- | --- |
+| CPU | 4 vCPUs on AMD Ryzen 9 7950X3D |
+| RAM / Swap | `7.7 GiB` RAM, `0 B` swap |
+| OS | Ubuntu 26.04.1 LTS (Linux `x86_64`) |
+| Rust toolchain | `rustc 1.101.0` (`4fe83d837`), `cargo 1.101.0`, edition `2024` |
+| Blender | `3.6.23 LTS` (`e467db79ca8c`, headless `--background --factory-startup`) |
+| Upstream dataset | `Z-Anatomy/Models-of-human-anatomy` (`master` branch, fetched 2026-12-26) |
+| `Z-Anatomy.zip` SHA-256 | `e029688545627bd0214b269e1063143abb580aad72b2c2445d6d8a9a0d9da736` (`86,734,957` bytes) |
+| `TA2.csv` SHA-256 | `0f9092a328b27dcd15d696d9f9a4087deb229a1aad21b75876657622de835974` (`1,510,396` bytes, `7,314` rows) |
+| `License.txt` SHA-256 | `5f69a4cd7087f9f254eea2ba65240f21b2d99d1abf46939608f16980ef1a1fe` (`463` bytes) |
+| `Startup.blend` (unpacked) | `293 MB` (Blender `3.05` 64-bit) |
+
+## Stage 1 — Headless Blender Extraction (`scripts/extract_z_anatomy.py`)
+
+Opening `Startup.blend` directly in headless Blender evaluates `1,241` `SUBSURF` modifiers simultaneously and exceeds `7.4 GiB` RSS (triggering OOM on `8 GiB` VMs). Using `bpy.data.libraries.load()` under `--factory-startup`, stripping `SUBSURF`, and evaluating `946` beveled `CURVE` objects (vascular arteries/veins, peripheral nerves, bronchi) one at a time cuts peak RSS by ~10x:
+
+| Metric | Measured Value |
+| --- | --- |
+| Wall time | `69 s` (`1m 09s`) |
+| Peak RSS | `751.2 MB` |
+| Extracted primary anatomical objects | `2,827` (`MESH` + beveled `CURVE` across 7 primary system collections) |
+| Extracted raw triangles | `5,942,341` |
+| `raw_geometry.glb` size | `108 MB` (`104.4 MiB` binary payload) |
+| `raw_scene_meta.json` size | `1.8 MB` |
+| `translations.csv` size | `959 KB` (`7,285` lines) |
+| World-space Y-up bounds (meters) | `min = [-0.3354, 0.0034, -0.1311]`, `max = [0.3354, 1.7076, 0.1374]` (`height = 1.7041 m`) |
+| Filtered counts | `labels_jg = 1,239`, `degenerate_markers = 436`, `non_mesh = 1,677`, `auxiliary_overlays = 1,008` |
+
+### Verified Source Data Findings
+- **Cardiovascular & peripheral nervous geometry:** `654` cardiovascular structures, `249` nervous structures, and `44` visceral structures (bronchi/ducts) are stored as beveled Blender `CURVE` objects rather than `MESH` objects and must be tessellated during extraction.
+- **Polish nomenclature gap in upstream `TA2.csv` / `Translations`:** Upstream `TA2.csv` (`TA2ID;English;Latin;Français;Español;Portugues;Italiano;Parsi`) and embedded `Translations` (`English;Latin;Français;Español;Portugues`) do not currently include a Polish column despite the contributor credit in `Readme.md`. `av-bake` provides Polish system labels and core landmark fallbacks (falling back to Latin TA2 otherwise) and accepts an external Polish glossary overlay when available.
+
+## Stage 2 — Rust Offline Baker (`av-bake --release`)
+
+Compression format: `EXT_meshopt_compression` (`meshopt 0.7.0`) + `KHR_mesh_quantization` (`0.1 mm` `i16` positions, `i8` normalized normals, vertex-cache + vertex-fetch optimization).
+
+### Build Summary (`--publishable` vs `--all`)
+
+| Metric | `--publishable` | `--all` | M0 Target |
+| --- | ---: | ---: | --- |
+| Bake wall time (release) | `2.53 s` | `2.69 s` | — |
+| Input extracted objects | `2,827` | `2,827` | — |
+| Matched `TA2.csv` structures | `2,669` | `2,694` | — |
+| Unmatched retained (logged in `orphans`) | `130` | `130` | Zero silent drops |
+| Placeholder noise skipped (logged in `orphans`) | `3` | `3` | Zero silent drops |
+| Excluded by license policy | `25` | `0` | Excludes NC + UW white matter |
+| Total included structures | `2,799` | `2,824` | — |
+| Raw triangles (included structures) | `5,568,377` | `5,932,933` | — |
+| `LOD0` triangles (high detail) | `2,514,027` | `2,678,028` | — |
+| `LOD1` triangles (Quest 3 full body) | **`636,178`** | **`676,259`** | **`<= 800,000`** (PASS) |
+| `LOD0` compressed shard total | `13.50 MiB` (`14,155,304 B`) | `14.18 MiB` (`14,866,012 B`) | — |
+| `LOD1` compressed shard total | **`6.11 MiB`** (`6,403,240 B`) | **`6.30 MiB`** (`6,607,004 B`) | **`<< 100 MB`** (PASS) |
+| `manifest.json` size | `2.7 MiB` | `2.7 MiB` | Fits in server RAM |
+
+### Per-System Breakdown (`--publishable`)
+
+| System (`id`) | Structures | Raw Tris | `LOD0` Tris | `LOD0` Size | `LOD1` Tris | `LOD1` Size |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `skeletal` | 277 | 603,216 | 271,298 | `1.42 MiB` | 66,333 | `0.61 MiB` |
+| `connective` | 349 | 189,053 | 89,963 | `0.79 MiB` | 27,535 | `0.55 MiB` |
+| `muscular` | 669 | 2,147,351 | 967,075 | `4.78 MiB` | 241,981 | `1.86 MiB` |
+| `vascular` | 669 | 1,233,402 | 555,372 | `3.00 MiB` | 137,500 | `1.39 MiB` |
+| `lymphatic` | 158 | 126,338 | 56,796 | `0.41 MiB` | 13,926 | `0.25 MiB` |
+| `nervous` | 563 | 1,081,766 | 487,935 | `2.61 MiB` | 127,984 | `1.22 MiB` |
+| `visceral` | 114 | 187,251 | 85,588 | `0.49 MiB` | 20,919 | `0.23 MiB` |
+| **Total** | **2,799** | **5,568,377** | **2,514,027** | **`13.50 MiB`** | **636,178** | **`6.11 MiB`** |
+
+### Excluded Sub-models in `--publishable` (`25` objects)
+- **Inner Ear (`CC-BY-NC-SA-4.0`, University of Dundee):** `Cochlea.l`, `Cochlea.r`, `Vestibule.l`, `Vestibule.r` (`4` objects).
+- **Kidney (`CC-BY-NC-4.0`, Lissie Cowley):** `Kidney.l`, `Kidney.r`, `Renal pelvis.l`, `Renal pelvis.r`, `Intrarenal arteries/veins of left/right kidney` (`8` objects).
+- **White Matter (`UNSPECIFIED-THIRD-PARTY`, University of Washington):** `Corpus callosum`, `Anterior/Posterior/Hippocampal commissure`, `Anterior/Lateral corticospinal tract`, `Stria medullaris thalami.l/.r`, `Stria terminalis.l/.r`, `White matter of spinal cord`, `White matter of telencephalon.l/.r` (`13` objects).

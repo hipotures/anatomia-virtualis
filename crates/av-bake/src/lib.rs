@@ -1,35 +1,29 @@
 //! Offline anatomical asset baker (`av-bake`).
 //!
-//! Consumes the minimal headless Blender dump (`raw_geometry.glb` + `raw_scene_meta.json`)
-//! and `TA2.csv`, performs deterministic TA2 matching, license filtering (`--publishable`
-//! vs `--all`), Meshopt optimization/compression, and 2-stage explosion vector precomputation.
+//! Consumes the minimal headless Blender dump (`raw_geometry.glb`, `raw_scene_meta.json`,
+//! and optional `translations.csv`) plus `TA2.csv`, performs deterministic TA2 matching,
+//! license filtering (`--publishable` vs `--all`), bounding-box-aware Meshopt LOD
+//! simplification, `EXT_meshopt_compression` + `KHR_mesh_quantization` shard emission,
+//! and 2-stage explosion vector precomputation.
+
+pub mod attributions;
+pub mod shard;
 
 use anyhow::{Context, Result};
 use av_core::explosion::{ExplosionInput, compute_explosion_vectors};
 use av_core::license::{classify_z_anatomy_license, is_allowed_under_profile};
 use av_core::schema::{
-    AtlasManifest, AttributionRecord, BakeReport, BuildProvenance, ExcludedEntry, LicenseProfile,
-    OrphanEntry, RawSceneMeta, RegionId, SCHEMA_VERSION, StructureRecord, SystemDef,
+    AtlasManifest, BakeReport, BuildProvenance, ExcludedEntry, LicenseProfile, LodLevel,
+    OrphanEntry, RawSceneMeta, RegionId, SCHEMA_VERSION, StructureRecord, SystemBakeStats,
+    SystemDef, sha256_hex,
 };
-use av_core::terminology::{Ta2Row, fold_search_text, normalize_za_name};
-use std::collections::{BTreeMap, HashMap};
-
-/// Simple indexed triangle mesh buffer used between glTF ingestion and Meshopt processing.
-#[derive(Debug, Clone, PartialEq)]
-pub struct IndexedMesh {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub indices: Vec<u32>,
-}
-
-/// Meshopt-encoded vertex and index streams ready for `EXT_meshopt_compression` glTF shards.
-#[derive(Debug, Clone)]
-pub struct EncodedMeshStreams {
-    pub vertex_count: usize,
-    pub index_count: usize,
-    pub encoded_positions: Vec<u8>,
-    pub encoded_indices: Vec<u8>,
-}
+use av_core::terminology::{
+    Ta2Row, fold_search_text, normalize_za_name, system_slug_from_root_collection,
+};
+use shard::{IndexedMesh, ShardMeshEntry, build_system_shard_glb};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::Path;
 
 /// Extracted mesh primitive read from a raw `.glb` alongside its node name and optional `za_name`.
 #[derive(Debug, Clone, PartialEq)]
@@ -218,30 +212,28 @@ pub fn write_minimal_glb(node_name: &str, za_name: &str, mesh: &IndexedMesh) -> 
     glb.to_vec().context("failed to serialize glb bytes")
 }
 
-/// Optimize vertex cache order and encode position + index streams with `meshopt`.
-pub fn optimize_and_encode_mesh(mesh: &IndexedMesh) -> Result<EncodedMeshStreams> {
-    let vertex_count = mesh.positions.len();
-    let optimized_indices = meshopt::optimize_vertex_cache(&mesh.indices, vertex_count);
-    let encoded_positions = meshopt::encode_vertex_buffer(&mesh.positions)
-        .context("meshopt encode_vertex_buffer failed")?;
-    let encoded_indices = meshopt::encode_index_buffer(&optimized_indices, vertex_count)
-        .context("meshopt encode_index_buffer failed")?;
-    Ok(EncodedMeshStreams {
-        vertex_count,
-        index_count: optimized_indices.len(),
-        encoded_positions,
-        encoded_indices,
-    })
+/// Optional provenance inputs supplied from CLI (`--source-sha256`, `--dataset-revision`).
+#[derive(Debug, Clone, Default)]
+pub struct BakeOptions {
+    pub dataset_revision: String,
+    pub source_sha256: String,
+    pub retain_unmatched_geometry: bool,
 }
 
-/// Join extracted raw object metadata against `TA2.csv` rows, apply the selected
-/// `LicenseProfile`, compute explosion vectors, and emit both `AtlasManifest` and `BakeReport`.
+/// Join extracted raw object metadata against `TA2.csv` (and optional `translations.csv`),
+/// apply the selected `LicenseProfile`, compute 2-stage explosion vectors, and emit
+/// both `AtlasManifest` and `BakeReport`.
 ///
-/// Unmatched structures are never silently dropped; they are always recorded in `BakeReport.orphans`.
+/// Unmatched structures are never silently dropped; every unmatched object is recorded
+/// in `BakeReport.orphans`. When `retain_unmatched_geometry` is true, valid unmatched
+/// anatomical meshes are also retained in their system shard with `ta2_code: None` so
+/// 3D organs do not develop missing holes.
 pub fn build_catalog(
     raw_meta: &RawSceneMeta,
     ta2_rows: &[Ta2Row],
+    translations: &HashMap<String, (String, String)>,
     profile: LicenseProfile,
+    options: &BakeOptions,
 ) -> (AtlasManifest, BakeReport) {
     let mut ta2_lookup: HashMap<String, &Ta2Row> = HashMap::new();
     for row in ta2_rows {
@@ -254,6 +246,9 @@ pub fn build_catalog(
     let mut excluded = Vec::new();
     let mut structures = Vec::new();
     let mut system_counts: BTreeMap<String, u32> = BTreeMap::new();
+    let mut used_attributions: BTreeSet<String> = BTreeSet::new();
+    let mut matched_structures = 0usize;
+    let mut unmatched_retained = 0usize;
 
     for obj in &raw_meta.objects {
         let norm = normalize_za_name(&obj.za_name);
@@ -279,48 +274,100 @@ pub fn build_catalog(
             continue;
         }
 
-        let Some(ta2) = ta2_lookup.get(&norm.canonical_key) else {
+        let data_norm = obj.za_data_name.as_deref().map(normalize_za_name);
+        let ta2_match = ta2_lookup.get(&norm.canonical_key).copied().or_else(|| {
+            data_norm
+                .as_ref()
+                .and_then(|dn| ta2_lookup.get(&dn.canonical_key).copied())
+        });
+
+        let (ta2_code, name_en, name_la, name_pl, ta2_sys) = if let Some(ta2) = ta2_match {
+            matched_structures += 1;
+            let pl = if !ta2.name_pl.is_empty() {
+                ta2.name_pl.clone()
+            } else {
+                lookup_polish_fallback(&norm.canonical_key, translations, &ta2.name_la)
+            };
+            (
+                Some(ta2.ta2_code.clone()),
+                ta2.name_en.clone(),
+                ta2.name_la.clone(),
+                pl,
+                ta2.system_id.as_str(),
+            )
+        } else {
             orphans.push(OrphanEntry {
                 za_name: obj.za_name.clone(),
-                normalized_key: norm.canonical_key,
+                normalized_key: norm.canonical_key.clone(),
                 reason: "no matching TA2.csv Latin/English entry".to_string(),
             });
-            continue;
+            if !options.retain_unmatched_geometry || is_placeholder_noise(&norm.canonical_key) {
+                continue;
+            }
+            unmatched_retained += 1;
+            let clean_en = obj
+                .za_data_name
+                .as_deref()
+                .unwrap_or(&obj.za_name)
+                .trim()
+                .trim_matches(|c| c == '(' || c == ')' || c == '*')
+                .to_string();
+            let (tr_la, tr_pl) = translations
+                .get(&norm.canonical_key)
+                .cloned()
+                .unwrap_or_default();
+            let la = if tr_la.is_empty() {
+                clean_en.clone()
+            } else {
+                tr_la
+            };
+            let pl = if tr_pl.is_empty() {
+                lookup_polish_fallback(&norm.canonical_key, translations, &la)
+            } else {
+                tr_pl
+            };
+            (None, clean_en, la, pl, "")
         };
 
+        let system_id = resolve_system_id(
+            obj.root_system_collection.as_deref(),
+            &obj.za_collections,
+            ta2_sys,
+        );
         let centroid = [
             0.5 * (obj.bbox_min[0] + obj.bbox_max[0]),
             0.5 * (obj.bbox_min[1] + obj.bbox_max[1]),
             0.5 * (obj.bbox_min[2] + obj.bbox_max[2]),
         ];
-        let region_id = infer_region(&obj.za_collections);
+        let region_id = infer_region(&obj.za_collections, centroid);
         let region_centroid = default_region_centroid(region_id);
-        let layer_depth = infer_layer_depth(&ta2.system_id);
+        let layer_depth = infer_layer_depth(&system_id);
         let explode = compute_explosion_vectors(ExplosionInput {
-            system_id: &ta2.system_id,
+            system_id: &system_id,
             region_id,
             centroid,
             region_centroid,
             layer_depth,
         });
 
-        let batch_index = *system_counts.entry(ta2.system_id.clone()).or_insert(0);
-        *system_counts.entry(ta2.system_id.clone()).or_insert(0) += 1;
+        let batch_index = *system_counts.entry(system_id.clone()).or_insert(0);
+        *system_counts.entry(system_id.clone()).or_insert(0) += 1;
+        used_attributions.insert(license.attribution_id.to_string());
 
         let id = structures.len() as u32;
         structures.push(StructureRecord {
             id,
-            ta2_code: Some(ta2.ta2_code.clone()),
+            ta2_code,
             za_name: obj.za_name.clone(),
             laterality: norm.laterality,
-            system_id: ta2.system_id.clone(),
+            system_id: system_id.clone(),
             region_id,
             parent_id: None,
-            name_la: ta2.name_la.clone(),
-            name_pl: ta2.name_pl.clone(),
-            name_en: ta2.name_en.clone(),
+            name_la,
+            name_pl,
+            name_en,
             description: None,
-            shard_id: ta2.system_id.clone(),
+            shard_id: system_id,
             batch_index,
             bbox_min: obj.bbox_min,
             bbox_max: obj.bbox_max,
@@ -333,56 +380,302 @@ pub fn build_catalog(
         });
     }
 
+    // Resolve logical parent_id from Blender/TA2 parent_za_name where both exist in manifest.
+    let za_to_id: HashMap<String, u32> = structures
+        .iter()
+        .map(|s| (s.za_name.clone(), s.id))
+        .collect();
+    let parent_name_by_za: HashMap<&str, &str> = raw_meta
+        .objects
+        .iter()
+        .filter_map(|o| Some((o.za_name.as_str(), o.parent_za_name.as_deref()?)))
+        .collect();
+    for s in &mut structures {
+        if let Some(&parent_za) = parent_name_by_za.get(s.za_name.as_str())
+            && let Some(&pid) = za_to_id.get(parent_za)
+            && pid != s.id
+        {
+            s.parent_id = Some(pid);
+        }
+    }
+
     let systems = system_counts
         .keys()
         .enumerate()
-        .map(|(idx, slug)| SystemDef {
-            id: slug.clone(),
-            name_la: slug.clone(),
-            name_pl: slug.clone(),
-            name_en: slug.clone(),
-            default_color: default_system_color(slug).to_string(),
-            spread_slot: idx as i32,
-            shards: BTreeMap::new(),
-        })
+        .map(|(idx, slug)| build_system_def(slug, idx as i32))
         .collect();
+
+    let attributions = attributions::attributions_for_ids(&used_attributions);
+    let dataset_revision = if options.dataset_revision.is_empty() {
+        "z-anatomy-master".to_string()
+    } else {
+        options.dataset_revision.clone()
+    };
 
     let manifest = AtlasManifest {
         schema_version: SCHEMA_VERSION,
         provenance: BuildProvenance {
             dataset_name: "Z-Anatomy".to_string(),
-            dataset_revision: "unverified-bootstrap".to_string(),
+            dataset_revision,
             source_url: "https://github.com/Z-Anatomy/Models-of-human-anatomy".to_string(),
-            source_sha256: String::new(),
+            source_sha256: options.source_sha256.clone(),
             blender_version: raw_meta.blender_version.clone(),
             baker_version: env!("CARGO_PKG_VERSION").to_string(),
             license_profile: profile,
         },
         systems,
         structures,
-        attributions: vec![AttributionRecord {
-            id: "z-anatomy-bodyparts3d".to_string(),
-            title: "Z-Anatomy (derived from BodyParts3D)".to_string(),
-            license_tag: "CC-BY-SA-4.0".to_string(),
-            source_url: "https://github.com/Z-Anatomy/Models-of-human-anatomy".to_string(),
-            notes: "Open-source anatomical models derived from BodyParts3D.".to_string(),
-        }],
+        attributions,
     };
 
     let report = BakeReport {
         schema_version: SCHEMA_VERSION,
         license_profile: profile,
         input_objects: raw_meta.objects.len(),
-        matched_structures: manifest.structures.len(),
+        matched_structures,
+        unmatched_retained,
         filtered_counts,
         orphans,
         excluded,
+        system_stats: Vec::new(),
+        total_raw_triangles: 0,
+        total_lod0_triangles: 0,
+        total_lod1_triangles: 0,
+        total_lod0_bytes: 0,
+        total_lod1_bytes: 0,
     };
 
     (manifest, report)
 }
 
-fn infer_region(collections: &[String]) -> RegionId {
+/// Full offline bake: reads `raw_geometry.glb`, builds catalog, simplifies & compresses
+/// per-system `LOD0` and `LOD1` shards with `EXT_meshopt_compression` + `KHR_mesh_quantization`,
+/// and writes `manifest.json`, `build_report.json`, `ATTRIBUTIONS.md`, and `shards/*.glb`.
+pub fn bake_atlas_with_geometry(
+    raw_glb_bytes: &[u8],
+    raw_meta: &RawSceneMeta,
+    ta2_rows: &[Ta2Row],
+    translations: &HashMap<String, (String, String)>,
+    profile: LicenseProfile,
+    options: &BakeOptions,
+    out_dir: &Path,
+) -> Result<(AtlasManifest, BakeReport)> {
+    let extracted_meshes = read_glb_meshes(raw_glb_bytes)?;
+    let mut mesh_by_za: HashMap<String, IndexedMesh> =
+        HashMap::with_capacity(extracted_meshes.len());
+    for item in extracted_meshes {
+        let key = item.za_name.unwrap_or(item.node_name);
+        mesh_by_za.insert(key, item.mesh);
+    }
+
+    let (mut manifest, mut report) =
+        build_catalog(raw_meta, ta2_rows, translations, profile, options);
+    if manifest.provenance.source_sha256.is_empty() {
+        manifest.provenance.source_sha256 = sha256_hex(raw_glb_bytes);
+    }
+
+    let shards_dir = out_dir.join("shards");
+    fs::create_dir_all(&shards_dir)
+        .with_context(|| format!("failed to create {}", shards_dir.display()))?;
+
+    // Group structure indices by system_id in exact `batch_index` order.
+    let mut by_system: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, s) in manifest.structures.iter().enumerate() {
+        by_system.entry(s.system_id.clone()).or_default().push(idx);
+    }
+
+    let mut stats_list = Vec::new();
+    let mut total_raw_tris = 0u64;
+    let mut total_lod0_tris = 0u64;
+    let mut total_lod1_tris = 0u64;
+    let mut total_lod0_bytes = 0u64;
+    let mut total_lod1_bytes = 0u64;
+
+    for sys in &mut manifest.systems {
+        let Some(indices) = by_system.get(&sys.id) else {
+            continue;
+        };
+
+        let mut entries: Vec<ShardMeshEntry<'_>> = Vec::with_capacity(indices.len());
+        let mut sys_raw_tris = 0u64;
+        for &s_idx in indices {
+            let s = &manifest.structures[s_idx];
+            let mesh = mesh_by_za.get(&s.za_name).with_context(|| {
+                format!("missing geometry in raw_geometry.glb for {}", s.za_name)
+            })?;
+            sys_raw_tris += (mesh.indices.len() / 3) as u64;
+            entries.push(ShardMeshEntry {
+                structure_id: s.id,
+                batch_index: s.batch_index,
+                za_name: &s.za_name,
+                mesh,
+            });
+        }
+
+        let lod0_file = format!("shards/{}_lod0.glb", sys.id);
+        let lod1_file = format!("shards/{}_lod1.glb", sys.id);
+
+        let lod0 = build_system_shard_glb(&lod0_file, &entries, LodLevel::Lod0)?;
+        let lod1 = build_system_shard_glb(&lod1_file, &entries, LodLevel::Lod1)?;
+
+        fs::write(out_dir.join(&lod0_file), &lod0.glb_bytes)?;
+        fs::write(out_dir.join(&lod1_file), &lod1.glb_bytes)?;
+
+        total_raw_tris += sys_raw_tris;
+        total_lod0_tris += u64::from(lod0.meta.triangle_count);
+        total_lod1_tris += u64::from(lod1.meta.triangle_count);
+        total_lod0_bytes += lod0.meta.byte_size;
+        total_lod1_bytes += lod1.meta.byte_size;
+
+        stats_list.push(SystemBakeStats {
+            system_id: sys.id.clone(),
+            structure_count: entries.len(),
+            raw_triangles: sys_raw_tris,
+            lod0_triangles: u64::from(lod0.meta.triangle_count),
+            lod1_triangles: u64::from(lod1.meta.triangle_count),
+            lod0_bytes: lod0.meta.byte_size,
+            lod1_bytes: lod1.meta.byte_size,
+        });
+
+        sys.shards.insert(LodLevel::Lod0, lod0.meta);
+        sys.shards.insert(LodLevel::Lod1, lod1.meta);
+    }
+
+    report.system_stats = stats_list;
+    report.total_raw_triangles = total_raw_tris;
+    report.total_lod0_triangles = total_lod0_tris;
+    report.total_lod1_triangles = total_lod1_tris;
+    report.total_lod0_bytes = total_lod0_bytes;
+    report.total_lod1_bytes = total_lod1_bytes;
+
+    fs::write(out_dir.join("manifest.json"), manifest.to_json_pretty()?)?;
+    fs::write(
+        out_dir.join("build_report.json"),
+        serde_json::to_string_pretty(&report)?,
+    )?;
+    fs::write(
+        out_dir.join("ATTRIBUTIONS.md"),
+        attributions::render_attributions_md(&manifest.attributions, &report),
+    )?;
+
+    Ok((manifest, report))
+}
+
+fn is_placeholder_noise(key: &str) -> bool {
+    key.is_empty()
+        || key
+            .chars()
+            .all(|c| c == '?' || c == 'x' || c.is_whitespace())
+        || key.starts_with('?')
+}
+
+fn resolve_system_id(root_col: Option<&str>, collections: &[String], ta2_system: &str) -> String {
+    if let Some(rc) = root_col
+        && let Some(slug) = system_slug_from_root_collection(rc)
+    {
+        return slug.to_string();
+    }
+    if !ta2_system.is_empty() {
+        return ta2_system.to_string();
+    }
+    for col in collections {
+        if let Some(slug) = system_slug_from_root_collection(col) {
+            return slug.to_string();
+        }
+    }
+    "other".to_string()
+}
+
+fn build_system_def(slug: &str, spread_slot: i32) -> SystemDef {
+    let (la, pl, en, color) = match slug {
+        "skeletal" => (
+            "Systema skeletale",
+            "Układ kostny",
+            "Skeletal system",
+            "#d8d1be",
+        ),
+        "connective" => (
+            "Systema articulare",
+            "Układ stawowy i więzadła",
+            "Joints & ligaments",
+            "#9fb6c3",
+        ),
+        "muscular" => (
+            "Systema musculare",
+            "Układ mięśniowy",
+            "Muscular system",
+            "#a94442",
+        ),
+        "vascular" => (
+            "Systema cardiovasculare",
+            "Układ krążenia",
+            "Cardiovascular system",
+            "#c0392b",
+        ),
+        "lymphatic" => (
+            "Systema lymphoideum",
+            "Układ limfatyczny",
+            "Lymphoid organs",
+            "#6b9c6e",
+        ),
+        "nervous" => (
+            "Systema nervosum",
+            "Układ nerwowy i narządy zmysłów",
+            "Nervous system & sense organs",
+            "#e0b84c",
+        ),
+        "visceral" => (
+            "Systema viscerale",
+            "Układ trzewny",
+            "Visceral systems",
+            "#9b6b5c",
+        ),
+        _ => (slug, slug, slug, "#cccccc"),
+    };
+    SystemDef {
+        id: slug.to_string(),
+        name_la: la.to_string(),
+        name_pl: pl.to_string(),
+        name_en: en.to_string(),
+        default_color: color.to_string(),
+        spread_slot,
+        shards: BTreeMap::new(),
+    }
+}
+
+/// Starter Polish anatomical terminology fallback for core landmark structures
+/// when upstream `TA2.csv` / `translations.csv` lacks a Polish column.
+fn lookup_polish_fallback(
+    canonical_key: &str,
+    translations: &HashMap<String, (String, String)>,
+    fallback_latin: &str,
+) -> String {
+    if let Some((_, pl)) = translations.get(canonical_key)
+        && !pl.is_empty()
+    {
+        return pl.clone();
+    }
+    match canonical_key {
+        "sternum" => "Mostek".to_string(),
+        "femur" | "os femoris" => "Kość udowa".to_string(),
+        "heart" | "cor" => "Serce".to_string(),
+        "kidney" | "ren" => "Nerka".to_string(),
+        "cochlea" => "Ślimak".to_string(),
+        "frontal bone" | "os frontale" => "Kość czołowa".to_string(),
+        "mandible" | "mandibula" => "Żuchwa".to_string(),
+        "clavicle" | "clavicula" => "Obojczyk".to_string(),
+        "humerus" => "Kość ramienna".to_string(),
+        "tibia" => "Kość piszczelowa".to_string(),
+        "fibula" => "Kość strzałkowa".to_string(),
+        "liver" | "hepar" => "Wątroba".to_string(),
+        "stomach" | "gaster" => "Żołądek".to_string(),
+        "spleen" | "splen" => "Śledziona".to_string(),
+        "aorta" => "Aorta".to_string(),
+        _ => fallback_latin.to_string(),
+    }
+}
+
+fn infer_region(collections: &[String], centroid: [f32; 3]) -> RegionId {
     for col in collections {
         let folded = fold_search_text(col);
         if folded.contains("head") || folded.contains("skull") || folded.contains("cranium") {
@@ -391,7 +684,7 @@ fn infer_region(collections: &[String]) -> RegionId {
         if folded.contains("neck") {
             return RegionId::Neck;
         }
-        if folded.contains("thorax") {
+        if folded.contains("thorax") || folded.contains("heart") {
             return RegionId::Thorax;
         }
         if folded.contains("abdomen") || folded.contains("urinary") {
@@ -400,23 +693,49 @@ fn infer_region(collections: &[String]) -> RegionId {
         if folded.contains("pelvis") {
             return RegionId::Pelvis;
         }
-        if folded.contains("upper limb") {
+        if folded.contains("upper limb") || folded.contains("forearm") || folded.contains("hand") {
             return RegionId::UpperLimb;
         }
-        if folded.contains("lower limb") {
+        if folded.contains("lower limb") || folded.contains("thigh") || folded.contains("foot") {
             return RegionId::LowerLimb;
         }
     }
-    RegionId::Unspecified
+    // Geometric height fallback in standing Y-up meters (0..1.71m)
+    let y = centroid[1];
+    if y >= 1.50 {
+        RegionId::Head
+    } else if y >= 1.38 {
+        RegionId::Neck
+    } else if y >= 1.12 {
+        if centroid[0].abs() > 0.19 {
+            RegionId::UpperLimb
+        } else {
+            RegionId::Thorax
+        }
+    } else if y >= 0.96 {
+        if centroid[0].abs() > 0.20 {
+            RegionId::UpperLimb
+        } else {
+            RegionId::Abdomen
+        }
+    } else if y >= 0.80 {
+        if centroid[0].abs() > 0.21 {
+            RegionId::UpperLimb
+        } else {
+            RegionId::Pelvis
+        }
+    } else {
+        RegionId::LowerLimb
+    }
 }
 
 fn default_region_centroid(region: RegionId) -> [f32; 3] {
     match region {
         RegionId::Head => [0.0, 1.63, 0.0],
-        RegionId::Neck => [0.0, 1.48, 0.0],
+        RegionId::Neck => [0.0, 1.44, 0.0],
         RegionId::Thorax => [0.0, 1.25, 0.0],
         RegionId::Abdomen => [0.0, 1.04, 0.0],
-        RegionId::Pelvis => [0.0, 0.90, 0.0],
+        RegionId::Pelvis => [0.0, 0.88, 0.0],
         RegionId::UpperLimb => [0.0, 1.15, 0.0],
         RegionId::LowerLimb => [0.0, 0.45, 0.0],
         RegionId::Unspecified => [0.0, 0.90, 0.0],
@@ -426,23 +745,13 @@ fn default_region_centroid(region: RegionId) -> [f32; 3] {
 fn infer_layer_depth(system_id: &str) -> u8 {
     match system_id {
         "skeletal" => 0,
+        "connective" => 1,
         "nervous" => 1,
         "visceral" => 1,
         "vascular" => 2,
+        "lymphatic" => 2,
         "muscular" => 3,
         _ => 2,
-    }
-}
-
-fn default_system_color(system_id: &str) -> &'static str {
-    match system_id {
-        "skeletal" => "#d8d1be",
-        "muscular" => "#a94442",
-        "vascular" => "#c0392b",
-        "nervous" => "#e0b84c",
-        "visceral" => "#9b6b5c",
-        "connective" => "#9fb6c3",
-        _ => "#cccccc",
     }
 }
 
@@ -450,7 +759,6 @@ fn default_system_color(system_id: &str) -> &'static str {
 mod tests {
     use super::*;
     use av_core::terminology::parse_ta2_csv;
-    use std::fs;
     use std::path::PathBuf;
 
     fn fixture_path(name: &str) -> PathBuf {
@@ -469,43 +777,80 @@ mod tests {
         let raw_meta: RawSceneMeta =
             serde_json::from_str(&meta_raw).expect("parse raw_scene_meta.json");
 
-        let (pub_manifest, pub_report) =
-            build_catalog(&raw_meta, &ta2_rows, LicenseProfile::Publishable);
+        let translations = HashMap::new();
+        let opts = BakeOptions::default();
+
+        let (pub_manifest, pub_report) = build_catalog(
+            &raw_meta,
+            &ta2_rows,
+            &translations,
+            LicenseProfile::Publishable,
+            &opts,
+        );
         assert_eq!(pub_manifest.structures.len(), 4); // Sternum, Femur.l, Femur.r, Heart
         assert_eq!(pub_report.excluded.len(), 3); // Kidney (NC), Cochlea (NC-SA), Arcuate fasciculus (UW)
         assert_eq!(pub_report.orphans.len(), 1); // Mystery_ossicle.l never silently dropped
         assert_eq!(pub_report.filtered_counts.labels_jg, 3); // 2 upstream + 1 Sternum.j
 
-        let (all_manifest, all_report) = build_catalog(&raw_meta, &ta2_rows, LicenseProfile::All);
+        let (all_manifest, all_report) = build_catalog(
+            &raw_meta,
+            &ta2_rows,
+            &translations,
+            LicenseProfile::All,
+            &opts,
+        );
         assert_eq!(all_manifest.structures.len(), 7);
         assert!(all_report.excluded.is_empty());
         assert_eq!(all_report.orphans.len(), 1);
     }
 
     #[test]
-    fn glb_and_meshopt_round_trip_works_in_rust() {
+    fn compressed_meshopt_shard_glb_round_trips_and_decodes_cleanly() {
         let original = IndexedMesh {
-            positions: vec![[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]],
+            positions: vec![[0.0, 1.2, 0.08], [0.05, 1.2, 0.08], [0.0, 1.3, 0.08]],
             normals: vec![[0.0, 0.0, 1.0]; 3],
             indices: vec![0, 1, 2],
         };
-        let glb_bytes = write_minimal_glb("Sternum", "Sternum", &original).expect("write glb");
-        let extracted = read_glb_meshes(&glb_bytes).expect("read glb");
+        let raw_glb = write_minimal_glb("Sternum", "Sternum", &original).expect("write raw glb");
+        let extracted = read_glb_meshes(&raw_glb).expect("read raw glb");
         assert_eq!(extracted.len(), 1);
         assert_eq!(extracted[0].za_name.as_deref(), Some("Sternum"));
-        assert_eq!(extracted[0].mesh.positions, original.positions);
 
-        let encoded = optimize_and_encode_mesh(&extracted[0].mesh).expect("meshopt encode");
-        assert_eq!(encoded.vertex_count, 3);
-        assert_eq!(encoded.index_count, 3);
+        let built = build_system_shard_glb(
+            "shards/skeletal_lod1.glb",
+            &[ShardMeshEntry {
+                structure_id: 0,
+                batch_index: 0,
+                za_name: "Sternum",
+                mesh: &extracted[0].mesh,
+            }],
+            LodLevel::Lod1,
+        )
+        .expect("build compressed shard");
 
-        let decoded_pos: Vec<[f32; 3]> =
-            meshopt::decode_vertex_buffer(&encoded.encoded_positions, encoded.vertex_count)
-                .expect("meshopt decode vertices");
-        let decoded_idx: Vec<u32> =
-            meshopt::decode_index_buffer(&encoded.encoded_indices, encoded.index_count)
-                .expect("meshopt decode indices");
-        assert_eq!(decoded_pos, original.positions);
-        assert_eq!(decoded_idx.len(), original.indices.len());
+        assert_eq!(built.meta.triangle_count, 1);
+        assert_eq!(built.meta.vertex_count, 3);
+        assert_eq!(built.meta.sha256.len(), 64);
+
+        // Verify valid GLB header + EXT_meshopt_compression + KHR_mesh_quantization payload
+        let glb = gltf::binary::Glb::from_slice(&built.glb_bytes).expect("parse output glb");
+        let json: serde_json::Value = serde_json::from_slice(&glb.json).expect("parse shard json");
+        let used = json["extensionsUsed"].as_array().expect("extensionsUsed");
+        assert!(used.iter().any(|v| v == "EXT_meshopt_compression"));
+        assert!(used.iter().any(|v| v == "KHR_mesh_quantization"));
+
+        // Decode compressed position stream from buffer 0 and verify < 0.2mm quantization accuracy
+        let bin = glb.bin.as_deref().expect("bin chunk");
+        let ext = &json["bufferViews"][0]["extensions"]["EXT_meshopt_compression"];
+        let off = ext["byteOffset"].as_u64().unwrap() as usize;
+        let len = ext["byteLength"].as_u64().unwrap() as usize;
+        let decoded_q: Vec<[i16; 4]> =
+            meshopt::decode_vertex_buffer(&bin[off..off + len], 3).expect("decode positions");
+        for (q, orig) in decoded_q.iter().zip(&original.positions) {
+            for axis in 0..3 {
+                let meters = f32::from(q[axis]) * shard::QUANTIZATION_SCALE;
+                assert!((meters - orig[axis]).abs() < 0.0002);
+            }
+        }
     }
 }

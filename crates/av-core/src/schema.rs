@@ -25,6 +25,8 @@ pub struct FilteredCounts {
     pub labels_jg: u32,
     pub degenerate_markers: u32,
     pub non_mesh: u32,
+    #[serde(default)]
+    pub auxiliary_overlays: u32,
 }
 
 /// Raw object metadata emitted by `scripts/extract_z_anatomy.py` alongside `raw_geometry.glb`.
@@ -32,8 +34,14 @@ pub struct FilteredCounts {
 pub struct RawObjectMeta {
     pub node_name: String,
     pub za_name: String,
+    #[serde(default)]
+    pub za_data_name: Option<String>,
     pub za_collections: Vec<String>,
+    #[serde(default)]
+    pub root_system_collection: Option<String>,
     pub parent_za_name: Option<String>,
+    #[serde(default)]
+    pub object_type: Option<String>,
     pub polygon_count: u32,
     pub bbox_min: [f32; 3],
     pub bbox_max: [f32; 3],
@@ -201,6 +209,18 @@ pub struct ExcludedEntry {
     pub reason: String,
 }
 
+/// Per-system geometry metrics recorded in `build_report.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemBakeStats {
+    pub system_id: String,
+    pub structure_count: usize,
+    pub raw_triangles: u64,
+    pub lod0_triangles: u64,
+    pub lod1_triangles: u64,
+    pub lod0_bytes: u64,
+    pub lod1_bytes: u64,
+}
+
 /// Deterministic build report emitted by `av-bake` alongside `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BakeReport {
@@ -208,9 +228,16 @@ pub struct BakeReport {
     pub license_profile: LicenseProfile,
     pub input_objects: usize,
     pub matched_structures: usize,
+    pub unmatched_retained: usize,
     pub filtered_counts: FilteredCounts,
     pub orphans: Vec<OrphanEntry>,
     pub excluded: Vec<ExcludedEntry>,
+    pub system_stats: Vec<SystemBakeStats>,
+    pub total_raw_triangles: u64,
+    pub total_lod0_triangles: u64,
+    pub total_lod1_triangles: u64,
+    pub total_lod0_bytes: u64,
+    pub total_lod1_bytes: u64,
 }
 
 #[cfg(test)]
@@ -234,8 +261,8 @@ mod tests {
             structures: vec![],
             attributions: vec![],
         };
-        let raw = serde_json::to_string(&manifest).expect("serialize manifest");
-        let back: AtlasManifest = serde_json::from_str(&raw).expect("deserialize manifest");
+        let raw = manifest.to_json_pretty().expect("serialize manifest");
+        let back = AtlasManifest::from_json_str(&raw).expect("deserialize manifest");
         assert_eq!(back, manifest);
         assert_eq!(
             sha256_hex(b""),

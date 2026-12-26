@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Minimal headless Blender extractor for Z-Anatomy (.blend -> raw_geometry.glb + raw_scene_meta.json).
 
-Python is strictly limited to dumping raw geometry and Blender metadata out of
-Startup.blend. All TA2 linking, license filtering, LOD simplification, Meshopt
-compression, and explosion math live in Rust (`av-core` / `av-bake`).
+Python is strictly limited to dumping raw world-space geometry, object metadata,
+and embedded text tables out of Startup.blend using low-memory `libraries.load`.
+All TA2 linking, license filtering, LOD simplification, Meshopt compression, and
+explosion math live in Rust (`av-core` / `av-bake`).
 
 Usage:
-    blender --background path/to/Startup.blend --python scripts/extract_z_anatomy.py -- --out-dir ./assets/raw
-
-Status: M0 bootstrap skeleton; verify against real Z-Anatomy Startup.blend and
-installed Blender version (3.6 LTS vs 4.x) before finalizing export flags.
+    blender --background --factory-startup --python scripts/extract_z_anatomy.py -- \
+      --blend data/z-anatomy/unpacked/Z-Anatomy/Startup.blend --out-dir ./assets/raw
 """
 
 from __future__ import annotations
@@ -17,20 +16,35 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import resource
+import struct
 import sys
 from pathlib import Path
 
 SCHEMA_VERSION = 1
 
+PRIMARY_SYSTEM_COLLECTIONS = (
+    "1: Skeletal system",
+    "3: Joints",
+    "4: Muscular system",
+    "5: Cardiovascular system",
+    "6: Lymphoid organs",
+    "7: Nervous system & Sense organs",
+    "8: Visceral systems",
+)
+
+AUXILIARY_COLLECTIONS = (
+    "2: Muscular insertions",
+    "9: Regions of human body",
+    "Reference lines, reference planes, movements",
+)
+
 
 def parse_args() -> argparse.Namespace:
-    argv = sys.argv
-    if "--" in argv:
-        argv = argv[argv.index("--") + 1 :]
-    else:
-        argv = []
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description="Dump Z-Anatomy meshes and metadata from .blend")
-    parser.add_argument("--out-dir", required=True, help="Output directory for raw_geometry.glb and raw_scene_meta.json")
+    parser.add_argument("--blend", required=True, help="Path to Z-Anatomy Startup.blend")
+    parser.add_argument("--out-dir", required=True, help="Output directory for raw dump")
     return parser.parse_args(argv)
 
 
@@ -39,89 +53,291 @@ def is_label_object(name: str) -> bool:
     return lower.endswith(".j") or lower.endswith(".g")
 
 
-def run_blender_extract(out_dir: Path) -> None:
+def compute_world_matrix(obj, cache):
+    """Compute world matrix walking parent chain without activating full scene depsgraph."""
+    if obj.name in cache:
+        return cache[obj.name]
+    if obj.parent is None:
+        mat = obj.matrix_basis.copy()
+    else:
+        pmat = compute_world_matrix(obj.parent, cache)
+        mat = pmat @ obj.matrix_parent_inverse @ obj.matrix_basis
+    cache[obj.name] = mat
+    return mat
+
+
+def pad4(buf: bytearray, pad_byte: bytes = b"\x00") -> None:
+    rem = len(buf) % 4
+    if rem:
+        buf.extend(pad_byte * (4 - rem))
+
+
+def write_glb(out_path: Path, gltf_root: dict, bin_blob: bytearray) -> None:
+    json_bytes = bytearray(json.dumps(gltf_root, separators=(",", ":")).encode("utf-8"))
+    pad4(json_bytes, b" ")
+    pad4(bin_blob, b"\x00")
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_blob)
+    with out_path.open("wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, total_len))
+        f.write(struct.pack("<I4s", len(json_bytes), b"JSON"))
+        f.write(json_bytes)
+        f.write(struct.pack("<I4s", len(bin_blob), b"BIN\x00"))
+        f.write(bin_blob)
+
+
+def run_extract(blend_path: Path, out_dir: Path) -> None:
     import bpy  # type: ignore
-    from mathutils import Vector  # type: ignore
+    from mathutils import Matrix  # type: ignore
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Load objects, collections, and Translations table without evaluating all 1,241 SUBSURF modifiers.
+    with bpy.data.libraries.load(str(blend_path), link=False) as (df, dt):
+        dt.objects = list(df.objects)
+        dt.collections = list(df.collections)
+        dt.texts = [t for t in df.texts if t == "Translations"]
 
-    filtered = {"labels_jg": 0, "degenerate_markers": 0, "non_mesh": 0}
-    objects_meta = []
-    keep_objects = []
+    if "Translations" in bpy.data.texts:
+        (out_dir / "translations.csv").write_text(
+            bpy.data.texts["Translations"].as_string(), encoding="utf-8"
+        )
 
-    for obj in list(bpy.data.objects):
-        if obj.type != "MESH":
+    # Map every object name to all collections containing it.
+    obj_collections: dict[str, list[str]] = {}
+    for col in bpy.data.collections:
+        for ob in col.objects:
+            obj_collections.setdefault(ob.name, []).append(col.name)
+
+    # Convert Blender Z-up right-handed to glTF Y-up right-handed: (x, y, z) -> (x, z, -y)
+    zup_to_yup = Matrix(
+        (
+            (1.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, 0.0),
+            (0.0, -1.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0),
+        )
+    )
+
+    world_cache: dict[str, Matrix] = {}
+    filtered = {"labels_jg": 0, "degenerate_markers": 0, "non_mesh": 0, "auxiliary_overlays": 0}
+    objects_meta: list[dict] = []
+
+    bin_blob = bytearray()
+    buffer_views: list[dict] = []
+    accessors: list[dict] = []
+    meshes_json: list[dict] = []
+    nodes_json: list[dict] = []
+
+    scene = bpy.context.scene
+    temp_col = bpy.data.collections.new("_av_extract_tmp")
+    scene.collection.children.link(temp_col)
+
+    def extract_mesh_data(obj, world_mat: Matrix):
+        """Return evaluated (positions_f32, normals_f32, indices_u32) in glTF Y-up space."""
+        # Strip SUBSURF modifiers to avoid exponential poly/RAM blowup.
+        for mod in list(obj.modifiers):
+            if mod.type == "SUBSURF":
+                obj.modifiers.remove(mod)
+
+        needs_eval = obj.type == "CURVE" or len(obj.modifiers) > 0
+        if obj.type == "CURVE" and obj.data:
+            obj.data.resolution_u = min(obj.data.resolution_u, 6)
+            obj.data.bevel_resolution = min(obj.data.bevel_resolution, 2)
+
+        temp_mesh = None
+        if needs_eval:
+            orig_parent = obj.parent
+            orig_basis = obj.matrix_basis.copy()
+            obj.parent = None
+            obj.matrix_world = world_mat
+            temp_col.objects.link(obj)
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            eval_obj = obj.evaluated_get(depsgraph)
+            temp_mesh = bpy.data.meshes.new_from_object(eval_obj)
+            temp_col.objects.unlink(obj)
+            obj.parent = orig_parent
+            obj.matrix_basis = orig_basis
+            mesh = temp_mesh
+            xform = zup_to_yup @ world_mat
+        else:
+            mesh = obj.data.copy()
+            temp_mesh = mesh
+            xform = zup_to_yup @ world_mat
+
+        try:
+            mesh.transform(xform)
+            mesh.calc_normals()
+            mesh.calc_loop_triangles()
+            if len(mesh.loop_triangles) == 0:
+                return None
+
+            v_count = len(mesh.vertices)
+            pos_flat = [0.0] * (v_count * 3)
+            mesh.vertices.foreach_get("co", pos_flat)
+            nrm_flat = [0.0] * (v_count * 3)
+            mesh.vertices.foreach_get("normal", nrm_flat)
+
+            tri_count = len(mesh.loop_triangles)
+            idx_flat = [0] * (tri_count * 3)
+            mesh.loop_triangles.foreach_get("vertices", idx_flat)
+            return v_count, pos_flat, nrm_flat, idx_flat
+        finally:
+            if temp_mesh is not None:
+                bpy.data.meshes.remove(temp_mesh, do_unlink=True)
+
+    for obj in sorted(bpy.data.objects, key=lambda o: o.name):
+        if obj.type not in ("MESH", "CURVE"):
             filtered["non_mesh"] += 1
             continue
         if is_label_object(obj.name):
             filtered["labels_jg"] += 1
             continue
-        poly_count = len(obj.data.polygons) if obj.data else 0
-        if poly_count <= 1:
+
+        cols = sorted(set(obj_collections.get(obj.name, [])))
+        root_sys = next((c for c in PRIMARY_SYSTEM_COLLECTIONS if c in cols), None)
+        if root_sys is None:
+            if any(c in AUXILIARY_COLLECTIONS for c in cols):
+                filtered["auxiliary_overlays"] += 1
+            else:
+                filtered["non_mesh"] += 1
+            continue
+
+        if obj.type == "MESH" and (not obj.data or len(obj.data.polygons) <= 1):
+            filtered["degenerate_markers"] += 1
+            continue
+        if obj.type == "CURVE" and (
+            not obj.data
+            or (
+                obj.data.bevel_depth <= 0.0
+                and obj.data.bevel_object is None
+                and obj.data.extrude <= 0.0
+            )
+        ):
             filtered["degenerate_markers"] += 1
             continue
 
-        # Record provenance before unparenting / glTF export name normalization.
-        collections = [c.name for c in obj.users_collection]
-        parent_name = obj.parent.name if obj.parent else None
+        world_mat = compute_world_matrix(obj, world_cache)
+        extracted = extract_mesh_data(obj, world_mat)
+        if extracted is None:
+            filtered["degenerate_markers"] += 1
+            continue
 
-        # Unparent while preserving world-space transform so runtime scene graph stays flat.
-        world_matrix = obj.matrix_world.copy()
-        obj.parent = None
-        obj.matrix_world = world_matrix
+        v_count, pos_flat, nrm_flat, idx_flat = extracted
+        xs = pos_flat[0::3]
+        ys = pos_flat[1::3]
+        zs = pos_flat[2::3]
+        bbox_min = [float(min(xs)), float(min(ys)), float(min(zs))]
+        bbox_max = [float(max(xs)), float(max(ys)), float(max(zs))]
 
-        # Make shared mesh data single-user so bilateral (.l/.r) nodes stay distinct.
-        if obj.data and obj.data.users > 1:
-            obj.data = obj.data.copy()
+        pad4(bin_blob)
+        pos_off = len(bin_blob)
+        bin_blob.extend(struct.pack(f"<{len(pos_flat)}f", *pos_flat))
+        pos_len = len(bin_blob) - pos_off
 
-        obj["za_name"] = obj.name
-        obj["za_collections"] = collections
+        nrm_off = len(bin_blob)
+        bin_blob.extend(struct.pack(f"<{len(nrm_flat)}f", *nrm_flat))
+        nrm_len = len(bin_blob) - nrm_off
 
-        world_corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
-        bbox_min = [min(v[i] for v in world_corners) for i in range(3)]
-        bbox_max = [max(v[i] for v in world_corners) for i in range(3)]
+        idx_off = len(bin_blob)
+        if v_count <= 65535:
+            bin_blob.extend(struct.pack(f"<{len(idx_flat)}H", *idx_flat))
+            idx_comp = 5123  # UNSIGNED_SHORT
+        else:
+            bin_blob.extend(struct.pack(f"<{len(idx_flat)}I", *idx_flat))
+            idx_comp = 5125  # UNSIGNED_INT
+        idx_len = len(bin_blob) - idx_off
+        pad4(bin_blob)
+
+        pos_bv = len(buffer_views)
+        buffer_views.append({"buffer": 0, "byteOffset": pos_off, "byteLength": pos_len, "target": 34962})
+        nrm_bv = len(buffer_views)
+        buffer_views.append({"buffer": 0, "byteOffset": nrm_off, "byteLength": nrm_len, "target": 34962})
+        idx_bv = len(buffer_views)
+        buffer_views.append({"buffer": 0, "byteOffset": idx_off, "byteLength": idx_len, "target": 34963})
+
+        pos_acc = len(accessors)
+        accessors.append(
+            {
+                "bufferView": pos_bv,
+                "componentType": 5126,
+                "count": v_count,
+                "type": "VEC3",
+                "min": bbox_min,
+                "max": bbox_max,
+            }
+        )
+        nrm_acc = len(accessors)
+        accessors.append({"bufferView": nrm_bv, "componentType": 5126, "count": v_count, "type": "VEC3"})
+        idx_acc = len(accessors)
+        accessors.append(
+            {"bufferView": idx_bv, "componentType": idx_comp, "count": len(idx_flat), "type": "SCALAR"}
+        )
+
+        mesh_idx = len(meshes_json)
+        meshes_json.append(
+            {
+                "name": obj.name,
+                "primitives": [{"attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc}, "indices": idx_acc}],
+            }
+        )
+        za_data_name = obj.data.name if obj.data else obj.name
+        node_idx = len(nodes_json)
+        nodes_json.append(
+            {
+                "name": obj.name,
+                "mesh": mesh_idx,
+                "extras": {
+                    "za_name": obj.name,
+                    "za_data_name": za_data_name,
+                    "za_collections": cols,
+                    "root_system_collection": root_sys,
+                },
+            }
+        )
 
         objects_meta.append(
             {
                 "node_name": obj.name,
                 "za_name": obj.name,
-                "za_collections": collections,
-                "parent_za_name": parent_name,
-                "polygon_count": poly_count,
+                "za_data_name": za_data_name,
+                "za_collections": cols,
+                "root_system_collection": root_sys,
+                "parent_za_name": obj.parent.name if obj.parent else None,
+                "object_type": obj.type,
+                "polygon_count": len(idx_flat) // 3,
                 "bbox_min": [round(x, 6) for x in bbox_min],
                 "bbox_max": [round(x, 6) for x in bbox_max],
             }
         )
-        keep_objects.append(obj)
 
-    bpy.ops.object.select_all(action="DESELECT")
-    for obj in keep_objects:
-        obj.select_set(True)
-
-    glb_path = out_dir / "raw_geometry.glb"
-    bpy.ops.export_scene.gltf(
-        filepath=str(glb_path),
-        export_format="GLB",
-        use_selection=True,
-        export_extras=True,
-        export_apply=True,
-        export_yup=True,
-        export_normals=True,
-        export_texcoords=False,
-        export_materials="PLACEHOLDER",
-    )
+    gltf_root = {
+        "asset": {"version": "2.0", "generator": "anatomia-virtualis extract_z_anatomy.py"},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(len(nodes_json)))}],
+        "nodes": nodes_json,
+        "meshes": meshes_json,
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{"byteLength": len(bin_blob)}],
+    }
+    write_glb(out_dir / "raw_geometry.glb", gltf_root, bin_blob)
 
     meta_payload = {
         "schema_version": SCHEMA_VERSION,
         "blender_version": bpy.app.version_string,
-        "source_blend": os.path.basename(bpy.data.filepath) or "Startup.blend",
+        "source_blend": blend_path.name,
         "filtered_counts": filtered,
         "objects": objects_meta,
     }
-    meta_path = out_dir / "raw_scene_meta.json"
-    meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+    (out_dir / "raw_scene_meta.json").write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+
+    rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    total_tris = sum(o["polygon_count"] for o in objects_meta)
+    print(
+        f"EXTRACTED objects={len(objects_meta)} total_tris={total_tris} "
+        f"glb_mb={len(bin_blob)/1048576:.1f} filtered={filtered} max_rss_mb={rss_mb:.1f}"
+    )
 
 
 if __name__ == "__main__":
     args = parse_args()
-    run_blender_extract(Path(args.out_dir))
+    run_extract(Path(args.blend), Path(args.out_dir))
