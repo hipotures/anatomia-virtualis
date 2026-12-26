@@ -118,6 +118,8 @@ export class AnatomyScene {
     const THREE = this.THREE;
     const renderer = this.sceneEl.renderer;
     renderer.localClippingEnabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
 
     const gl = renderer.getContext();
     this.telemetry.backend = renderer.capabilities?.isWebGL2 ? "WebGL2" : "WebGL1";
@@ -148,19 +150,20 @@ export class AnatomyScene {
     const lights = new THREE.Group();
     lights.name = "studio-lights";
 
-    const hemi = new THREE.HemisphereLight(0xeef5ff, 0x1a2232, 0.85);
+    const hemi = new THREE.HemisphereLight(0xdce8f8, 0x1c1815, 0.64);
     lights.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfff6e8, 1.35);
-    key.position.set(2.2, 3.2, 3.0);
+    // Sculptural 3-point medical atlas rig: warm key, cool surgical fill, crisp back rim.
+    const key = new THREE.DirectionalLight(0xfff1de, 1.55);
+    key.position.set(2.4, 3.4, 2.9);
     lights.add(key);
 
-    const fill = new THREE.DirectionalLight(0x8bb8e8, 0.65);
-    fill.position.set(-2.6, 1.8, 1.5);
+    const fill = new THREE.DirectionalLight(0x7baad8, 0.56);
+    fill.position.set(-2.8, 1.6, 1.4);
     lights.add(fill);
 
-    const rim = new THREE.DirectionalLight(0xd8e8ff, 0.55);
-    rim.position.set(0.0, 2.4, -2.8);
+    const rim = new THREE.DirectionalLight(0xdcecff, 0.88);
+    rim.position.set(-0.3, 2.7, -3.1);
     lights.add(rim);
 
     // Subtle technical reference floor grid at y = 0 (meters); hidden in MR passthrough.
@@ -480,16 +483,27 @@ export class AnatomyScene {
     const activeClips = this.state.clipAxis === "off" ? [] : [this.clipPlane];
 
     if (!rec.solidMaterial) {
+      const matPreset = {
+        skeletal: { roughness: 0.62, metalness: 0.02 },
+        muscular: { roughness: 0.48, metalness: 0.03 },
+        vascular: { roughness: 0.30, metalness: 0.05 },
+        visceral: { roughness: 0.38, metalness: 0.03 },
+        nervous: { roughness: 0.42, metalness: 0.04 },
+        connective: { roughness: 0.50, metalness: 0.03 },
+        lymphatic: { roughness: 0.44, metalness: 0.03 },
+      }[systemId] || { roughness: 0.48, metalness: 0.04 };
+
       rec.solidMaterial = new THREE.MeshStandardMaterial({
         color: baseColor,
-        roughness: systemId === "skeletal" ? 0.58 : 0.46,
-        metalness: 0.04,
+        roughness: matPreset.roughness,
+        metalness: matPreset.metalness,
         side: THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
         clippingPlanes: activeClips,
       });
+      this._applyAnatomicalRealismShader(rec.solidMaterial, systemId);
     } else {
       rec.solidMaterial.clippingPlanes = activeClips;
     }
@@ -620,29 +634,154 @@ export class AnatomyScene {
     };
   }
 
+  /**
+   * Inject lightweight object-space procedural micro-grain (muscle fiber striations,
+   * cortical bone pore variation, organic tissue mottling) + subtle Fresnel subsurface rim
+   * directly into Three.js MeshStandardMaterial. Zero UV requirement and zero extra draw calls.
+   */
+  _applyAnatomicalRealismShader(material, systemId) {
+    const mode =
+      systemId === "muscular"
+        ? 1
+        : systemId === "skeletal"
+          ? 2
+          : systemId === "vascular"
+            ? 3
+            : systemId === "visceral"
+              ? 4
+              : 5;
+
+    material.customProgramCacheKey = () => `av-anat-pbr-v1-${mode}`;
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nvarying vec3 vAvLocalPos;"
+        )
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nvAvLocalPos = transformed;"
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+varying vec3 vAvLocalPos;
+float avHash3(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float avNoise3(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(avHash3(i + vec3(0,0,0)), avHash3(i + vec3(1,0,0)), f.x),
+        mix(avHash3(i + vec3(0,1,0)), avHash3(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(avHash3(i + vec3(0,0,1)), avHash3(i + vec3(1,0,1)), f.x),
+        mix(avHash3(i + vec3(0,1,1)), avHash3(i + vec3(1,1,1)), f.x), f.y),
+    f.z
+  );
+}`
+        )
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+{
+  vec3 avP = vAvLocalPos;
+  float avDetail = 0.0;
+  vec3 avTint = vec3(1.0);
+  ${
+    mode === 1
+      ? `
+  // Striated muscle fibers (anisotropic fine bundles along longitudinal axis)
+  float fiberA = avNoise3(vec3(avP.x * 165.0, avP.y * 28.0, avP.z * 165.0));
+  float fiberB = avNoise3(vec3(avP.x * 65.0, avP.y * 14.0, avP.z * 65.0));
+  float striation = sin(avP.x * 240.0 + avP.z * 210.0 + fiberB * 5.0) * 0.5 + 0.5;
+  avDetail = (fiberA * 0.55 + striation * 0.45) - 0.5;
+  avTint = mix(vec3(0.84, 0.72, 0.72), vec3(1.12, 0.98, 0.94), avDetail + 0.5);
+  `
+      : mode === 2
+        ? `
+  // Cortical bone mineral micro-grain & subtle aged ivory tonal warmth
+  float boneFine = avNoise3(avP * 110.0);
+  float boneMacro = avNoise3(avP * 22.0);
+  avDetail = (boneFine * 0.5 + boneMacro * 0.5) - 0.5;
+  avTint = mix(vec3(0.90, 0.87, 0.80), vec3(1.07, 1.05, 1.01), avDetail + 0.5);
+  `
+        : mode === 3
+          ? `
+  // Vascular smooth glossy tissue with subtle depth tone
+  float vN = avNoise3(avP * 55.0) - 0.5;
+  avDetail = vN * 0.6;
+  avTint = mix(vec3(0.88, 0.78, 0.78), vec3(1.08, 0.98, 0.96), vN + 0.5);
+  `
+          : mode === 4
+            ? `
+  // Visceral organic lobular mottling (liver, lungs, GI tract)
+  float orgA = avNoise3(avP * 48.0);
+  float orgB = avNoise3(avP * 135.0);
+  avDetail = (orgA * 0.65 + orgB * 0.35) - 0.5;
+  avTint = mix(vec3(0.86, 0.79, 0.76), vec3(1.10, 1.03, 0.99), avDetail + 0.5);
+  `
+            : `
+  // Fibrous connective / nervous sheen
+  float nFib = avNoise3(vec3(avP.x * 95.0, avP.y * 32.0, avP.z * 95.0)) - 0.5;
+  avDetail = nFib * 0.6;
+  avTint = mix(vec3(0.91, 0.91, 0.89), vec3(1.08, 1.07, 1.04), nFib + 0.5);
+  `
+  }
+  diffuseColor.rgb *= avTint;
+}`
+        )
+        .replace(
+          "#include <roughnessmap_fragment>",
+          `#include <roughnessmap_fragment>
+{
+  float avRVar = avNoise3(vAvLocalPos * 90.0) - 0.5;
+  roughnessFactor = clamp(roughnessFactor + avRVar * 0.14, 0.18, 0.92);
+}`
+        )
+        .replace(
+          "#include <emissivemap_fragment>",
+          `#include <emissivemap_fragment>
+{
+  // Subtle warm subsurface-like Fresnel edge glow for organic sculptural separation
+  vec3 avN = normalize(vNormal);
+  vec3 avV = normalize(vViewPosition);
+  float avRim = pow(1.0 - clamp(abs(dot(avN, avV)), 0.0, 1.0), 2.8);
+  ${
+    mode === 1 || mode === 3 || mode === 4
+      ? "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.32, 0.14, 0.10) * avRim;"
+      : "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.14, 0.14, 0.15) * avRim;"
+  }
+}`
+        );
+    };
+  }
+
   _frameDesktopForDissection(mode, factor) {
     if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
     if (mode === "assembled" || factor <= 0.01) {
       this.orbit.goalTarget.set(0, 0.88, 0);
+      this.orbit.goalPitch = 0.08;
       this.orbit.goalDistance = 2.45;
       return;
     }
     if (mode === "spread") {
       this.orbit.goalTarget.set(0, 0.9, 0);
-      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.95);
-      if (this.state.environment === "theatrum") {
-        this.orbit.goalPitch = Math.max(this.orbit.goalPitch, 0.32);
-      }
+      this.orbit.goalPitch = 0.12;
+      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.85);
       return;
     }
     if (mode === "radial") {
-      // Exploded envelope grows vertically to ~2.93 m and anteriorly to +1.10 m;
-      // pull back smoothly so head, feet, and anterior tissues stay cleanly framed.
-      this.orbit.goalTarget.set(0, 0.9, 0);
-      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.15);
-      if (this.state.environment === "theatrum") {
-        this.orbit.goalPitch = Math.max(this.orbit.goalPitch, 0.24);
-      }
+      // Lifted exploded envelope sits cleanly above y = 0 (y in [0.02, 2.75 m]);
+      // keep camera in the open front bay of the Theatrum looking straight at the burst.
+      this.orbit.goalTarget.set(0, 0.88 + factor * 0.42, 0);
+      this.orbit.goalPitch = 0.11;
+      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.05);
     }
   }
 
@@ -661,10 +800,6 @@ export class AnatomyScene {
     this.sceneEl.setAttribute("background", `color: ${bgStr}`);
     if (this.sceneEl.renderer) {
       this.sceneEl.renderer.setClearColor(bgHex, 1.0);
-    }
-    // In Theatrum mode, give a slight gallery elevation when already zoomed out.
-    if (isTheatrum && this.orbit.goalDistance > 3.2) {
-      this.orbit.goalPitch = Math.max(this.orbit.goalPitch, 0.26);
     }
   }
 
@@ -879,11 +1014,7 @@ export class AnatomyScene {
   focusStructure(structureId) {
     const s = this.structuresById.get(structureId);
     if (!s) return;
-    const rec = this.systems.get(s.system_id);
-    const sysOff = rec
-      ? computeSystemSpreadOffset(rec.def.spread_slot, this.systemOrder.length, this.state.explodeFactor)
-      : [0, 0, 0];
-    const off = computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+    const off = this.getStructureWorldOffset(structureId);
     this.orbit.goalTarget.set(
       s.centroid[0] + off[0],
       s.centroid[1] + off[1],
@@ -916,6 +1047,7 @@ export class AnatomyScene {
 
   applyDissectionState() {
     const totalSystems = this.systemOrder.length;
+    const radialLiftY = this.state.mode === "radial" ? 0.58 * this.state.explodeFactor : 0;
     for (const rec of this.systems.values()) {
       const batched = rec.batchedMesh;
       if (!batched) continue;
@@ -934,7 +1066,7 @@ export class AnatomyScene {
           sysOff,
           this.state.drilldownIds
         );
-        this._tempMatrix.makeTranslation(off[0], off[1], off[2]);
+        this._tempMatrix.makeTranslation(off[0], off[1] + radialLiftY, off[2]);
         batched.setMatrixAt(instanceId, this._tempMatrix);
       }
     }
@@ -963,13 +1095,17 @@ export class AnatomyScene {
     const sysOff = rec
       ? computeSystemSpreadOffset(rec.def.spread_slot, this.systemOrder.length, this.state.explodeFactor)
       : [0, 0, 0];
-    return computeStructureOffset(
+    const off = computeStructureOffset(
       s,
       this.state.mode,
       this.state.explodeFactor,
       sysOff,
       this.state.drilldownIds
     );
+    if (this.state.mode === "radial") {
+      return [off[0], off[1] + 0.58 * this.state.explodeFactor, off[2]];
+    }
+    return off;
   }
 
   pickWithRay(raycaster) {
@@ -1063,12 +1199,7 @@ export class AnatomyScene {
     const geo = rec?.partGeometries.get(s.id);
     if (!geo) return;
 
-    const sysOff = computeSystemSpreadOffset(
-      rec.def.spread_slot,
-      this.systemOrder.length,
-      this.state.explodeFactor
-    );
-    const off = computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+    const off = this.getStructureWorldOffset(s.id);
     const mesh = new this.THREE.Mesh(geo, this.focusOverlayMat);
     mesh.position.set(off[0], off[1], off[2]);
     mesh.renderOrder = 2;

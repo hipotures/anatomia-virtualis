@@ -99,36 +99,58 @@ export class TheatrumAnatomicum {
       })
     );
 
-    // 1. Stone checkerboard pit floor (y = -0.006 so body feet at y = 0 sit cleanly above)
-    const floorGeo = this._trackGeo(new THREE.CircleGeometry(7.6, 48));
+    // 1. Stone checkerboard pit floor (y = -0.008 so body feet at y = 0 sit cleanly above)
+    const floorGeo = this._trackGeo(new THREE.CircleGeometry(8.5, 56));
     floorGeo.rotateX(-Math.PI / 2);
     const floorMesh = new THREE.Mesh(floorGeo, matStone);
     floorMesh.position.y = -0.008;
     this.group.add(floorMesh);
 
-    // 2. Central marble dissection dais + brass perimeter inlay
-    const daisGeo = this._trackGeo(new THREE.CylinderGeometry(1.75, 1.82, 0.012, 48));
+    // 2. Central honed-gray stone dissection dais + brass perimeter inlay
+    const daisGeo = this._trackGeo(new THREE.CylinderGeometry(2.05, 2.12, 0.012, 56));
     const daisMesh = new THREE.Mesh(daisGeo, matMarble);
     daisMesh.position.y = -0.007;
     this.group.add(daisMesh);
 
-    const brassRingGeo = this._trackGeo(new THREE.TorusGeometry(1.76, 0.014, 8, 64));
+    const brassRingGeo = this._trackGeo(new THREE.TorusGeometry(2.06, 0.014, 8, 64));
     brassRingGeo.rotateX(Math.PI / 2);
     const brassRing = new THREE.Mesh(brassRingGeo, matBrass);
     brassRing.position.y = -0.001;
     this.group.add(brassRing);
 
-    // 3. Five concentric stepped wooden galleries around the central pit.
-    // Open a +/- 19 deg rear aisle at -Z (angle = PI) for the twin stairs & Archivum cabinet.
+    // 3. Five concentric stepped wooden galleries in a classic 1869 Kraków UJ horseshoe layout:
+    // - Rear +/- 18 deg aisle at -Z (for twin staircases & Archivum cabinet)
+    // - Front +/- 42 deg open entrance/viewing bay at +Z (so Desktop Explode/Spread camera
+    //   never sits behind a wooden handrail or vertical baluster!)
     const tierCount = 5;
-    const innerR = 2.65;
-    const tierDepth = 0.64;
+    const innerR = 3.45;
+    const tierDepth = 0.62;
     const tierRise = 0.42;
-    const aisleHalfRad = (19 * Math.PI) / 180;
-    // Cylinder/Ring theta in Three.js: 0 is +Z for CylinderGeometry, PI is -Z!
-    // Opening around PI: arc spans from (PI + aisleHalfRad) across 2*PI (0/+Z) to (PI - aisleHalfRad)
-    const arcStart = Math.PI + aisleHalfRad;
-    const arcLength = Math.PI * 2 - aisleHalfRad * 2;
+    const rearGapRad = (18 * Math.PI) / 180;
+    const frontGapRad = (42 * Math.PI) / 180;
+    const wingLen = Math.PI - rearGapRad - frontGapRad; // ~120 deg per symmetric wing
+
+    // Wing definitions in CylinderGeometry theta (0 = +Z, +PI/2 = +X, PI = -Z, -PI/2 = -X):
+    // Right wing (+X): [frontGapRad .. PI - rearGapRad]
+    // Left wing  (-X): [PI + rearGapRad .. 2*PI - frontGapRad]
+    const wings = [
+      {
+        cylStart: frontGapRad,
+        // RingGeometry(thetaStart, len) after rotateX(-PI/2) maps (cos t, 0, -sin t):
+        // +Z is t=-PI/2 (3*PI/2), +X is t=0, -Z is t=+PI/2, -X is t=PI.
+        ringStart: -Math.PI * 0.5 + frontGapRad,
+        // TorusGeometry(arc=wingLen) after rotateX(+PI/2) starts at +X (u=0) toward +Z (u=+PI/2).
+        // rotateY(phi) maps (cos u, sin u) -> (cos(u - phi), sin(u - phi))? Wait: rotateY(+phi) maps
+        // (x,z) -> (x cos phi + z sin phi, -x sin phi + z cos phi).
+        // Check: for right wing (+X,+Z..+X,-Z), starting at +Z-frontGap -> -Z+rearGap:
+        torusRotY: Math.PI * 0.5 - rearGapRad,
+      },
+      {
+        cylStart: Math.PI + rearGapRad,
+        ringStart: Math.PI * 0.5 + rearGapRad,
+        torusRotY: -Math.PI * 0.5 - frontGapRad,
+      },
+    ];
 
     const balusterTransforms = [];
     const postGeo = this._trackGeo(new THREE.CylinderGeometry(0.022, 0.028, 0.88, 6));
@@ -140,103 +162,91 @@ export class TheatrumAnatomicum {
       const r1 = r0 + tierDepth + 0.03;
       const yBase = t * tierRise;
       const yDeck = (t + 1) * tierRise;
-
-      // Vertical wooden riser wall (inner face of this gallery ring)
-      const riserGeo = this._trackGeo(
-        new THREE.CylinderGeometry(r0, r0, tierRise + 0.04, 48, 1, true, arcStart, arcLength)
-      );
-      const riserMesh = new THREE.Mesh(riserGeo, matWoodDark);
-      riserMesh.position.y = yBase + tierRise * 0.5;
-      // Show both inside and outside faces of open cylinder arc
-      riserMesh.material = matWoodDark;
-      this.group.add(riserMesh);
-
-      // Horizontal wooden gallery floor deck (ring sector)
-      // Note: RingGeometry lies in XY with angle 0 at +X. RotateX(-PI/2) maps +X->+X, +Y->-Z.
-      // So to leave opening at -Z (angle = +PI/2 in RingGeometry before rotateX(-PI/2)):
-      const deckGeo = this._trackGeo(
-        new THREE.RingGeometry(r0, r1, 48, 1, Math.PI * 0.5 + aisleHalfRad, arcLength)
-      );
-      deckGeo.rotateX(-Math.PI / 2);
-      const deckMesh = new THREE.Mesh(deckGeo, matWoodDark);
-      deckMesh.position.y = yDeck;
-      this.group.add(deckMesh);
-
-      // Curved continuous oak handrail & mid-rail along the inner lip of each tier
       const railR = r0 + 0.04;
       const railY = yDeck + 0.86;
-      const railGeo = this._trackGeo(
-        new THREE.TorusGeometry(railR, 0.036, 8, 56, arcLength)
-      );
-      railGeo.rotateX(Math.PI / 2);
-      // Align Torus arc gap cleanly with the -Z rear aisle (midpoint at +Z)
-      railGeo.rotateY(Math.PI * 0.5 - aisleHalfRad);
-      const railMesh = new THREE.Mesh(railGeo, matWoodTrim);
-      railMesh.position.y = railY;
-      this.group.add(railMesh);
+      const postsPerWing = 11 + t * 2;
 
-      // Sloped student writing ledge ("pulpit") along the gallery rail (0.78 m above deck)
-      const deskGeo = this._trackGeo(
-        new THREE.RingGeometry(r0 + 0.02, r0 + 0.24, 48, 1, Math.PI * 0.5 + aisleHalfRad, arcLength)
-      );
-      deskGeo.rotateX(-Math.PI / 2);
-      const deskMesh = new THREE.Mesh(deskGeo, matWoodTrim);
-      deskMesh.position.y = yDeck + 0.78;
-      this.group.add(deskMesh);
+      for (const w of wings) {
+        // Vertical wooden riser wall (inner face of this gallery wing)
+        const riserGeo = this._trackGeo(
+          new THREE.CylinderGeometry(r0, r0, tierRise + 0.04, 28, 1, true, w.cylStart, wingLen)
+        );
+        const riserMesh = new THREE.Mesh(riserGeo, matWoodDark);
+        riserMesh.position.y = yBase + tierRise * 0.5;
+        this.group.add(riserMesh);
 
-      // Continuous curved wooden lecture bench ("ława", real seat height 0.45 m above deck)
-      const benchGeo = this._trackGeo(
-        new THREE.RingGeometry(r0 + 0.28, r0 + 0.6, 48, 1, Math.PI * 0.5 + aisleHalfRad, arcLength)
-      );
-      benchGeo.rotateX(-Math.PI / 2);
-      const benchMesh = new THREE.Mesh(benchGeo, matWoodDark);
-      benchMesh.position.y = yDeck + 0.45;
-      this.group.add(benchMesh);
+        // Horizontal wooden gallery floor deck
+        const deckGeo = this._trackGeo(
+          new THREE.RingGeometry(r0, r1, 28, 1, w.ringStart, wingLen)
+        );
+        deckGeo.rotateX(-Math.PI / 2);
+        const deckMesh = new THREE.Mesh(deckGeo, matWoodDark);
+        deckMesh.position.y = yDeck;
+        this.group.add(deckMesh);
 
-      // Bench front support skirt (0.45 m tall)
-      const skirtGeo = this._trackGeo(
-        new THREE.CylinderGeometry(
-          r0 + 0.3,
-          r0 + 0.3,
-          0.44,
-          48,
-          1,
-          true,
-          arcStart,
-          arcLength
-        )
-      );
-      const skirtMesh = new THREE.Mesh(skirtGeo, matWoodTrim);
-      skirtMesh.position.y = yDeck + 0.22;
-      this.group.add(skirtMesh);
+        // Curved continuous oak handrail
+        const railGeo = this._trackGeo(new THREE.TorusGeometry(railR, 0.036, 8, 32, wingLen));
+        railGeo.rotateX(Math.PI / 2);
+        railGeo.rotateY(w.torusRotY);
+        const railMesh = new THREE.Mesh(railGeo, matWoodTrim);
+        railMesh.position.y = railY;
+        this.group.add(railMesh);
 
-      // Collect vertical wooden baluster posts for single InstancedMesh
-      const postCount = 26 + t * 5;
-      for (let i = 0; i <= postCount; i++) {
-        const theta = arcStart + (i / postCount) * arcLength;
-        const px = Math.sin(theta) * railR;
-        const pz = Math.cos(theta) * railR;
-        balusterTransforms.push({ x: px, y: yDeck + 0.43, z: pz, sy: 1.0 });
+        // Sloped student writing ledge ("pulpit", 0.78 m above deck)
+        const deskGeo = this._trackGeo(
+          new THREE.RingGeometry(r0 + 0.02, r0 + 0.24, 28, 1, w.ringStart, wingLen)
+        );
+        deskGeo.rotateX(-Math.PI / 2);
+        const deskMesh = new THREE.Mesh(deskGeo, matWoodTrim);
+        deskMesh.position.y = yDeck + 0.78;
+        this.group.add(deskMesh);
+
+        // Continuous curved wooden lecture bench ("ława", 0.45 m seat height)
+        const benchGeo = this._trackGeo(
+          new THREE.RingGeometry(r0 + 0.28, r0 + 0.6, 28, 1, w.ringStart, wingLen)
+        );
+        benchGeo.rotateX(-Math.PI / 2);
+        const benchMesh = new THREE.Mesh(benchGeo, matWoodDark);
+        benchMesh.position.y = yDeck + 0.45;
+        this.group.add(benchMesh);
+
+        // Bench front support skirt (0.45 m tall)
+        const skirtGeo = this._trackGeo(
+          new THREE.CylinderGeometry(r0 + 0.3, r0 + 0.3, 0.44, 28, 1, true, w.cylStart, wingLen)
+        );
+        const skirtMesh = new THREE.Mesh(skirtGeo, matWoodTrim);
+        skirtMesh.position.y = yDeck + 0.22;
+        this.group.add(skirtMesh);
+
+        // Collect vertical wooden baluster posts for single InstancedMesh
+        for (let i = 0; i <= postsPerWing; i++) {
+          const theta = w.cylStart + (i / postsPerWing) * wingLen;
+          const px = Math.sin(theta) * railR;
+          const pz = Math.cos(theta) * railR;
+          balusterTransforms.push({ x: px, y: yDeck + 0.43, z: pz, sy: 1.0 });
+        }
       }
     }
 
-    // Back solid outer apron behind top tier
+    // Back solid outer apron behind top tier (matching horseshoe wings)
     const outerTierR = innerR + tierCount * tierDepth;
-    const outerWallDeck = this._trackGeo(
-      new THREE.RingGeometry(outerTierR, 7.55, 48)
-    );
-    outerWallDeck.rotateX(-Math.PI / 2);
-    const outerDeckMesh = new THREE.Mesh(outerWallDeck, matWoodTrim);
-    outerDeckMesh.position.y = tierCount * tierRise;
-    this.group.add(outerDeckMesh);
+    for (const w of wings) {
+      const outerWallDeck = this._trackGeo(
+        new THREE.RingGeometry(outerTierR, 8.45, 28, 1, w.ringStart, wingLen)
+      );
+      outerWallDeck.rotateX(-Math.PI / 2);
+      const outerDeckMesh = new THREE.Mesh(outerWallDeck, matWoodTrim);
+      outerDeckMesh.position.y = tierCount * tierRise;
+      this.group.add(outerDeckMesh);
+    }
 
     // 4. Twin rear staircases flanking the central Archivum cabinet (at -Z)
     const numStairs = 10;
     for (let side of [-1, 1]) {
-      const sx = side * 1.12;
+      const sx = side * 1.15;
       for (let s = 0; s < numStairs; s++) {
         const sy = (s + 0.5) * ((tierCount * tierRise) / numStairs);
-        const sz = -(innerR + 0.12 + s * 0.28);
+        const sz = -(innerR + 0.1 + s * 0.28);
         stairStepTransforms.push({ x: sx, y: sy, z: sz });
       }
       // Stair handrail posts
@@ -245,7 +255,7 @@ export class TheatrumAnatomicum {
         balusterTransforms.push({
           x: sx - side * 0.46,
           y: frac * tierCount * tierRise + 0.45,
-          z: -(innerR + 0.15 + frac * 2.55),
+          z: -(innerR + 0.12 + frac * 2.55),
           sy: 1.0,
         });
       }
@@ -279,7 +289,7 @@ export class TheatrumAnatomicum {
 
     // 5. Rear classical ARCHIVUM INSTRUMENTORUM ANATOMICORUM cabinet + Kraków 1869 frieze
     const cabinetGroup = new THREE.Group();
-    cabinetGroup.position.set(0, 0, -5.45);
+    cabinetGroup.position.set(0, 0, -6.25);
 
     const cabBody = new THREE.Mesh(
       this._trackGeo(new THREE.BoxGeometry(2.15, 4.1, 0.58)),
@@ -320,8 +330,8 @@ export class TheatrumAnatomicum {
     this.group.add(cabinetGroup);
 
     // 6. Classical curved rotunda walls + cornice + coffered dome ceiling & skylight oculus
-    const wallR = 7.45;
-    const wallH = 6.9;
+    const wallR = 8.35;
+    const wallH = 7.1;
     const wallGeo = this._trackGeo(new THREE.CylinderGeometry(wallR, wallR, wallH, 48, 1, true));
     const wallMesh = new THREE.Mesh(wallGeo, matPlaster);
     wallMesh.position.y = wallH * 0.5;
@@ -424,8 +434,8 @@ export class TheatrumAnatomicum {
 
     // A. Anatomical Dissection Table ("stół sekcyjny", 0.85 m waist height, right of pit)
     const table = new THREE.Group();
-    table.position.set(1.88, 0, -0.42);
-    table.rotation.y = -0.26;
+    table.position.set(2.58, 0, -0.58);
+    table.rotation.y = -0.32;
 
     // Honed gray stone tabletop (1.96 m x 0.74 m x 0.055 m, top at y = 0.85 m)
     const slab = new THREE.Mesh(
@@ -486,8 +496,8 @@ export class TheatrumAnatomicum {
 
     // B. Professor's Lectern ("katedra wykładowcy", 1.12 m chest height, left of pit)
     const lectern = new THREE.Group();
-    lectern.position.set(-1.68, 0, -0.78);
-    lectern.rotation.y = 0.44;
+    lectern.position.set(-2.48, 0, -0.82);
+    lectern.rotation.y = 0.48;
 
     const lecBase = new THREE.Mesh(
       this._trackGeo(new THREE.BoxGeometry(0.62, 0.08, 0.48)),
@@ -532,10 +542,10 @@ export class TheatrumAnatomicum {
 
     // C. Four Classical Academic Oak Chairs (seat 0.46 m, backrest 0.92 m) via InstancedMesh
     const chairPlacements = [
-      { x: -2.05, z: -0.15, ry: 1.32 }, // beside lecturer's podium
-      { x: -2.02, z: 1.12, ry: 2.28 }, // front-left pit rim
-      { x: 2.02, z: 1.12, ry: -2.28 }, // front-right pit rim
-      { x: 1.72, z: -1.78, ry: -0.78 }, // rear-right near stairs
+      { x: -2.82, z: -0.05, ry: 1.42 }, // beside lecturer's podium
+      { x: -2.75, z: 1.35, ry: 2.25 }, // front-left pit rim
+      { x: 2.75, z: 1.35, ry: -2.25 }, // front-right pit rim
+      { x: 2.28, z: -2.05, ry: -0.75 }, // rear-right near stairs
     ];
 
     const seatGeo = this._trackGeo(new THREE.BoxGeometry(0.44, 0.04, 0.44));
@@ -584,7 +594,7 @@ export class TheatrumAnatomicum {
 
     // D. Tall wooden medical stool ("taboret", 0.62 m) next to the dissection table
     const stool = new THREE.Group();
-    stool.position.set(1.22, 0, -0.88);
+    stool.position.set(1.96, 0, -1.28);
     const stoolTop = new THREE.Mesh(
       this._trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.036, 16)),
       matWoodDark
