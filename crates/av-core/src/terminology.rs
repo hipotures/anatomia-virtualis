@@ -6,6 +6,60 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
+use std::sync::OnceLock;
+
+const EMBEDDED_TA2_PL_CSV: &str = include_str!("../data/ta2_pl.csv");
+
+struct PolishLexicon {
+    by_ta2: HashMap<String, String>,
+    by_en_folded: HashMap<String, String>,
+}
+
+fn polish_lexicon() -> &'static PolishLexicon {
+    static LEX: OnceLock<PolishLexicon> = OnceLock::new();
+    LEX.get_or_init(|| {
+        let mut by_ta2 = HashMap::new();
+        let mut by_en_folded = HashMap::new();
+        let mut rdr = csv::ReaderBuilder::new()
+            .has_headers(true)
+            .from_reader(EMBEDDED_TA2_PL_CSV.as_bytes());
+        for rec in rdr.records().flatten() {
+            let code = rec.get(0).unwrap_or("").trim();
+            let en = rec.get(1).unwrap_or("").trim();
+            let pl = rec.get(2).unwrap_or("").trim();
+            if pl.is_empty() {
+                continue;
+            }
+            if !code.is_empty() {
+                by_ta2
+                    .entry(code.to_string())
+                    .or_insert_with(|| pl.to_string());
+            }
+            if !en.is_empty() {
+                by_en_folded
+                    .entry(fold_search_text(en))
+                    .or_insert_with(|| pl.to_string());
+            }
+        }
+        PolishLexicon {
+            by_ta2,
+            by_en_folded,
+        }
+    })
+}
+
+/// Look up an authentic Polish anatomical name from the embedded CC0 Wikidata
+/// `TA2 -> PL` lexicon (first by exact `TA2` code, then by folded English name).
+pub fn lookup_embedded_polish(ta2_code: Option<&str>, name_en: &str) -> Option<&'static str> {
+    let lex = polish_lexicon();
+    if let Some(code) = ta2_code
+        && let Some(pl) = lex.by_ta2.get(code.trim())
+    {
+        return Some(pl.as_str());
+    }
+    let key = fold_search_text(name_en);
+    lex.by_en_folded.get(&key).map(String::as_str)
+}
 
 /// Parsed Z-Anatomy identifier components.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,5 +411,25 @@ mod tests {
         assert_eq!(fold_search_text("  Żebro  I — Łuk  "), "zebro i — luk");
         assert_eq!(fold_search_text("Ucho wewnętrzne"), "ucho wewnetrzne");
         assert_eq!(fold_search_text("Śledziona"), "sledziona");
+    }
+
+    #[test]
+    fn resolves_embedded_cc0_polish_ta2_names() {
+        assert_eq!(
+            lookup_embedded_polish(Some("1360"), "Femur"),
+            Some("Kość udowa")
+        );
+        assert_eq!(
+            lookup_embedded_polish(Some("2056"), "Frontalis muscle"),
+            Some("Brzusiec czołowy mięśnia potyliczno-czołowego")
+        );
+        assert_eq!(
+            lookup_embedded_polish(Some("2357"), "Rectus abdominis muscle"),
+            Some("Mięsień prosty brzucha")
+        );
+        assert_eq!(
+            lookup_embedded_polish(Some("2689"), "Fascia lata"),
+            Some("Powięź szeroka")
+        );
     }
 }

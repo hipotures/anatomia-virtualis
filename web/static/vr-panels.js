@@ -5,6 +5,7 @@
 // - Roll-free observer-facing orientation helper.
 // - On-panel A-Z VR search keyboard (LA/PL/EN) with zero desktop keyboard required.
 
+import { bodyPresetLabel } from "./i18n.js";
 import {
   FRAME_BUDGET_72HZ_MS,
   QUALITY_PROFILES,
@@ -440,7 +441,7 @@ export class VrPanelRig {
     // Regional Presets strip at bottom
     const ry = p.ph - 62;
     const presets = [
-      { id: "body", label: "Body", preset: null },
+      { id: "body", label: bodyPresetLabel(m.getLang()), preset: null },
       ...m.getRegions().slice(0, 5).map((r) => ({ id: r.id, label: m.formatName(r), preset: r })),
     ];
     const pwBtn = Math.floor((p.pw - 40 - 6 * (presets.length - 1)) / presets.length);
@@ -624,10 +625,10 @@ export class VrPanelRig {
       drawText(c, "TOUCH PLUS SHORTCUTS", 20, 444, { size: 15, font: MONO, color: "#38bdf8" });
       const help = [
         "L-Stick: Smooth Move     R-Stick: ±30° Snap / Elev",
+        "Stick Click: Cycle LA/PL/EN Nomenclature",
         "L-Grip: Grab Body        Both Grips: 2-Hand Scale",
         "Both Triggers (open):    2-Hand Radial Explode",
-        "A: Recenter Panels       B: Toggle Explode",
-        "X: Visual Mode Cycle     Y: UI Visibility Cycle",
+        "A: Recenter · B: Explode · X: Visual · Y: UI",
       ];
       help.forEach((line, i) => {
         drawText(c, line, 20, 478 + i * 32, { size: 17, font: MONO, color: "#94a3b8" });

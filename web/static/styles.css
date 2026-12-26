@@ -42,8 +42,37 @@ a-scene {
   overflow-y: auto;
 }
 
-.av-panel--left.is-collapsed #panel-body {
+.av-panel--left.is-collapsed #panel-body,
+.av-panel--left.is-collapsed .av-panel__foot {
   display: none;
+}
+
+.av-panel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.av-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 7, 13, 0.68);
+  backdrop-filter: blur(4px);
+}
+
+.av-modal-backdrop[hidden] {
+  display: none;
+}
+
+.av-modal {
+  width: min(390px, calc(100vw - 24px));
 }
 
 .av-panel--right {

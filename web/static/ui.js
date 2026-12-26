@@ -1,10 +1,17 @@
 // Desktop UI controller built on The Mechanics design grammar.
+// Keeps UI/menu language (`uiLang`) cleanly separated from anatomical nomenclature (`lang`).
+
+import { bodyPresetLabel, tUi } from "./i18n.js";
 
 export class AtlasUI {
   constructor(handlers) {
     this.handlers = handlers;
-    this.lang = "en"; // "la" | "pl" | "en"
+    this.lang = "en"; // anatomical nomenclature: "la" | "pl" | "en"
+    this.uiLang = "en"; // interface menu language: "en" | "pl"
     this._searchTimer = null;
+    this._lastBuild = null;
+    this._lastSseStatus = "disconnected";
+    this._lastSseCode = "";
 
     this.els = {
       controlPanel: document.getElementById("control-panel"),
@@ -45,12 +52,24 @@ export class AtlasUI {
       btnSsePushPin: document.getElementById("btn-sse-push-pin"),
       btnSseSyncExplode: document.getElementById("btn-sse-sync-explode"),
       btnSseClear: document.getElementById("btn-sse-clear"),
+      btnSettings: document.getElementById("btn-settings"),
+      settingsBackdrop: document.getElementById("settings-backdrop"),
+      btnSettingsClose: document.getElementById("btn-settings-close"),
+      uiLangButtons: document.querySelectorAll("[data-ui-lang]"),
+      prefAnatButtons: document.querySelectorAll("[data-pref-anat]"),
+      prefEnvButtons: document.querySelectorAll("[data-pref-env]"),
+      prefLodButtons: document.querySelectorAll("[data-pref-lod]"),
+      btnPrefsReset: document.getElementById("btn-prefs-reset"),
       hoverPill: document.getElementById("hover-pill"),
     };
 
     this._systemRows = new Map();
     this._debugShardRows = new Map();
     this._bindEvents();
+  }
+
+  t(key) {
+    return tUi(this.uiLang, key);
   }
 
   _bindEvents() {
@@ -64,18 +83,67 @@ export class AtlasUI {
 
     this.els.btnTogglePanel?.addEventListener("click", () => {
       const collapsed = this.els.controlPanel.classList.toggle("is-collapsed");
-      this.els.btnTogglePanel.textContent = collapsed ? "Show" : "Hide";
+      this.els.btnTogglePanel.textContent = collapsed ? this.t("btnShow") : this.t("btnHide");
     });
 
     for (const btn of this.els.langButtons) {
       btn.addEventListener("click", () => {
-        this.lang = btn.dataset.lang;
-        for (const b of this.els.langButtons) {
-          b.classList.toggle("tm-btn--primary", b === btn);
-        }
+        this.setAnatLang(btn.dataset.lang);
         this.handlers.onLanguageChange?.(this.lang);
       });
     }
+
+    // Settings gear modal bindings
+    this.els.btnSettings?.addEventListener("click", () => {
+      if (this.els.settingsBackdrop) this.els.settingsBackdrop.hidden = false;
+    });
+    this.els.btnSettingsClose?.addEventListener("click", () => {
+      if (this.els.settingsBackdrop) this.els.settingsBackdrop.hidden = true;
+    });
+    this.els.settingsBackdrop?.addEventListener("click", (e) => {
+      if (e.target === this.els.settingsBackdrop) {
+        this.els.settingsBackdrop.hidden = true;
+      }
+    });
+
+    for (const btn of this.els.uiLangButtons) {
+      btn.addEventListener("click", () => {
+        this.setUiLang(btn.dataset.uiLang);
+        this.handlers.onUiLangChange?.(this.uiLang);
+      });
+    }
+    for (const btn of this.els.prefAnatButtons) {
+      btn.addEventListener("click", () => {
+        this.setAnatLang(btn.dataset.prefAnat);
+        this.handlers.onLanguageChange?.(this.lang);
+      });
+    }
+    for (const btn of this.els.prefEnvButtons) {
+      btn.addEventListener("click", () => {
+        this.handlers.onSelectEnvironment?.(btn.dataset.prefEnv);
+      });
+    }
+    for (const btn of this.els.prefLodButtons) {
+      btn.addEventListener("click", () => {
+        this.setLodState(btn.dataset.prefLod);
+        this.handlers.onLodChange?.(btn.dataset.prefLod);
+      });
+    }
+    this.els.btnPrefsReset?.addEventListener("click", () => {
+      this.handlers.onResetPrefs?.();
+    });
+
+    // Global desktop shortcuts: `L` cycles anatomical nomenclature LA -> PL -> EN; `Escape` closes Settings
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.els.settingsBackdrop && !this.els.settingsBackdrop.hidden) {
+        this.els.settingsBackdrop.hidden = true;
+        return;
+      }
+      if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+      if ((e.key === "l" || e.key === "L") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.handlers.onCycleAnatLang?.();
+      }
+    });
 
     this.els.searchInput?.addEventListener("input", () => {
       clearTimeout(this._searchTimer);
@@ -182,9 +250,62 @@ export class AtlasUI {
     return record.name_en || record.name_la;
   }
 
+  setAnatLang(lang) {
+    this.lang = lang;
+    for (const b of this.els.langButtons) {
+      b.classList.toggle("tm-btn--primary", b.dataset.lang === lang);
+    }
+    for (const b of this.els.prefAnatButtons) {
+      b.classList.toggle("tm-btn--primary", b.dataset.prefAnat === lang);
+    }
+  }
+
+  setUiLang(uiLang) {
+    this.uiLang = uiLang === "pl" ? "pl" : "en";
+    document.documentElement.lang = this.uiLang;
+    for (const b of this.els.uiLangButtons) {
+      b.classList.toggle("tm-btn--primary", b.dataset.uiLang === this.uiLang);
+    }
+    this.applyUiTranslations();
+  }
+
+  setLodState(lod) {
+    for (const b of this.els.lodButtons) {
+      b.classList.toggle("tm-btn--primary", b.dataset.lod === lod);
+    }
+    for (const b of this.els.prefLodButtons) {
+      b.classList.toggle("tm-btn--primary", b.dataset.prefLod === lod);
+    }
+  }
+
+  applyUiTranslations() {
+    for (const el of document.querySelectorAll("[data-i18n]")) {
+      const key = el.getAttribute("data-i18n");
+      if (key) el.textContent = this.t(key);
+    }
+    if (this.els.searchInput) {
+      this.els.searchInput.placeholder = this.t("searchPlaceholder");
+    }
+    if (this.els.sseCodeInput) {
+      this.els.sseCodeInput.placeholder = this.t("ssePlaceholder");
+    }
+    if (this.els.btnTogglePanel) {
+      const collapsed = this.els.controlPanel?.classList.contains("is-collapsed");
+      this.els.btnTogglePanel.textContent = collapsed ? this.t("btnShow") : this.t("btnHide");
+    }
+    if (this.els.quizSystemSelect?.options?.[0]) {
+      this.els.quizSystemSelect.options[0].textContent = this.t("quizAllSystems");
+    }
+    if (this._lastBuild) {
+      this.setBuildHeader(this._lastBuild);
+    }
+    this.setSseStatus(this._lastSseStatus, this._lastSseCode);
+  }
+
   setBuildHeader(build) {
+    this._lastBuild = build;
     const profile = build.provenance?.license_profile?.toUpperCase() || "UNKNOWN";
-    this.els.subtitle.textContent = `Z-Anatomy · ${profile} · ${build.structure_count.toLocaleString()} parts`;
+    this.els.subtitle.textContent = `Z-Anatomy · ${profile} · ${build.structure_count.toLocaleString()} ${this.t("partsUnit")}`;
   }
 
   setDissectionReadout(mode, factor) {
@@ -200,6 +321,9 @@ export class AtlasUI {
 
   setEnvironmentState(env) {
     this.els.btnTheatrum?.classList.toggle("tm-btn--primary", env === "theatrum");
+    for (const b of this.els.prefEnvButtons) {
+      b.classList.toggle("tm-btn--primary", b.dataset.prefEnv === env);
+    }
   }
 
   setLoadingStatus(text) {
@@ -280,22 +404,27 @@ export class AtlasUI {
     }
 
     if (this.els.quizSystemSelect) {
-      this.els.quizSystemSelect.innerHTML = '<option value="">All Systems</option>';
+      const prev = this.els.quizSystemSelect.value;
+      this.els.quizSystemSelect.innerHTML = `<option value="">${escapeHtml(this.t("quizAllSystems"))}</option>`;
       for (const sys of systems) {
         const opt = document.createElement("option");
         opt.value = sys.id;
         opt.textContent = this.formatName(sys);
         this.els.quizSystemSelect.appendChild(opt);
       }
+      this.els.quizSystemSelect.value = prev;
     }
   }
 
   setSseStatus(status, code) {
+    this._lastSseStatus = status;
+    this._lastSseCode = code;
     if (this.els.sseStatus) {
       this.els.sseStatus.textContent = status === "connected" ? `LIVE:${code}` : status;
     }
     if (this.els.btnSseConnect) {
-      this.els.btnSseConnect.textContent = status === "connected" ? "Leave" : "Join";
+      this.els.btnSseConnect.textContent =
+        status === "connected" ? this.t("sseLeave") : this.t("sseJoin");
       this.els.btnSseConnect.classList.toggle("tm-btn--primary", status === "connected");
     }
   }
@@ -312,7 +441,7 @@ export class AtlasUI {
 
     const feedback = summary.lastOutcome
       ? `<div class="av-subtitle av-mono" style="color:${summary.lastOutcome.correct ? "#34d399" : "#f87171"}">
-           Last: ${summary.lastOutcome.correct ? "CORRECT" : `MISSED (${escapeHtml(this.formatName({ name_en: summary.lastOutcome.expectedNameEn, name_la: summary.lastOutcome.expectedNameLa, name_pl: summary.lastOutcome.expectedNamePl }))})`}
+           ${escapeHtml(this.t("quizLast"))}: ${summary.lastOutcome.correct ? escapeHtml(this.t("quizCorrect")) : `${escapeHtml(this.t("quizMissed"))} (${escapeHtml(this.formatName({ name_en: summary.lastOutcome.expectedNameEn, name_la: summary.lastOutcome.expectedNameLa, name_pl: summary.lastOutcome.expectedNamePl }))})`}
          </div>`
       : "";
 
@@ -320,12 +449,12 @@ export class AtlasUI {
       hud.innerHTML = `
         <div class="av-section">
           <div class="av-label-row">
-            <span class="av-label">Pin Quiz Complete</span>
+            <span class="av-label">${escapeHtml(this.t("quizDoneTitle"))}</span>
             <span class="av-mono">${summary.score} / ${summary.total}</span>
           </div>
           ${feedback}
           <div class="av-btn-row">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" id="btn-quiz-close">Done</button>
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" id="btn-quiz-close">${escapeHtml(this.t("quizDoneBtn"))}</button>
           </div>
         </div>
       `;
@@ -338,13 +467,13 @@ export class AtlasUI {
       hud.innerHTML = `
         <div class="av-section">
           <div class="av-label-row">
-            <span class="av-label">Identify the Pin (${summary.index + 1}/${summary.total})</span>
-            <span class="av-mono">Score: ${summary.score}</span>
+            <span class="av-label">${escapeHtml(this.t("quizIdentifyHead"))} (${summary.index + 1}/${summary.total})</span>
+            <span class="av-mono">${escapeHtml(this.t("quizScore"))}: ${summary.score}</span>
           </div>
           ${feedback}
           <div class="av-stack" style="padding:0;gap:5px" id="quiz-choices"></div>
           <div class="av-btn-row">
-            <button type="button" class="tm-btn tm-btn--sm" id="btn-quiz-stop">End Quiz</button>
+            <button type="button" class="tm-btn tm-btn--sm" id="btn-quiz-stop">${escapeHtml(this.t("quizEnd"))}</button>
           </div>
         </div>
       `;
@@ -360,19 +489,19 @@ export class AtlasUI {
       }
     } else {
       const hintText =
-        summary.hintLevel > 0 ? q.hints.slice(0, summary.hintLevel).join(" · ") : "Click the structure in 3D.";
+        summary.hintLevel > 0 ? q.hints.slice(0, summary.hintLevel).join(" · ") : this.t("quizClickPrompt");
       hud.innerHTML = `
         <div class="av-section">
           <div class="av-label-row">
-            <span class="av-label">Find in 3D (${summary.index + 1}/${summary.total})</span>
-            <span class="av-mono">Score: ${summary.score}</span>
+            <span class="av-label">${escapeHtml(this.t("quizFindHead"))} (${summary.index + 1}/${summary.total})</span>
+            <span class="av-mono">${escapeHtml(this.t("quizScore"))}: ${summary.score}</span>
           </div>
           <h2 class="av-inspector-title">${escapeHtml(this.formatName(q))}</h2>
           <div class="av-subtitle av-mono">${escapeHtml(hintText)}</div>
           ${feedback}
           <div class="av-btn-row">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" id="btn-quiz-hint">Hint (${summary.hintLevel}/3)</button>
-            <button type="button" class="tm-btn tm-btn--sm" id="btn-quiz-stop">End Quiz</button>
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" id="btn-quiz-hint">${escapeHtml(this.t("quizHint"))} (${summary.hintLevel}/3)</button>
+            <button type="button" class="tm-btn tm-btn--sm" id="btn-quiz-stop">${escapeHtml(this.t("quizEnd"))}</button>
           </div>
         </div>
       `;
@@ -384,6 +513,16 @@ export class AtlasUI {
   refreshSystemLabels() {
     for (const { sys, nameEl } of this._systemRows.values()) {
       nameEl.textContent = this.formatName(sys);
+    }
+    if (this.els.quizSystemSelect) {
+      for (const opt of this.els.quizSystemSelect.options) {
+        if (!opt.value) {
+          opt.textContent = this.t("quizAllSystems");
+        } else {
+          const row = this._systemRows.get(opt.value);
+          if (row) opt.textContent = this.formatName(row.sys);
+        }
+      }
     }
   }
 
@@ -416,7 +555,7 @@ export class AtlasUI {
       btn.addEventListener("click", () => this.handlers.onRegionSelect?.(preset));
       this.els.regionsList.appendChild(btn);
     };
-    addBtn("Body", null);
+    addBtn(bodyPresetLabel(this.lang), null);
     for (const r of regions) {
       addBtn(this.formatName(r), r);
     }
@@ -465,13 +604,13 @@ export class AtlasUI {
     const body = this.els.inspectorBody;
     if (!detail) {
       body.innerHTML = `
-        <p class="av-subtitle">Click any structure on the 3D model or search above to inspect its TA2 nomenclature, anatomical hierarchy, and dissection actions.</p>
-        <div class="av-subtitle av-mono">Drag: Orbit · Right/Shift+Drag or ←/→: Pan · Wheel: Zoom · Dbl-click: Focus</div>
+        <p class="av-subtitle">${escapeHtml(this.t("inspectorEmpty"))}</p>
+        <div class="av-subtitle av-mono">${escapeHtml(this.t("controlsHint"))}</div>
         <div class="av-btn-row">
-          <button type="button" class="tm-btn tm-btn--sm" id="btn-reset-empty">Reset View &amp; Visibility</button>
+          <button type="button" class="tm-btn tm-btn--sm" id="btn-reset-empty">${escapeHtml(this.t("btnResetView"))}</button>
         </div>
         <div class="av-disclaimer">
-          Educational 3D anatomy viewer (initial male model from Z-Anatomy, CC BY-SA 4.0). Not a certified clinical or diagnostic device.
+          ${escapeHtml(this.t("disclaimerFull"))}
         </div>
       `;
       body.querySelector("#btn-reset-empty")?.addEventListener("click", () => {
@@ -504,21 +643,21 @@ export class AtlasUI {
       </div>
 
       <div class="av-section">
-        <span class="av-label">Visibility &amp; Focus</span>
+        <span class="av-label">${escapeHtml(this.t("lblVisibilityFocus"))}</span>
         <div class="av-btn-row">
-          <button type="button" class="tm-btn tm-btn--sm ${isolated ? "tm-btn--primary" : ""}" id="btn-isolate">Isolate</button>
-          <button type="button" class="tm-btn tm-btn--sm" id="btn-hide">Hide</button>
-          <button type="button" class="tm-btn tm-btn--sm ${ghosted ? "tm-btn--primary" : ""}" id="btn-ghost">Ghost Others</button>
-          <button type="button" class="tm-btn tm-btn--sm ${inDrill ? "tm-btn--primary" : ""}" id="btn-drilldown">${inDrill ? "Exit Drill" : "Drill-down"}</button>
-          <button type="button" class="tm-btn tm-btn--sm" id="btn-focus">Focus</button>
-          <button type="button" class="tm-btn tm-btn--sm" id="btn-reset">Reset</button>
+          <button type="button" class="tm-btn tm-btn--sm ${isolated ? "tm-btn--primary" : ""}" id="btn-isolate">${escapeHtml(this.t("btnIsolate"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm" id="btn-hide">${escapeHtml(this.t("btnHidePart"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm ${ghosted ? "tm-btn--primary" : ""}" id="btn-ghost">${escapeHtml(this.t("btnGhost"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm ${inDrill ? "tm-btn--primary" : ""}" id="btn-drilldown">${escapeHtml(inDrill ? this.t("btnExitDrill") : this.t("btnDrilldown"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm" id="btn-focus">${escapeHtml(this.t("btnFocus"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm" id="btn-reset">${escapeHtml(this.t("btnReset"))}</button>
         </div>
       </div>
 
       <div class="av-section" id="inspector-hierarchy"></div>
 
       <div class="av-section">
-        <span class="av-label">Provenance &amp; License</span>
+        <span class="av-label">${escapeHtml(this.t("lblProvenance"))}</span>
         <div class="av-subtitle av-mono">
           ${escapeHtml(s.license_tag)} · ${escapeHtml(detail.attribution?.title || s.attribution_id)}
         </div>
@@ -526,7 +665,7 @@ export class AtlasUI {
       </div>
 
       <div class="av-disclaimer">
-        Educational visual exploration tool, not a clinical or diagnostic device.
+        ${escapeHtml(this.t("disclaimerShort"))}
       </div>
     `;
 
@@ -543,7 +682,7 @@ export class AtlasUI {
     } else {
       const label = document.createElement("span");
       label.className = "av-label";
-      label.textContent = "Hierarchy";
+      label.textContent = this.t("lblHierarchy");
       hierEl.appendChild(label);
 
       const crumbs = document.createElement("div");

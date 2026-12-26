@@ -55,9 +55,13 @@ Extract raw geometry from `Startup.blend` and bake publishable Meshopt-compresse
 
 ```bash
 ~/.local/bin/blender --background --factory-startup --python scripts/extract_z_anatomy.py -- \
-  --blend ./data/z-anatomy/Startup.blend --out ./assets/raw
+  --blend ./data/z-anatomy/Startup.blend --out-dir ./assets/raw
 cargo run --release -p av-bake -- \
-  --raw-dir ./assets/raw --ta2 ./data/z-anatomy/TA2.csv --out ./assets/baked --publishable
+  --raw-meta ./assets/raw/raw_scene_meta.json \
+  --raw-glb ./assets/raw/raw_geometry.glb \
+  --ta2-csv ./data/z-anatomy/TA2.csv \
+  --translations-csv ./assets/raw/translations.csv \
+  --out-dir ./assets/baked --publishable --retain-unmatched
 ```
 
 Start the local server (bound to `127.0.0.1:8080`) and optional Caddy HTTPS proxy for Meta Quest 3 WebXR (`immersive-vr` / `immersive-ar`):

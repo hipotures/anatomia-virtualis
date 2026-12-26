@@ -14,7 +14,7 @@ Cargo.lock.bak
 certs/
 
 # Raw upstream anatomical archives and intermediate Blender exports (external to Git)
-data/
+/data/
 assets/raw/
 assets/baked/
 web/assets/baked/

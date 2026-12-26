@@ -168,6 +168,13 @@ export class VrControllerManager {
       el.addEventListener("triggerup", () => this._onTriggerUp(hand));
       el.addEventListener("gripdown", () => this._onGripDown(hand));
       el.addEventListener("gripup", () => this._onGripUp(hand));
+      // Clicking either Touch Plus thumbstick rapidly cycles anatomical nomenclature LA -> PL -> EN
+      el.addEventListener("thumbstickdown", () => {
+        const nextLang = this.actions.onCycleAnatLang?.();
+        if (nextLang) {
+          this.showToast(`Nomenclature: ${nextLang.toUpperCase()}`);
+        }
+      });
 
       if (hand === "right") {
         el.addEventListener("abuttondown", () => {

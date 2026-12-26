@@ -12,6 +12,7 @@ import {
   sendSessionCommand,
 } from "./api.js";
 import { AnatomyScene } from "./anatomy-scene.js";
+import { loadPrefs, nextAnatLang, resetPrefs, savePrefs } from "./i18n.js";
 import { PinQuizController } from "./quiz.js";
 import { RemoteSessionClient } from "./remote-sse.js";
 import { AtlasUI } from "./ui.js";
@@ -30,10 +31,11 @@ async function boot() {
   const quality = new QualityController("auto");
   const vrKeyboard = new VrKeyboardState();
   const quiz = new PinQuizController();
+  let prefs = loadPrefs();
 
   let systemsMeta = [];
   let regionsMeta = [];
-  let activeLod = "lod1";
+  let activeLod = prefs.lod;
   let currentDetail = null;
   let vrSearchResults = [];
   let countsBySystem = new Map();
@@ -227,10 +229,32 @@ async function boot() {
     }
   }
 
+  function persistPrefs(patch) {
+    prefs = savePrefs({ ...prefs, ...patch });
+  }
+
+  function applyAnatLang(lang) {
+    ui.setAnatLang(lang);
+    persistPrefs({ anatLang: lang });
+    ui.refreshSystemLabels();
+    ui.renderRegions(regionsMeta);
+    ui.renderInspector(currentDetail, scene.state);
+    ui.renderQuizHud(quiz.summary());
+    syncVrSelectionLabel();
+    panelRig?.markDirty();
+  }
+
+  function cycleAnatLang() {
+    const next = nextAnatLang(ui.lang);
+    applyAnatLang(next);
+    return next;
+  }
+
   function toggleTheatrum({ fromMrFallback = false } = {}) {
     const next = scene.state.environment === "theatrum" ? "studio" : "theatrum";
     scene.setEnvironment(next);
     ui.setEnvironmentState(next);
+    persistPrefs({ environment: next });
     panelRig?.markDirty("ctrl");
     if (next === "theatrum") {
       const msg = fromMrFallback
@@ -354,13 +378,37 @@ async function boot() {
     onToggleTheatrum: () => {
       toggleTheatrum();
     },
+    onSelectEnvironment: (env) => {
+      scene.setEnvironment(env);
+      ui.setEnvironmentState(env);
+      persistPrefs({ environment: env });
+      panelRig?.markDirty("ctrl");
+    },
     onEnterMr: () => {
       enterMixedReality();
     },
-    onLanguageChange: () => {
-      ui.refreshSystemLabels();
-      ui.renderRegions(regionsMeta);
+    onUiLangChange: (uiLang) => {
+      persistPrefs({ uiLang });
       ui.renderInspector(currentDetail, scene.state);
+      ui.renderQuizHud(quiz.summary());
+    },
+    onLanguageChange: (anatLang) => {
+      applyAnatLang(anatLang);
+    },
+    onCycleAnatLang: () => {
+      cycleAnatLang();
+    },
+    onResetPrefs: () => {
+      prefs = resetPrefs();
+      ui.setUiLang(prefs.uiLang);
+      applyAnatLang(prefs.anatLang);
+      scene.setEnvironment(prefs.environment);
+      ui.setEnvironmentState(prefs.environment);
+      ui.setLodState(prefs.lod);
+      if (prefs.lod !== activeLod) {
+        activeLod = prefs.lod;
+        loadAllShards(activeLod);
+      }
       panelRig?.markDirty();
     },
     onSearch: async (q) => {
@@ -389,6 +437,8 @@ async function boot() {
       panelRig?.markDirty("ctrl");
     },
     onLodChange: (lod) => {
+      ui.setLodState(lod);
+      persistPrefs({ lod });
       if (lod === activeLod) return;
       activeLod = lod;
       loadAllShards(lod);
@@ -563,12 +613,7 @@ async function boot() {
     formatName: (rec) => ui.formatName(rec),
     getLang: () => ui.lang,
     setLang: (lang) => {
-      ui.lang = lang;
-      ui.refreshSystemLabels();
-      ui.renderRegions(regionsMeta);
-      ui.renderInspector(currentDetail, scene.state);
-      syncVrSelectionLabel();
-      panelRig.markDirty();
+      applyAnatLang(lang);
     },
     getSearchQuery: () => vrKeyboard.query,
     getSearchResults: () => vrSearchResults,
@@ -753,6 +798,7 @@ async function boot() {
         panelRig.markDirty("ctrl");
         return next;
       },
+      onCycleAnatLang: () => cycleAnatLang(),
     }
   );
 
@@ -768,6 +814,13 @@ async function boot() {
     vrControls.onExitVr();
     if (uiLayer) uiLayer.hidden = false;
   });
+
+  // Apply persisted browser preferences (`localStorage`) immediately on startup.
+  ui.setUiLang(prefs.uiLang);
+  ui.setAnatLang(prefs.anatLang);
+  ui.setLodState(prefs.lod);
+  scene.setEnvironment(prefs.environment);
+  ui.setEnvironmentState(prefs.environment);
 
   ui.setLoadingStatus("Loading catalog manifest…");
 

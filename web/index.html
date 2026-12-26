@@ -50,8 +50,8 @@
         <!-- Multilingual Search & Language Toggle -->
         <section class="av-section">
           <div class="av-label-row">
-            <label class="av-label" for="search-input">TA2 Search (LA / PL / EN)</label>
-            <div class="av-btn-row">
+            <label class="av-label" for="search-input" data-i18n="lblSearch">TA2 Search (LA / PL / EN)</label>
+            <div class="av-btn-row" title="Anatomical nomenclature language (Shortcut: L / VR thumbstick click)">
               <button type="button" class="tm-btn tm-btn--sm" data-lang="la">LA</button>
               <button type="button" class="tm-btn tm-btn--sm" data-lang="pl">PL</button>
               <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-lang="en">EN</button>
@@ -74,58 +74,58 @@
         <!-- Dissection Modes & Continuous Explosion -->
         <section class="av-section">
           <div class="av-label-row">
-            <span class="av-label">Dissection Mode</span>
+            <span class="av-label" data-i18n="lblDissection">Dissection Mode</span>
             <span id="explode-value" class="av-mono av-subtitle">0%</span>
           </div>
           <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-mode="assembled">Assembled</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-mode="radial">Explode</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-mode="spread">Spread</button>
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-mode="assembled" data-i18n="modeAssembled">Assembled</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-mode="radial" data-i18n="modeExplode">Explode</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-mode="spread" data-i18n="modeSpread">Spread</button>
           </div>
           <input id="explode-slider" class="av-range" type="range" min="0" max="100" value="0" aria-label="Explosion factor">
           <div class="av-label-row">
-            <span class="av-label">Geometry Detail</span>
+            <span class="av-label" data-i18n="lblGeometry">Geometry Detail</span>
             <div class="av-btn-row">
-              <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-lod="lod1">LOD1 (Quest)</button>
-              <button type="button" class="tm-btn tm-btn--sm" data-lod="lod0">LOD0 (High)</button>
+              <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-lod="lod1" data-i18n="lod1">LOD1 (Quest)</button>
+              <button type="button" class="tm-btn tm-btn--sm" data-lod="lod0" data-i18n="lod0">LOD0 (High)</button>
             </div>
           </div>
         </section>
 
         <!-- Anatomical Systems -->
         <section class="av-section">
-          <span class="av-label">Anatomical Systems</span>
+          <span class="av-label" data-i18n="lblSystems">Anatomical Systems</span>
           <div id="systems-list" class="av-systems-list"></div>
         </section>
 
         <!-- Regional Presets -->
         <section class="av-section">
-          <span class="av-label">Regional Presets</span>
+          <span class="av-label" data-i18n="lblRegions">Regional Presets</span>
           <div id="regions-list" class="av-btn-row"></div>
         </section>
 
         <!-- Axis-Aligned Clipping Plane -->
         <section class="av-section">
           <div class="av-label-row">
-            <span class="av-label">Clipping Plane</span>
+            <span class="av-label" data-i18n="lblClipping">Clipping Plane</span>
             <span id="clip-value" class="av-mono av-subtitle">50%</span>
           </div>
           <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-clip="off">Off</button>
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-clip="off" data-i18n="clipOff">Off</button>
             <button type="button" class="tm-btn tm-btn--sm" data-clip="x">X</button>
             <button type="button" class="tm-btn tm-btn--sm" data-clip="y">Y</button>
             <button type="button" class="tm-btn tm-btn--sm" data-clip="z">Z</button>
-            <button id="btn-clip-flip" type="button" class="tm-btn tm-btn--sm">Flip</button>
+            <button id="btn-clip-flip" type="button" class="tm-btn tm-btn--sm" data-i18n="clipFlip">Flip</button>
           </div>
           <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
         </section>
 
         <!-- M5: 3D Pin Quiz ("Egzamin szpilkowy") -->
         <section class="av-section">
-          <span class="av-label">3D Pin Quiz</span>
+          <span class="av-label" data-i18n="lblQuiz">3D Pin Quiz</span>
           <div class="av-btn-row av-btn-row--fill">
-            <button id="btn-quiz-identify" type="button" class="tm-btn tm-btn--sm">Identify Pin (5Q)</button>
-            <button id="btn-quiz-find" type="button" class="tm-btn tm-btn--sm">Find 3D (5Q)</button>
+            <button id="btn-quiz-identify" type="button" class="tm-btn tm-btn--sm" data-i18n="quizIdentify">Identify Pin (5Q)</button>
+            <button id="btn-quiz-find" type="button" class="tm-btn tm-btn--sm" data-i18n="quizFind">Find 3D (5Q)</button>
           </div>
           <select id="quiz-system-select" class="tm-select av-input" aria-label="Quiz system filter">
             <option value="">All Systems</option>
@@ -135,32 +135,39 @@
         <!-- M5: Remote Instructor SSE Channel -->
         <section class="av-section">
           <div class="av-label-row">
-            <span class="av-label">Remote Session (SSE)</span>
+            <span class="av-label" data-i18n="lblSse">Remote Session (SSE)</span>
             <span id="sse-status" class="av-mono av-subtitle">offline</span>
           </div>
           <div class="av-btn-row">
             <input id="sse-code-input" class="tm-input av-input av-mono" type="text" maxlength="16" placeholder="Room code (e.g. MED1)" style="flex: 1">
-            <button id="btn-sse-connect" type="button" class="tm-btn tm-btn--sm">Join</button>
+            <button id="btn-sse-connect" type="button" class="tm-btn tm-btn--sm" data-i18n="sseJoin">Join</button>
           </div>
           <div class="av-btn-row av-btn-row--fill">
-            <button id="btn-sse-push-pin" type="button" class="tm-btn tm-btn--sm">Push Pin</button>
-            <button id="btn-sse-sync-explode" type="button" class="tm-btn tm-btn--sm">Sync Explode</button>
-            <button id="btn-sse-clear" type="button" class="tm-btn tm-btn--sm">Clear Pin</button>
+            <button id="btn-sse-push-pin" type="button" class="tm-btn tm-btn--sm" data-i18n="ssePushPin">Push Pin</button>
+            <button id="btn-sse-sync-explode" type="button" class="tm-btn tm-btn--sm" data-i18n="sseSyncExplode">Sync Explode</button>
+            <button id="btn-sse-clear" type="button" class="tm-btn tm-btn--sm" data-i18n="sseClearPin">Clear Pin</button>
           </div>
         </section>
       </div>
+
+      <footer class="av-panel__foot">
+        <span class="av-subtitle av-mono">L: LA/PL/EN</span>
+        <button id="btn-settings" type="button" class="tm-btn tm-btn--sm" title="Menu language & browser preferences">
+          ⚙ <span data-i18n="btnSettings">Settings</span>
+        </button>
+      </footer>
     </aside>
 
     <!-- Right Structure Inspector, Telemetry & Quiz HUD (The Mechanics) -->
     <aside id="inspector-panel" class="tm-panel av-panel av-panel--right">
       <header class="av-panel__head">
-        <span class="tm-panel__title av-brand">INSPECTOR</span>
-        <span class="av-subtitle av-mono">TA2 · LA/PL/EN</span>
+        <span class="tm-panel__title av-brand" data-i18n="inspectorTitle">INSPECTOR</span>
+        <span class="av-subtitle av-mono" data-i18n="inspectorSub">TA2 · LA/PL/EN</span>
       </header>
       <div id="quiz-hud" class="av-stack" hidden></div>
       <div id="inspector-body" class="av-stack"></div>
       <details class="av-debug-panel">
-        <summary class="av-debug-panel__summary av-mono">Telemetry &amp; Debug</summary>
+        <summary class="av-debug-panel__summary av-mono" data-i18n="lblDebug">Telemetry &amp; Debug</summary>
         <div class="av-stack av-debug-panel__body">
           <div class="av-telemetry av-mono">
             <div class="av-telemetry__cell">
@@ -185,6 +192,52 @@
         </div>
       </details>
     </aside>
+  </div>
+
+  <div id="settings-backdrop" class="av-modal-backdrop" hidden>
+    <div id="settings-modal" class="tm-panel av-panel av-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <header class="av-panel__head">
+        <span id="settings-title" class="tm-panel__title av-brand" data-i18n="settingsTitle">SETTINGS</span>
+        <button id="btn-settings-close" type="button" class="tm-btn tm-btn--sm" data-i18n="settingsClose">Close</button>
+      </header>
+      <div class="av-stack">
+        <section class="av-section">
+          <span class="av-label" data-i18n="settingsMenuLang">Menu Language</span>
+          <div class="av-btn-row av-btn-row--fill">
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-ui-lang="en">English (EN)</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-ui-lang="pl">Polski (PL)</button>
+          </div>
+        </section>
+        <section class="av-section">
+          <span class="av-label" data-i18n="settingsAnatLang">Anatomical Nomenclature (L / VR Stick Click)</span>
+          <div class="av-btn-row av-btn-row--fill">
+            <button type="button" class="tm-btn tm-btn--sm" data-pref-anat="la">Latin (LA)</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-pref-anat="pl">Polski (PL)</button>
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-pref-anat="en">English (EN)</button>
+          </div>
+        </section>
+        <section class="av-section">
+          <span class="av-label" data-i18n="settingsEnv">Default Environment</span>
+          <div class="av-btn-row av-btn-row--fill">
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-pref-env="studio">Studio</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-pref-env="theatrum">Theatrum Anatomicum</button>
+          </div>
+        </section>
+        <section class="av-section">
+          <span class="av-label" data-i18n="settingsLod">Default Geometry Detail</span>
+          <div class="av-btn-row av-btn-row--fill">
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-pref-lod="lod1" data-i18n="lod1">LOD1 (Quest)</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-pref-lod="lod0" data-i18n="lod0">LOD0 (High)</button>
+          </div>
+        </section>
+        <section class="av-section">
+          <div class="av-subtitle" data-i18n="settingsSavedNote">Preferences are stored locally in your browser.</div>
+          <div class="av-btn-row">
+            <button id="btn-prefs-reset" type="button" class="tm-btn tm-btn--sm" data-i18n="settingsReset">Reset Saved Preferences</button>
+          </div>
+        </section>
+      </div>
+    </div>
   </div>
 
   <div id="hover-pill" class="av-hover-pill av-mono" hidden></div>

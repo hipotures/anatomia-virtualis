@@ -18,7 +18,8 @@ use av_core::schema::{
     SystemDef, sha256_hex,
 };
 use av_core::terminology::{
-    Ta2Row, fold_search_text, normalize_za_name, system_slug_from_root_collection,
+    Ta2Row, fold_search_text, lookup_embedded_polish, normalize_za_name,
+    system_slug_from_root_collection,
 };
 use shard::{IndexedMesh, ShardMeshEntry, build_system_shard_glb};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -286,7 +287,13 @@ pub fn build_catalog(
             let pl = if !ta2.name_pl.is_empty() {
                 ta2.name_pl.clone()
             } else {
-                lookup_polish_fallback(&norm.canonical_key, translations, &ta2.name_la)
+                lookup_polish_fallback(
+                    Some(ta2.ta2_code.as_str()),
+                    &norm.canonical_key,
+                    &ta2.name_en,
+                    translations,
+                    &ta2.name_la,
+                )
             };
             (
                 Some(ta2.ta2_code.clone()),
@@ -322,7 +329,7 @@ pub fn build_catalog(
                 tr_la
             };
             let pl = if tr_pl.is_empty() {
-                lookup_polish_fallback(&norm.canonical_key, translations, &la)
+                lookup_polish_fallback(None, &norm.canonical_key, &clean_en, translations, &la)
             } else {
                 tr_pl
             };
@@ -643,10 +650,13 @@ fn build_system_def(slug: &str, spread_slot: i32) -> SystemDef {
     }
 }
 
-/// Starter Polish anatomical terminology fallback for core landmark structures
-/// when upstream `TA2.csv` / `translations.csv` lacks a Polish column.
+/// Resolve Polish anatomical nomenclature when upstream `TA2.csv` / `translations.csv`
+/// lacks a Polish column: checks embedded CC0 Wikidata `TA2 -> PL` lexicon first,
+/// then core landmark fallbacks, finally falling back to official Latin TA2.
 fn lookup_polish_fallback(
+    ta2_code: Option<&str>,
     canonical_key: &str,
+    name_en: &str,
     translations: &HashMap<String, (String, String)>,
     fallback_latin: &str,
 ) -> String {
@@ -654,6 +664,9 @@ fn lookup_polish_fallback(
         && !pl.is_empty()
     {
         return pl.clone();
+    }
+    if let Some(pl) = lookup_embedded_polish(ta2_code, name_en) {
+        return pl.to_string();
     }
     match canonical_key {
         "sternum" => "Mostek".to_string(),

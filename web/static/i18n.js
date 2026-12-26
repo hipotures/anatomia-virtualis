@@ -1,0 +1,227 @@
+// Separate UI/menu localization (`en` | `pl`), anatomical nomenclature cycling
+// (`la` | `pl` | `en`), and persistent browser preferences (`localStorage`).
+
+export const PREFS_STORAGE_KEY = "av.prefs.v1";
+
+export const DEFAULT_PREFS = Object.freeze({
+  uiLang: "en", // "en" | "pl" (interface menus & settings)
+  anatLang: "en", // "la" | "pl" | "en" (anatomical nomenclature)
+  environment: "studio", // "studio" | "theatrum"
+  lod: "lod1", // "lod1" | "lod0"
+});
+
+const VALID_UI_LANGS = new Set(["en", "pl"]);
+const VALID_ANAT_LANGS = new Set(["la", "pl", "en"]);
+const VALID_ENVS = new Set(["studio", "theatrum"]);
+const VALID_LODS = new Set(["lod1", "lod0"]);
+
+export const ANAT_LANG_CYCLE = ["la", "pl", "en"];
+
+export function nextAnatLang(current) {
+  const idx = ANAT_LANG_CYCLE.indexOf(current);
+  return ANAT_LANG_CYCLE[(idx + 1) % ANAT_LANG_CYCLE.length];
+}
+
+export function sanitizePrefs(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    uiLang: VALID_UI_LANGS.has(src.uiLang) ? src.uiLang : DEFAULT_PREFS.uiLang,
+    anatLang: VALID_ANAT_LANGS.has(src.anatLang) ? src.anatLang : DEFAULT_PREFS.anatLang,
+    environment: VALID_ENVS.has(src.environment) ? src.environment : DEFAULT_PREFS.environment,
+    lod: VALID_LODS.has(src.lod) ? src.lod : DEFAULT_PREFS.lod,
+  };
+}
+
+export function loadPrefs(storage = globalThis.localStorage) {
+  try {
+    if (!storage) return { ...DEFAULT_PREFS };
+    const raw = storage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    return sanitizePrefs(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+export function savePrefs(prefs, storage = globalThis.localStorage) {
+  const clean = sanitizePrefs(prefs);
+  try {
+    storage?.setItem(PREFS_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota/private-mode errors cleanly.
+  }
+  return clean;
+}
+
+export function resetPrefs(storage = globalThis.localStorage) {
+  try {
+    storage?.removeItem(PREFS_STORAGE_KEY);
+  } catch {
+    // Ignore cleanly.
+  }
+  return { ...DEFAULT_PREFS };
+}
+
+/**
+ * Localized "Full Body" regional preset label keyed by anatomical nomenclature language.
+ */
+export function bodyPresetLabel(anatLang) {
+  if (anatLang === "la") return "Corpus";
+  if (anatLang === "pl") return "Ciało";
+  return "Body";
+}
+
+export const UI_STRINGS = {
+  en: {
+    btnTheatrum: "Theatrum",
+    btnMr: "MR",
+    btnHide: "Hide",
+    btnShow: "Show",
+    lblSearch: "TA2 Search (LA / PL / EN)",
+    searchPlaceholder: "e.g. sternum, kość udowa, aorta…",
+    lblDissection: "Dissection Mode",
+    modeAssembled: "Assembled",
+    modeExplode: "Explode",
+    modeSpread: "Spread",
+    lblGeometry: "Geometry Detail",
+    lod1: "LOD1 (Quest)",
+    lod0: "LOD0 (High)",
+    lblSystems: "Anatomical Systems",
+    lblRegions: "Regional Presets",
+    lblClipping: "Clipping Plane",
+    clipOff: "Off",
+    clipFlip: "Flip",
+    lblQuiz: "3D Pin Quiz",
+    quizIdentify: "Identify Pin (5Q)",
+    quizFind: "Find 3D (5Q)",
+    quizAllSystems: "All Systems",
+    lblSse: "Remote Session (SSE)",
+    ssePlaceholder: "Room code (e.g. MED1)",
+    sseJoin: "Join",
+    sseLeave: "Leave",
+    ssePushPin: "Push Pin",
+    sseSyncExplode: "Sync Explode",
+    sseClearPin: "Clear Pin",
+    btnSettings: "Settings",
+    inspectorTitle: "INSPECTOR",
+    inspectorSub: "TA2 · LA/PL/EN",
+    inspectorEmpty:
+      "Click any structure on the 3D model or search above to inspect its TA2 nomenclature, anatomical hierarchy, and dissection actions.",
+    controlsHint:
+      "Drag: Orbit · Right/Shift+Drag or ←/→: Pan · Wheel: Zoom · Dbl-click: Focus · L: LA/PL/EN",
+    btnResetView: "Reset View & Visibility",
+    disclaimerFull:
+      "Educational 3D anatomy viewer (initial male model from Z-Anatomy, CC BY-SA 4.0). Not a certified clinical or diagnostic device.",
+    disclaimerShort: "Educational visual exploration tool, not a clinical or diagnostic device.",
+    lblVisibilityFocus: "Visibility & Focus",
+    btnIsolate: "Isolate",
+    btnHidePart: "Hide",
+    btnGhost: "Ghost Others",
+    btnDrilldown: "Drill-down",
+    btnExitDrill: "Exit Drill",
+    btnFocus: "Focus",
+    btnReset: "Reset",
+    lblHierarchy: "Hierarchy",
+    lblProvenance: "Provenance & License",
+    lblDebug: "Telemetry & Debug",
+    settingsTitle: "SETTINGS",
+    settingsClose: "Close",
+    settingsMenuLang: "Menu Language",
+    settingsAnatLang: "Anatomical Nomenclature (L / VR Stick Click)",
+    settingsEnv: "Default Environment",
+    settingsLod: "Default Geometry Detail",
+    settingsReset: "Reset Saved Preferences",
+    settingsSavedNote: "Preferences are stored locally in your browser.",
+    quizDoneTitle: "Pin Quiz Complete",
+    quizDoneBtn: "Done",
+    quizIdentifyHead: "Identify the Pin",
+    quizFindHead: "Find in 3D",
+    quizScore: "Score",
+    quizClickPrompt: "Click the structure in 3D.",
+    quizHint: "Hint",
+    quizEnd: "End Quiz",
+    quizLast: "Last",
+    quizCorrect: "CORRECT",
+    quizMissed: "MISSED",
+    partsUnit: "parts",
+  },
+  pl: {
+    btnTheatrum: "Theatrum",
+    btnMr: "MR",
+    btnHide: "Ukryj",
+    btnShow: "Pokaż",
+    lblSearch: "Szukaj TA2 (LA / PL / EN)",
+    searchPlaceholder: "np. mostek, kość udowa, aorta…",
+    lblDissection: "Tryb sekcji",
+    modeAssembled: "Całość",
+    modeExplode: "Eksplozja",
+    modeSpread: "Układy",
+    lblGeometry: "Jakość siatki",
+    lod1: "LOD1 (Quest)",
+    lod0: "LOD0 (Wysoka)",
+    lblSystems: "Układy anatomiczne",
+    lblRegions: "Regiony ciała",
+    lblClipping: "Płaszczyzna przekroju",
+    clipOff: "Wył.",
+    clipFlip: "Odwróć",
+    lblQuiz: "Egzamin szpilkowy 3D",
+    quizIdentify: "Rozpoznaj szpilkę (5)",
+    quizFind: "Wskaż w 3D (5)",
+    quizAllSystems: "Wszystkie układy",
+    lblSse: "Sesja instruktora (SSE)",
+    ssePlaceholder: "Kod pokoju (np. MED1)",
+    sseJoin: "Połącz",
+    sseLeave: "Rozłącz",
+    ssePushPin: "Wbij szpilkę",
+    sseSyncExplode: "Sync eksplozji",
+    sseClearPin: "Usuń szpilkę",
+    btnSettings: "Ustawienia",
+    inspectorTitle: "INSPEKTOR",
+    inspectorSub: "TA2 · LA/PL/EN",
+    inspectorEmpty:
+      "Kliknij dowolną strukturę na modelu 3D lub wyszukaj powyżej, aby sprawdzić mianownictwo TA2, hierarchię anatomiczną i opcje sekcji.",
+    controlsHint:
+      "LPM: Obrót · PPM/Shift lub ←/→: Przesuw · Kółko: Zoom · 2×klik: Fokus · L: LA/PL/EN",
+    btnResetView: "Resetuj widok i widoczność",
+    disclaimerFull:
+      "Edukacyjny atlas anatomii 3D (model bazowy Z-Anatomy, CC BY-SA 4.0). Nie jest certyfikowanym wyrobem medycznym ani diagnostycznym.",
+    disclaimerShort:
+      "Narzędzie edukacyjne do wizualizacji anatomii, nie jest urządzeniem diagnostycznym.",
+    lblVisibilityFocus: "Widoczność i zbliżenie",
+    btnIsolate: "Izoluj",
+    btnHidePart: "Ukryj",
+    btnGhost: "Prześwituj resztę",
+    btnDrilldown: "Zbliż grupę",
+    btnExitDrill: "Wyjdź ze zbliżenia",
+    btnFocus: "Centruj",
+    btnReset: "Reset",
+    lblHierarchy: "Hierarchia",
+    lblProvenance: "Pochodzenie i licencja",
+    lblDebug: "Telemetria i debug",
+    settingsTitle: "USTAWIENIA",
+    settingsClose: "Zamknij",
+    settingsMenuLang: "Język interfejsu (menu)",
+    settingsAnatLang: "Mianownictwo anatomiczne (klawisz L / klik drążka VR)",
+    settingsEnv: "Domyślne otoczenie",
+    settingsLod: "Domyślna jakość siatki",
+    settingsReset: "Przywróć domyślne ustawienia",
+    settingsSavedNote: "Ustawienia są zapisywane lokalnie w przeglądarce.",
+    quizDoneTitle: "Quiz zakończony",
+    quizDoneBtn: "Gotowe",
+    quizIdentifyHead: "Rozpoznaj szpilkę",
+    quizFindHead: "Wskaż w 3D",
+    quizScore: "Wynik",
+    quizClickPrompt: "Kliknij strukturę na modelu 3D.",
+    quizHint: "Podpowiedź",
+    quizEnd: "Zakończ",
+    quizLast: "Poprzednie",
+    quizCorrect: "POPRAWNIE",
+    quizMissed: "BŁĄD",
+    partsUnit: "struktur",
+  },
+};
+
+export function tUi(uiLang, key) {
+  const dict = UI_STRINGS[uiLang] || UI_STRINGS.en;
+  return dict[key] ?? UI_STRINGS.en[key] ?? key;
+}
