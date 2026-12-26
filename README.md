@@ -42,6 +42,17 @@ Z-Anatomy (.blend) + TA2.csv (LA/PL/EN)
 
 No external database (such as ClickHouse or PostgreSQL) is required for the core atlas. The structured TA2 catalog and precomputed layout metadata fit comfortably in server memory.
 
+## Getting started (M0 bootstrap)
+
+External anatomical assets and headless Blender are kept outside Git. A single helper script downloads Z-Anatomy (`Z-Anatomy.zip`, `TA2.csv`, `License.txt`, ~84 MB) into the gitignored `data/z-anatomy/` directory and installs standalone Blender 3.6 LTS into `~/.local/opt/` (no `sudo` required on Linux `x86_64`):
+
+```bash
+./scripts/fetch-assets.sh          # downloads Z-Anatomy + standalone Blender 3.6 LTS
+cargo test --workspace             # runs unit tests on deterministic synthetic fixtures
+```
+
+Run `./scripts/fetch-assets.sh --help` for options (`--skip-blender`, `--skip-dataset`, `--data-dir`, `--force`).
+
 ## Documentation
 
 - [Product vision and interaction model](docs/vision.md)
