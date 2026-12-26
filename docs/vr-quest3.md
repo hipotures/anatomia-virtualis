@@ -54,3 +54,19 @@ Executed via `scripts/verify_m3.mjs` against live `./target/release/av-server`:
 - Touch Plus locomotion deadzone, `±30°` snap-turn latch, elevator, 2-hand scaling clamps, 2-hand explosion sculpting, `X`/`Y` cycles, curved 3-panel layout symmetry: **PASS**
 - On-panel A–Z VR keyboard search against live `/api/v1/structures/search` (`kosc udowa` → `Kość udowa`, `sternum` → `Sternum`): **PASS**
 - Live HTTP `200 OK` delivery for all VR modules: **PASS**
+
+## 6. Mixed Reality Passthrough, Freehand Clipping & Focus Drill-down (M4)
+
+- **VR ↔ MR Passthrough (`immersive-vr` ↔ `immersive-ar`):**
+  - Triggered from the desktop `MR` button or the VR `ctrl` panel (`Switch -> MR` / `Switch -> VR`).
+  - Sets transparent clear color (`renderer.setClearColor(0x000000, 0.0)`), clears scene background, and hides the studio floor grid so the `1:1` body stands cleanly in room space; cleanly restores `#060910` backdrop and floor grid on exit or return to VR.
+- **Freehand Oblique Clipping Plane:**
+  - Selecting `Freehand` on the `ctrl` panel binds the shared `THREE.Plane` and wireframe/translucent cut-frame indicator directly to the left Touch Plus controller pose.
+  - `Freeze` / `Unfreeze` locks the oblique cut plane in world space so the user can inspect the cross-section hands-free; `polygonOffset` on anatomical materials prevents coplanar z-fighting.
+- **Focus Drill-down:**
+  - Triggered from Desktop Inspector or VR `info` panel (`Drill-down` / `Exit Drill`).
+  - Collects the selected structure + logical descendants (or regional/system sub-assembly for leaf structures), frames it ~`1.05 m` ahead at ~`0.85 m` span (`1.2×–4.5×`), switches explosion vectors solely for the target group to `explode_local`, and triggers a non-blocking Web Worker `LOD0` upgrade for the target system(s).
+- **Automated M4 checks (`scripts/verify_m4.mjs`):**
+  - Freehand oblique plane normalization, origin distance `= 0`, and flip inversion: **PASS**
+  - Focus Drill-down grouping, front-of-viewer framing, `explode_local` isolation, and visibility filtering: **PASS**
+  - Live `Frontal bone` cranial drill-down + skeletal `LOD0` WASM decode over HTTP: **PASS**

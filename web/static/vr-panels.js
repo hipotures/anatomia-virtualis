@@ -481,21 +481,28 @@ export class VrPanelRig {
       m.setExplodeFactor(val)
     );
 
-    // Row 3: Clip Plane + Visual Mode + VR/MR button
-    drawText(c, "CLIPPING & VISUAL", 20, 250, { size: 15, font: MONO, color: "#94a3b8" });
-    const clips = ["off", "x", "y", "z"];
-    clips.forEach((ax, i) => {
-      p.addButton(`ctrl:clip:${ax}`, 20 + i * 74, 260, 68, 42, ax.toUpperCase(), {
-        active: s.clipAxis === ax,
-        onClick: () => m.setClipAxis(ax),
-      });
+    // Row 3: Clip Plane (Off / Freehand / Freeze) + Visual Mode + VR <-> MR switch
+    drawText(c, "FREEHAND CLIP & XR MODE", 20, 250, { size: 15, font: MONO, color: "#94a3b8" });
+    p.addButton("ctrl:clip:off", 20, 260, 82, 42, "Off", {
+      active: s.clipAxis === "off",
+      onClick: () => m.setClipAxis("off"),
     });
-    p.addButton("ctrl:vis", 330, 260, 210, 42, `Vis: ${m.getVisualMode()}`, {
+    p.addButton("ctrl:clip:freehand", 108, 260, 128, 42, "Freehand", {
+      active: s.clipAxis === "freehand",
+      onClick: () => m.setClipAxis("freehand"),
+    });
+    p.addButton("ctrl:clip:freeze", 242, 260, 108, 42, s.clipFrozen ? "Unfreeze" : "Freeze", {
+      active: s.clipAxis === "freehand" && s.clipFrozen,
+      onClick: () => m.toggleFreezeClip(),
+    });
+    p.addButton("ctrl:vis", 358, 260, 196, 42, `Vis: ${m.getVisualMode()}`, {
       active: m.getVisualMode() !== "normal",
       onClick: () => m.cycleVisualMode(),
     });
-    p.addButton("ctrl:mr", 550, 260, 210, 42, "VR / MR (M4)", {
-      onClick: () => m.toggleMrPlaceholder(),
+    const isMr = Boolean(s.passthroughActive);
+    p.addButton("ctrl:mr", 562, 260, 198, 42, isMr ? "Switch -> VR" : "Switch -> MR", {
+      active: isMr,
+      onClick: () => m.toggleXrPassthrough(),
     });
 
     // Row 4: Quality Profile (Auto 72Hz / High / Balanced / Perf)
@@ -626,8 +633,10 @@ export class VrPanelRig {
       active: sState.ghostOthers,
       onClick: () => m.toggleGhostOthers(),
     });
-    p.addButton("info:focus", 566, 434, btnW, 48, "Drill-down", {
-      onClick: () => m.focusSelectedInVr(),
+    const inDrill = sState.drilldownRootId !== null;
+    p.addButton("info:focus", 566, 434, btnW, 48, inDrill ? "Exit Drill" : "Drill-down", {
+      active: inDrill,
+      onClick: () => m.toggleDrilldown(),
     });
 
     // Provenance & License block

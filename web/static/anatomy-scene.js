@@ -2,7 +2,10 @@
 // desktop orbit/pan/zoom camera rig, clipping plane, ghosting, and `batchId` raycast picking.
 
 import {
+  collectDrilldownSet,
   computeClippingPlane,
+  computeDrilldownFraming,
+  computeFreehandClippingPlane,
   computeStructureOffset,
   computeSystemSpreadOffset,
   isStructureVisible,
@@ -26,23 +29,29 @@ export class AnatomyScene {
     this.systemOrder = [];
 
     this.state = {
-      mode: "assembled", // "assembled" | "radial" | "spread"
+      mode: "assembled", // "assembled" | "radial" | "spread" | "drilldown"
       explodeFactor: 0,
       systemVisible: new Map(),
       hiddenIds: new Set(),
       isolatedId: null,
+      drilldownRootId: null,
+      drilldownIds: null,
+      drilldownHideOthers: true,
       ghostOthers: false,
       visualMode: "normal", // "normal" | "ghost_skeleton" | "xray"
       selectedId: null,
       hoveredId: null,
-      clipAxis: "off",
+      clipAxis: "off", // "off" | "x" | "y" | "z" | "freehand"
       clipPos: 0.5,
       clipFlip: false,
+      clipFrozen: false,
+      passthroughActive: false,
     };
 
     // Shared real-time sectioning plane across all anatomical materials.
     this.clipPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 100);
     this.clipHelper = null;
+    this.studioGrid = null;
 
     // Dedicated single-mesh highlight overlay used in Ghost Others mode so the
     // selected structure stays crisp and solid while its owning system turns translucent.
@@ -130,11 +139,12 @@ export class AnatomyScene {
     rim.position.set(0.0, 2.4, -2.8);
     lights.add(rim);
 
-    // Subtle technical reference floor grid at y = 0 (meters)
+    // Subtle technical reference floor grid at y = 0 (meters); hidden in MR passthrough.
     const grid = new THREE.GridHelper(3.2, 16, 0x2b4360, 0x132030);
     grid.position.y = 0;
     grid.material.transparent = true;
     grid.material.opacity = 0.55;
+    this.studioGrid = grid;
     lights.add(grid);
 
     const worldEl = document.getElementById("world");
@@ -143,17 +153,34 @@ export class AnatomyScene {
 
   _setupClipHelper() {
     const THREE = this.THREE;
-    const geo = new THREE.PlaneGeometry(1.1, 1.9);
+    const group = new THREE.Group();
+    const geo = new THREE.PlaneGeometry(0.95, 0.95);
     const edges = new THREE.EdgesGeometry(geo);
-    const mat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.75,
-    });
-    this.clipHelper = new THREE.LineSegments(edges, mat);
-    this.clipHelper.visible = false;
-    this.rootGroup.add(this.clipHelper);
-    geo.dispose();
+    const frame = new THREE.LineSegments(
+      edges,
+      new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.9,
+      })
+    );
+    const fill = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.08,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    group.add(frame, fill);
+    group.visible = false;
+    group.renderOrder = 25;
+    this.clipHelper = group;
+    // Attach clipHelper to world scene root so freehand controller world poses match 1:1.
+    const worldEl = document.getElementById("world");
+    worldEl.object3D.add(this.clipHelper);
   }
 
   _bindPointerControls() {
@@ -331,6 +358,9 @@ export class AnatomyScene {
         roughness: systemId === "skeletal" ? 0.58 : 0.46,
         metalness: 0.04,
         side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
         clippingPlanes: activeClips,
       });
     } else {
@@ -411,29 +441,152 @@ export class AnatomyScene {
     this.applyDissectionState();
   }
 
-  setClipping(axis, pos, flip) {
-    this.state.clipAxis = axis;
-    this.state.clipPos = pos;
-    this.state.clipFlip = flip;
-    const cfg = computeClippingPlane(axis, pos, flip);
-    this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], cfg.constant);
+  setPassthroughVisuals(enabled) {
+    this.state.passthroughActive = Boolean(enabled);
+    if (this.studioGrid) {
+      this.studioGrid.visible = !enabled;
+    }
+    const renderer = this.sceneEl.renderer;
+    if (enabled) {
+      this.sceneEl.removeAttribute("background");
+      if (this.sceneEl.object3D) this.sceneEl.object3D.background = null;
+      if (renderer) renderer.setClearColor(0x000000, 0.0);
+    } else {
+      this.sceneEl.setAttribute("background", "color: #060910");
+      if (renderer) renderer.setClearColor(0x060910, 1.0);
+    }
+  }
 
-    const planes = cfg.enabled ? [this.clipPlane] : [];
+  _applyClipPlanesToMaterials(enabled) {
+    const planes = enabled ? [this.clipPlane] : [];
     for (const rec of this.systems.values()) {
       if (rec.solidMaterial) rec.solidMaterial.clippingPlanes = planes;
       if (rec.ghostMaterial) rec.ghostMaterial.clippingPlanes = planes;
     }
     this.focusOverlayMat.clippingPlanes = planes;
+  }
+
+  setClipping(axis, pos, flip) {
+    this.state.clipAxis = axis;
+    this.state.clipPos = pos;
+    this.state.clipFlip = flip;
+    if (axis !== "freehand") {
+      this.state.clipFrozen = false;
+    }
+
+    if (axis === "freehand") {
+      this._applyClipPlanesToMaterials(true);
+      if (this.clipHelper) this.clipHelper.visible = true;
+      return;
+    }
+
+    const cfg = computeClippingPlane(axis, pos, flip);
+    // Transform local body plane into rootGroup world space so clipping tracks scale/reposition.
+    const rp = this.rootGroup.position;
+    const sc = this.rootGroup.scale.x;
+    const wx = rp.x + cfg.center[0] * sc;
+    const wy = rp.y + cfg.center[1] * sc;
+    const wz = rp.z + cfg.center[2] * sc;
+    const worldConst = -(cfg.normal[0] * wx + cfg.normal[1] * wy + cfg.normal[2] * wz);
+    this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], worldConst);
+
+    this._applyClipPlanesToMaterials(cfg.enabled);
 
     if (this.clipHelper) {
       this.clipHelper.visible = cfg.enabled;
       if (cfg.enabled) {
-        this.clipHelper.position.set(cfg.center[0], cfg.center[1], cfg.center[2]);
+        this.clipHelper.position.set(wx, wy, wz);
+        this.clipHelper.scale.setScalar(sc);
         this.clipHelper.rotation.set(0, 0, 0);
         if (axis === "x") this.clipHelper.rotation.y = Math.PI / 2;
         else if (axis === "y") this.clipHelper.rotation.x = Math.PI / 2;
       }
     }
+  }
+
+  setFreehandClipFrozen(frozen) {
+    this.state.clipFrozen = Boolean(frozen);
+  }
+
+  /**
+   * Drive the freehand oblique clipping plane directly from the left Touch Plus controller pose.
+   */
+  updateFreehandClipPose(worldPos, worldQuat) {
+    if (this.state.clipAxis !== "freehand" || this.state.clipFrozen) return;
+    const THREE = this.THREE;
+    // Plane normal points along controller local +Y (palm-normal / blade slice orientation)
+    const normalVec = new THREE.Vector3(0, 1, 0).applyQuaternion(worldQuat).normalize();
+    const cfg = computeFreehandClippingPlane(
+      [worldPos.x, worldPos.y, worldPos.z],
+      [normalVec.x, normalVec.y, normalVec.z],
+      this.state.clipFlip
+    );
+    this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], cfg.constant);
+    this._applyClipPlanesToMaterials(true);
+
+    if (this.clipHelper) {
+      this.clipHelper.visible = true;
+      this.clipHelper.position.copy(worldPos);
+      // PlaneGeometry lies in XY with normal +Z; rotate +Z -> +Y (controller blade plane)
+      const qAlign = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+      this.clipHelper.quaternion.copy(worldQuat).multiply(qAlign);
+      this.clipHelper.scale.setScalar(0.55);
+    }
+  }
+
+  /**
+   * Activate Focus Drill-down on `structureId`: isolates its descendant/regional sub-assembly,
+   * frames it comfortably in front of the viewer, switches explosion to `explode_local`,
+   * and returns the owning system IDs so `app.js` can trigger a non-blocking LOD0 upgrade.
+   */
+  enterDrilldown(structureId, { inVr = false, viewerPos = [0, 1.45, 0], forwardDir = [0, 0, -1] } = {}) {
+    const ids = collectDrilldownSet(structureId, this.structuresById);
+    if (ids.size === 0) return { targetCount: 0, systemIds: [] };
+
+    const targets = [];
+    const sysSet = new Set();
+    for (const id of ids) {
+      const s = this.structuresById.get(id);
+      if (s) {
+        targets.push(s);
+        sysSet.add(s.system_id);
+      }
+    }
+
+    this.state.drilldownRootId = structureId;
+    this.state.drilldownIds = ids;
+    this.state.isolatedId = null;
+    this.state.ghostOthers = false;
+    this.state.mode = "drilldown";
+    if (this.state.explodeFactor < 0.05) {
+      this.state.explodeFactor = 0.25;
+    }
+
+    const framing = computeDrilldownFraming(targets, viewerPos, forwardDir, 0.85, 1.05);
+    if (inVr) {
+      this.setWorldPose(framing.rootPos, framing.scale);
+    } else {
+      this.orbit.goalTarget.set(framing.centroid[0], framing.centroid[1], framing.centroid[2]);
+      this.orbit.goalDistance = Math.max(0.35, Math.min(2.0, framing.diag * 1.9 + 0.2));
+    }
+
+    this.applyDissectionState();
+    this.applyVisibilityAndHighlights();
+    return { targetCount: ids.size, systemIds: [...sysSet], framing };
+  }
+
+  exitDrilldown({ inVr = false } = {}) {
+    this.state.drilldownRootId = null;
+    this.state.drilldownIds = null;
+    this.state.mode = "assembled";
+    this.state.explodeFactor = 0;
+    if (inVr) {
+      this.setWorldPose([0, 0, -1.55], 1.0);
+    } else {
+      this.focusRegion(null);
+    }
+    this.applyDissectionState();
+    this.applyVisibilityAndHighlights();
   }
 
   setHovered(structureId, pointerPos) {
@@ -484,6 +637,8 @@ export class AnatomyScene {
 
   resetVisibility() {
     this.state.isolatedId = null;
+    this.state.drilldownRootId = null;
+    this.state.drilldownIds = null;
     this.state.ghostOthers = false;
     this.state.hiddenIds.clear();
     for (const id of this.systemOrder) {
@@ -543,7 +698,13 @@ export class AnatomyScene {
       for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
         const s = this.structuresById.get(structId);
         if (!s) continue;
-        const off = computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+        const off = computeStructureOffset(
+          s,
+          this.state.mode,
+          this.state.explodeFactor,
+          sysOff,
+          this.state.drilldownIds
+        );
         this._tempMatrix.makeTranslation(off[0], off[1], off[2]);
         batched.setMatrixAt(instanceId, this._tempMatrix);
       }
@@ -572,7 +733,13 @@ export class AnatomyScene {
     const sysOff = rec
       ? computeSystemSpreadOffset(rec.def.spread_slot, this.systemOrder.length, this.state.explodeFactor)
       : [0, 0, 0];
-    return computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+    return computeStructureOffset(
+      s,
+      this.state.mode,
+      this.state.explodeFactor,
+      sysOff,
+      this.state.drilldownIds
+    );
   }
 
   pickWithRay(raycaster) {
@@ -607,7 +774,9 @@ export class AnatomyScene {
       if (!batched) continue;
 
       const sysShown =
-        this.state.isolatedId !== null || Boolean(this.state.systemVisible.get(systemId));
+        this.state.isolatedId !== null ||
+        (this.state.drilldownIds !== null && this.state.drilldownIds.size > 0) ||
+        Boolean(this.state.systemVisible.get(systemId));
       batched.visible = sysShown;
 
       const useGhost =

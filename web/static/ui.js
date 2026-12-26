@@ -8,6 +8,7 @@ export class AtlasUI {
 
     this.els = {
       controlPanel: document.getElementById("control-panel"),
+      btnEnterMr: document.getElementById("btn-enter-mr"),
       btnTogglePanel: document.getElementById("btn-toggle-panel"),
       subtitle: document.getElementById("dataset-subtitle"),
       loadingStatus: document.getElementById("loading-status"),
@@ -39,6 +40,10 @@ export class AtlasUI {
   }
 
   _bindEvents() {
+    this.els.btnEnterMr?.addEventListener("click", () => {
+      this.handlers.onEnterMr?.();
+    });
+
     this.els.btnTogglePanel?.addEventListener("click", () => {
       const collapsed = this.els.controlPanel.classList.toggle("is-collapsed");
       this.els.btnTogglePanel.textContent = collapsed ? "Show" : "Hide";
@@ -307,6 +312,7 @@ export class AtlasUI {
     const ta2Tag = s.ta2_code ? `TA2 ${s.ta2_code}` : "No TA2 ID";
     const isolated = sceneState.isolatedId === s.id;
     const ghosted = sceneState.ghostOthers;
+    const inDrill = sceneState.drilldownRootId !== null;
 
     body.innerHTML = `
       <div class="av-section">
@@ -330,6 +336,7 @@ export class AtlasUI {
           <button type="button" class="tm-btn tm-btn--sm ${isolated ? "tm-btn--primary" : ""}" id="btn-isolate">Isolate</button>
           <button type="button" class="tm-btn tm-btn--sm" id="btn-hide">Hide</button>
           <button type="button" class="tm-btn tm-btn--sm ${ghosted ? "tm-btn--primary" : ""}" id="btn-ghost">Ghost Others</button>
+          <button type="button" class="tm-btn tm-btn--sm ${inDrill ? "tm-btn--primary" : ""}" id="btn-drilldown">${inDrill ? "Exit Drill" : "Drill-down"}</button>
           <button type="button" class="tm-btn tm-btn--sm" id="btn-focus">Focus</button>
           <button type="button" class="tm-btn tm-btn--sm" id="btn-reset">Reset</button>
         </div>
@@ -353,6 +360,7 @@ export class AtlasUI {
     body.querySelector("#btn-isolate")?.addEventListener("click", () => this.handlers.onIsolate?.());
     body.querySelector("#btn-hide")?.addEventListener("click", () => this.handlers.onHide?.());
     body.querySelector("#btn-ghost")?.addEventListener("click", () => this.handlers.onGhostOthers?.());
+    body.querySelector("#btn-drilldown")?.addEventListener("click", () => this.handlers.onDrilldown?.());
     body.querySelector("#btn-focus")?.addEventListener("click", () => this.handlers.onFocus?.(s.id));
     body.querySelector("#btn-reset")?.addEventListener("click", () => this.handlers.onResetAll?.());
 

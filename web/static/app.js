@@ -34,8 +34,125 @@ async function boot() {
   let countsBySystem = new Map();
   let panelRig = null;
   let vrControls = null;
+  let activeArSession = null;
 
   const uiLayer = document.getElementById("ui-layer");
+
+  async function upgradeSystemsToLod0(systemIds) {
+    for (const sysId of systemIds) {
+      const rec = scene.systems.get(sysId);
+      if (!rec || rec.loadedLod === "lod0") continue;
+      const sysMeta = systemsMeta.find((m) => m.id === sysId);
+      const shard = sysMeta?.shards?.lod0;
+      if (!shard) continue;
+      ui.setSystemLoadState(sysId, countsBySystem.get(sysId) ?? 0, "LOD0…");
+      try {
+        const res = await workerLoader.loadShard(sysId, "lod0", shard.url);
+        scene.mountSystemShard(sysId, "lod0", res);
+        ui.setSystemLoadState(
+          sysId,
+          countsBySystem.get(sysId) ?? 0,
+          `LOD0 ${res.decodeMs.toFixed(0)}ms`
+        );
+        panelRig?.markDirty("info");
+      } catch (err) {
+        console.warn(`Non-blocking LOD0 upgrade failed for ${sysId}:`, err);
+      }
+    }
+  }
+
+  async function enterMixedReality() {
+    if (!navigator.xr) {
+      ui.setLoadingStatus("WebXR unavailable in this browser.");
+      return;
+    }
+    try {
+      const supported = await navigator.xr.isSessionSupported("immersive-ar");
+      if (!supported) {
+        ui.setLoadingStatus("MR Passthrough (immersive-ar) is not supported on this device.");
+        vrControls?.showToast("MR unsupported on device");
+        return;
+      }
+      scene.setPassthroughVisuals(true);
+      if (typeof sceneEl.enterAR === "function") {
+        await sceneEl.enterAR();
+      } else {
+        const session = await navigator.xr.requestSession("immersive-ar", {
+          optionalFeatures: ["local-floor", "bounded-floor", "hand-tracking"],
+        });
+        activeArSession = session;
+        await sceneEl.renderer.xr.setSession(session);
+        if (uiLayer) uiLayer.hidden = true;
+        vrControls?.onEnterVr();
+        syncVrSelectionLabel();
+        session.addEventListener("end", () => {
+          activeArSession = null;
+          scene.setPassthroughVisuals(false);
+          vrControls?.onExitVr();
+          if (uiLayer) uiLayer.hidden = false;
+        });
+      }
+      vrControls?.showToast("MR Passthrough · 1:1 Scale");
+    } catch (err) {
+      console.warn("MR passthrough entry failed:", err);
+      scene.setPassthroughVisuals(false);
+      ui.setLoadingStatus(`MR entry failed: ${err.message}`);
+    }
+  }
+
+  async function toggleXrPassthrough() {
+    const wantMr = !scene.state.passthroughActive;
+    // Cleanly end active session and re-enter target XR mode.
+    if (activeArSession) {
+      await activeArSession.end().catch(() => {});
+    } else if (sceneEl.is("vr-mode") || sceneEl.is("ar-mode")) {
+      await sceneEl.exitVR?.();
+    }
+    if (wantMr) {
+      await enterMixedReality();
+    } else {
+      scene.setPassthroughVisuals(false);
+      await sceneEl.enterVR?.();
+    }
+  }
+
+  function toggleDrilldown() {
+    if (scene.state.drilldownRootId !== null) {
+      scene.exitDrilldown({ inVr: Boolean(vrControls?.inVr) });
+      ui.renderInspector(currentDetail, scene.state);
+      syncVrSelectionLabel();
+      panelRig?.markDirty();
+      vrControls?.showToast("Exited Drill-down (1:1)");
+      return;
+    }
+    if (!currentDetail) return;
+    const inVr = Boolean(vrControls?.inVr);
+    let viewerPos = [0, 1.45, 0];
+    let forwardDir = [0, 0, -1];
+    if (inVr && camEl?.object3D) {
+      const p = new window.AFRAME.THREE.Vector3();
+      const d = new window.AFRAME.THREE.Vector3(0, 0, -1);
+      const q = new window.AFRAME.THREE.Quaternion();
+      camEl.object3D.getWorldPosition(p);
+      camEl.object3D.getWorldQuaternion(q);
+      d.applyQuaternion(q).normalize();
+      viewerPos = [p.x, p.y, p.z];
+      forwardDir = [d.x, d.y, d.z];
+    }
+    const res = scene.enterDrilldown(currentDetail.structure.id, {
+      inVr,
+      viewerPos,
+      forwardDir,
+    });
+    ui.renderInspector(currentDetail, scene.state);
+    syncVrSelectionLabel();
+    panelRig?.markDirty();
+    if (res.systemIds.length > 0) {
+      vrControls?.showToast(`Drill-down (${res.targetCount} parts · LOD0)`);
+      // Non-blocking Web Worker LOD0 detail upgrade for drilled-down system(s)
+      upgradeSystemsToLod0(res.systemIds);
+    }
+  }
 
   function applyQualitySettings(settings) {
     const renderer = sceneEl.renderer;
@@ -51,6 +168,9 @@ async function boot() {
   }
 
   const ui = new AtlasUI({
+    onEnterMr: () => {
+      enterMixedReality();
+    },
     onLanguageChange: () => {
       ui.refreshSystemLabels();
       ui.renderRegions(regionsMeta);
@@ -102,6 +222,9 @@ async function boot() {
       scene.toggleGhostOthers();
       ui.renderInspector(currentDetail, scene.state);
       panelRig?.markDirty("info");
+    },
+    onDrilldown: () => {
+      toggleDrilldown();
     },
     onFocus: (id) => {
       scene.focusStructure(id);
@@ -241,6 +364,18 @@ async function boot() {
     },
     setClipAxis: (axis) => {
       scene.setClipping(axis, scene.state.clipPos, scene.state.clipFlip);
+      if (axis === "freehand") {
+        vrControls.showToast("Freehand Clip: Left Controller");
+      }
+      panelRig.markDirty("ctrl");
+    },
+    toggleFreezeClip: () => {
+      if (scene.state.clipAxis !== "freehand") {
+        scene.setClipping("freehand", scene.state.clipPos, scene.state.clipFlip);
+      }
+      const next = !scene.state.clipFrozen;
+      scene.setFreehandClipFrozen(next);
+      vrControls.showToast(next ? "Clip Plane Frozen" : "Clip Plane Live");
       panelRig.markDirty("ctrl");
     },
     getVisualMode: () => scene.state.visualMode,
@@ -249,8 +384,8 @@ async function boot() {
       scene.setVisualMode(next);
       panelRig.markDirty("ctrl");
     },
-    toggleMrPlaceholder: () => {
-      vrControls.showToast("MR Passthrough activates in M4");
+    toggleXrPassthrough: () => {
+      toggleXrPassthrough();
     },
     getQualityProfile: () => quality.profile,
     setQualityProfile: (profileId) => {
@@ -292,21 +427,8 @@ async function boot() {
       scene.toggleGhostOthers();
       panelRig.markDirty("info");
     },
-    focusSelectedInVr: () => {
-      if (!currentDetail) return;
-      const s = currentDetail.structure;
-      const diag = Math.hypot(
-        s.bbox_max[0] - s.bbox_min[0],
-        s.bbox_max[1] - s.bbox_min[1],
-        s.bbox_max[2] - s.bbox_min[2]
-      );
-      const scale = Math.max(1.2, Math.min(4.5, 0.75 / Math.max(0.12, diag)));
-      scene.setWorldPose(
-        [-s.centroid[0] * scale, 1.38 - s.centroid[1] * scale, -1.1 - s.centroid[2] * scale],
-        scale
-      );
-      syncVrSelectionLabel();
-      panelRig.markDirty("info");
+    toggleDrilldown: () => {
+      toggleDrilldown();
     },
   });
 
@@ -347,6 +469,7 @@ async function boot() {
   });
 
   sceneEl.addEventListener("exit-vr", () => {
+    scene.setPassthroughVisuals(false);
     vrControls.onExitVr();
     if (uiLayer) uiLayer.hidden = false;
   });

@@ -496,6 +496,17 @@ export class VrControllerManager {
       }
     }
 
+    // 3b. Freehand oblique clipping plane bound to left Touch Plus controller pose
+    if (
+      this.anatomyScene.state.clipAxis === "freehand" &&
+      !this.anatomyScene.state.clipFrozen &&
+      this.lcEl?.object3D
+    ) {
+      this.lcEl.object3D.getWorldPosition(this._tmpHandL);
+      this.lcEl.object3D.getWorldQuaternion(this._tmpQuat);
+      this.anatomyScene.updateFreehandClipPose(this._tmpHandL, this._tmpQuat);
+    }
+
     // 4. Update both laser beams with exact termination at panel or anatomy hit
     const showBeams = this.uiVisibility !== "clean";
     let hoverWidgetId = null;
