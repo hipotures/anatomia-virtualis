@@ -10,6 +10,8 @@ export class PinQuizController {
     this.hintLevel = 0; // 0 = none, 1 = system, 2 = region, 3 = ghost reveal
     this.lastOutcome = null; // { correct, pickedId, expectedId, expectedName }
     this.finished = false;
+    this._lastSubmitMs = 0;
+    this._lastPickedId = null;
   }
 
   start(session) {
@@ -19,6 +21,8 @@ export class PinQuizController {
     this.hintLevel = 0;
     this.lastOutcome = null;
     this.finished = !session?.questions || session.questions.length === 0;
+    this._lastSubmitMs = 0;
+    this._lastPickedId = null;
     return this.currentQuestion();
   }
 
@@ -29,6 +33,8 @@ export class PinQuizController {
     this.hintLevel = 0;
     this.lastOutcome = null;
     this.finished = false;
+    this._lastSubmitMs = 0;
+    this._lastPickedId = null;
   }
 
   isActive() {
@@ -59,10 +65,20 @@ export class PinQuizController {
   /**
    * Evaluate a choice/3D pick against the current question.
    * Accepts exact `target_id` or a bilateral twin sharing the same TA2 code.
+   * Guards against accidental double-clicks via optional `expectedIndex` and a
+   * 180 ms duplicate-pick debounce.
    */
-  submitAnswer(pickedId, structuresById = null) {
+  submitAnswer(pickedId, structuresById = null, { expectedIndex = null, nowMs = Date.now() } = {}) {
     const q = this.currentQuestion();
     if (!q) return null;
+    if (expectedIndex !== null && expectedIndex !== this.index) {
+      return null;
+    }
+    if (this._lastPickedId === pickedId && nowMs - this._lastSubmitMs < 180) {
+      return null;
+    }
+    this._lastPickedId = pickedId;
+    this._lastSubmitMs = nowMs;
 
     let correct = pickedId === q.target_id;
     if (!correct && q.ta2_code && structuresById) {

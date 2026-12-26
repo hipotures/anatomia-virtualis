@@ -56,11 +56,33 @@ async function boot() {
   let activeArSession = null;
   let vrInfoTab = "inspector";
   let sseStatus = "disconnected";
+  let preQuizSnapshot = null;
+  let detailReqId = 0;
 
   const uiLayer = document.getElementById("ui-layer");
 
+  function renderCurrentInspector() {
+    const id = currentDetail?.structure?.id;
+    const isDetached = id !== undefined && id !== null && scene.isOrganDetached(id);
+    ui.renderInspector(currentDetail, scene.state, { isDetached });
+  }
+
+  function syncDissectionControls() {
+    ui.setSpreadLayoutState(scene.state.mode, scene.state.spreadLayout);
+    ui.setLayerState(scene.state.maxDissectionLayer);
+    ui.setPeelingState(scene.state.peelingMode);
+    ui.setPoseState(scene.state.bodyPose);
+    ui.setFasciaState(scene.state.showFascia);
+    ui.syncSystemCheckboxes(scene.state.systemVisible);
+    ui.setHistoryState(scene.history.summary(), scene.detachedTransforms.size);
+    renderCurrentInspector();
+    panelRig?.markDirty();
+  }
+
   function syncQuizViews() {
     ui.renderQuizHud(quiz.summary());
+    renderCurrentInspector();
+    syncVrSelectionLabel();
     panelRig?.markDirty("info");
   }
 
@@ -69,6 +91,8 @@ async function boot() {
     const q = summary.question;
     if (!q) {
       scene.clearPin();
+      scene.setExamMode(false);
+      ui.setExamMode(false);
       if (scene.state.ghostOthers) {
         scene.state.ghostOthers = false;
         scene.applyVisibilityAndHighlights();
@@ -105,6 +129,21 @@ async function boot() {
         count: 5,
         system: systemId || null,
       });
+      if (!preQuizSnapshot) {
+        preQuizSnapshot = {
+          hiddenIds: new Set(scene.state.hiddenIds),
+          isolatedId: scene.state.isolatedId,
+          ghostOthers: scene.state.ghostOthers,
+          selectedId: scene.state.selectedId,
+          peelingMode: scene.state.peelingMode,
+          maxDissectionLayer: scene.state.maxDissectionLayer,
+          systemVisible: new Map(scene.state.systemVisible),
+        };
+      }
+      scene.setExamMode(true);
+      ui.setExamMode(true);
+      scene.setPeelingMode(false);
+      ui.setPeelingState(false);
       quiz.start(session);
       vrInfoTab = "quiz";
       presentCurrentQuizQuestion();
@@ -120,7 +159,20 @@ async function boot() {
   function stopQuiz() {
     quiz.stop();
     scene.clearPin();
-    if (scene.state.ghostOthers) {
+    scene.setExamMode(false);
+    ui.setExamMode(false);
+    if (preQuizSnapshot) {
+      scene.state.hiddenIds = new Set(preQuizSnapshot.hiddenIds);
+      scene.state.isolatedId = preQuizSnapshot.isolatedId;
+      scene.state.ghostOthers = preQuizSnapshot.ghostOthers;
+      scene.state.selectedId = preQuizSnapshot.selectedId;
+      scene.state.peelingMode = preQuizSnapshot.peelingMode;
+      scene.state.maxDissectionLayer = preQuizSnapshot.maxDissectionLayer;
+      scene.state.systemVisible = new Map(preQuizSnapshot.systemVisible);
+      preQuizSnapshot = null;
+      scene.applyVisibilityAndHighlights();
+      syncDissectionControls();
+    } else if (scene.state.ghostOthers) {
       scene.state.ghostOthers = false;
       scene.applyVisibilityAndHighlights();
     }
@@ -128,8 +180,8 @@ async function boot() {
     syncQuizViews();
   }
 
-  function handleQuizAnswer(pickedId) {
-    const res = quiz.submitAnswer(pickedId, scene.structuresById);
+  function handleQuizAnswer(pickedId, expectedIndex = null) {
+    const res = quiz.submitAnswer(pickedId, scene.structuresById, { expectedIndex });
     if (!res) return;
     vrControls?.showToast(
       res.outcome.correct
@@ -199,7 +251,7 @@ async function boot() {
         scene.setVisualMode("normal");
         scene.setDissection("assembled", 0);
         ui.setAllSystemCheckboxes(true);
-        ui.renderInspector(currentDetail, scene.state);
+        syncDissectionControls();
         syncVrSelectionLabel();
         panelRig?.markDirty();
         vrControls?.showToast("Instructor reset scene");
@@ -313,7 +365,7 @@ async function boot() {
     persistPrefs({ anatLang: lang });
     ui.refreshSystemLabels();
     ui.renderRegions(regionsMeta);
-    ui.renderInspector(currentDetail, scene.state);
+    renderCurrentInspector();
     ui.renderQuizHud(quiz.summary());
     syncVrSelectionLabel();
     panelRig?.markDirty();
@@ -507,7 +559,7 @@ async function boot() {
     },
     onUiLangChange: (uiLang) => {
       persistPrefs({ uiLang });
-      ui.renderInspector(currentDetail, scene.state);
+      renderCurrentInspector();
       ui.renderQuizHud(quiz.summary());
     },
     onLanguageChange: (anatLang) => {
@@ -553,11 +605,85 @@ async function boot() {
       } else {
         scene.animateDissection("radial", 0.85, { durationMs: 4200, frameDesktop: true });
       }
+      ui.setSpreadLayoutState(mode, scene.state.spreadLayout);
     },
     onDissectionChange: (mode, factor) => {
       scene.setDissection(mode, factor, { frameDesktop: true });
+      ui.setSpreadLayoutState(mode, scene.state.spreadLayout);
       syncVrSelectionLabel();
       panelRig?.markDirty("ctrl");
+    },
+    onSpreadLayoutChange: (layout) => {
+      scene.setSpreadLayout(layout);
+      ui.setSpreadLayoutState(scene.state.mode, scene.state.spreadLayout);
+      syncVrSelectionLabel();
+      panelRig?.markDirty("ctrl");
+    },
+    onCarouselStep: (dir) => {
+      scene.cycleCarousel(dir);
+      ui.setSpreadLayoutState(scene.state.mode, scene.state.spreadLayout);
+      syncVrSelectionLabel();
+      panelRig?.markDirty("ctrl");
+    },
+    onLayerChange: (layerIdx) => {
+      scene.setMaxDissectionLayer(layerIdx);
+      panelRig?.markDirty();
+    },
+    onPeelingToggle: (explicitVal) => {
+      const next = typeof explicitVal === "boolean" ? explicitVal : !scene.state.peelingMode;
+      scene.setPeelingMode(next);
+      ui.setPeelingState(next);
+      panelRig?.markDirty("ctrl");
+    },
+    onUndo: () => {
+      const entry = scene.undo();
+      if (entry) {
+        syncDissectionControls();
+        vrControls?.showToast(`Undo: ${entry.label}`);
+      }
+    },
+    onRedo: () => {
+      const entry = scene.redo();
+      if (entry) {
+        syncDissectionControls();
+        vrControls?.showToast(`Redo: ${entry.label}`);
+      }
+    },
+    onBodyPoseChange: (pose) => {
+      scene.setBodyPose(pose, { frameDesktop: true });
+      ui.setPoseState(scene.state.bodyPose);
+      panelRig?.markDirty("ctrl");
+    },
+    onPullOutOrgan: (id) => {
+      if (scene.pullOutOrgan(id)) {
+        syncDissectionControls();
+        syncVrSelectionLabel();
+      }
+    },
+    onReturnOrgan: (id) => {
+      if (scene.returnOrgan(id)) {
+        syncDissectionControls();
+        syncVrSelectionLabel();
+      }
+    },
+    onReturnAllOrgans: () => {
+      if (scene.returnAllOrgans()) {
+        syncDissectionControls();
+        syncVrSelectionLabel();
+      }
+    },
+    onLocalExplode: (id) => {
+      if (scene.startLocalExplode(id)) {
+        ui.setDissectionReadout("local_explode", 0.85);
+        ui.setSpreadLayoutState("local_explode", scene.state.spreadLayout);
+        renderCurrentInspector();
+        panelRig?.markDirty();
+      }
+    },
+    onToggleLock: () => {
+      scene.toggleLockSelected();
+      renderCurrentInspector();
+      panelRig?.markDirty("info");
     },
     onLodChange: (lod) => {
       ui.setLodState(lod);
@@ -594,7 +720,7 @@ async function boot() {
     },
     onIsolate: () => {
       scene.isolateSelected();
-      ui.renderInspector(currentDetail, scene.state);
+      renderCurrentInspector();
       panelRig?.markDirty("info");
     },
     onHide: () => {
@@ -603,7 +729,7 @@ async function boot() {
     },
     onGhostOthers: () => {
       scene.toggleGhostOthers();
-      ui.renderInspector(currentDetail, scene.state);
+      renderCurrentInspector();
       panelRig?.markDirty("info");
     },
     onDrilldown: () => {
@@ -618,14 +744,14 @@ async function boot() {
       scene.focusRegion(null);
       scene.setVisualMode("normal");
       ui.setAllSystemCheckboxes(true);
-      ui.renderInspector(currentDetail, scene.state);
+      syncDissectionControls();
       panelRig?.markDirty();
     },
     onStartQuiz: (mode, systemId) => {
       startQuiz(mode, systemId);
     },
-    onQuizChoice: (structureId) => {
-      handleQuizAnswer(structureId);
+    onQuizChoice: (structureId, expectedIndex) => {
+      handleQuizAnswer(structureId, expectedIndex);
     },
     onQuizHint: () => {
       triggerQuizHint();
@@ -683,7 +809,12 @@ async function boot() {
   const scene = new AnatomyScene(sceneEl, {
     onDissectionProgress: (mode, factor) => {
       ui.setDissectionReadout(mode, factor);
+      ui.setSpreadLayoutState(mode, scene.state.spreadLayout);
       syncVrSelectionLabel();
+      panelRig?.markDirty("ctrl");
+    },
+    onHistoryChange: (summary) => {
+      ui.setHistoryState(summary, scene.detachedTransforms.size);
       panelRig?.markDirty("ctrl");
     },
     onFrameTick: (dtMs, dtSec) => {
@@ -699,28 +830,47 @@ async function boot() {
       panelRig?.markDirty("info");
     },
     onHover: (id, pos) => {
+      if (scene.state.examMode) {
+        ui.renderHover(null, null);
+        return;
+      }
       const rec = id !== null ? scene.structuresById.get(id) : null;
       ui.renderHover(rec, pos);
     },
     onHoverMove: (id, pos) => {
+      if (scene.state.examMode) {
+        ui.renderHover(null, null);
+        return;
+      }
       const rec = id !== null ? scene.structuresById.get(id) : null;
       ui.renderHover(rec, pos);
     },
     onSelect: async (id) => {
       if (id !== null && quiz.isActive() && quiz.summary().mode === "find_structure") {
-        handleQuizAnswer(id);
+        handleQuizAnswer(id, quiz.index);
         return;
       }
+      const reqId = ++detailReqId;
       if (id === null) {
         currentDetail = null;
-        ui.renderInspector(null, scene.state);
+        renderCurrentInspector();
+        syncVrSelectionLabel();
+        panelRig?.markDirty("info");
+        return;
+      }
+      if (scene.state.examMode) {
+        renderCurrentInspector();
         syncVrSelectionLabel();
         panelRig?.markDirty("info");
         return;
       }
       try {
-        currentDetail = await fetchStructureDetail(id);
-        ui.renderInspector(currentDetail, scene.state);
+        const detail = await fetchStructureDetail(id);
+        if (reqId !== detailReqId || scene.state.selectedId !== id) {
+          return;
+        }
+        currentDetail = detail;
+        renderCurrentInspector();
         syncVrSelectionLabel();
         panelRig?.markDirty("info");
       } catch (err) {
@@ -848,6 +998,43 @@ async function boot() {
     toggleXrPassthrough: () => {
       toggleXrPassthrough();
     },
+    isExamMode: () => Boolean(scene.state.examMode),
+    getDetachedCount: () => scene.detachedTransforms.size,
+    canUndo: () => scene.history.canUndo(),
+    togglePeelingMode: () => {
+      const next = !scene.state.peelingMode;
+      scene.setPeelingMode(next);
+      ui.setPeelingState(next);
+      vrControls?.showToast(next ? "Peeling Mode: ON" : "Peeling Mode: OFF");
+      panelRig?.markDirty("ctrl");
+    },
+    toggleOrganGrabMode: () => {
+      const next = !scene.state.organGrabMode;
+      scene.setOrganGrabMode(next);
+      vrControls?.showToast(next ? "Organ Grab (R-Grip): ON" : "Organ Grab: Proximity");
+      panelRig?.markDirty("ctrl");
+    },
+    undo: () => {
+      const entry = scene.undo();
+      if (entry) {
+        syncDissectionControls();
+        vrControls?.showToast(`Undo: ${entry.label}`);
+      }
+    },
+    cycleBodyPose: () => {
+      const order = ["standing", "supine", "prone"];
+      const next = order[(order.indexOf(scene.state.bodyPose) + 1) % order.length];
+      scene.setBodyPose(next, { frameDesktop: false });
+      ui.setPoseState(next);
+      vrControls?.showToast(`Pose: ${next}`);
+      panelRig?.markDirty("ctrl");
+    },
+    returnAllOrgans: () => {
+      if (scene.returnAllOrgans()) {
+        syncDissectionControls();
+        vrControls?.showToast("Returned all organs");
+      }
+    },
     getQualityProfile: () => quality.profile,
     setQualityProfile: (profileId) => {
       const settings = quality.setProfile(profileId);
@@ -905,8 +1092,8 @@ async function boot() {
     stopQuiz: () => {
       stopQuiz();
     },
-    submitQuizChoice: (structureId) => {
-      handleQuizAnswer(structureId);
+    submitQuizChoice: (structureId, expectedIndex) => {
+      handleQuizAnswer(structureId, expectedIndex);
     },
     triggerQuizHint: () => {
       triggerQuizHint();
@@ -923,10 +1110,16 @@ async function boot() {
     {
       onSelectStructure: (id) => {
         if (quiz.isActive() && quiz.summary().mode === "find_structure") {
-          handleQuizAnswer(id);
+          handleQuizAnswer(id, quiz.index);
           return;
         }
         scene.selectStructure(id, { focusCamera: false });
+      },
+      onPeelStructure: (id) => {
+        if (scene.peelStructure(id)) {
+          syncDissectionControls();
+          vrControls?.showToast("Peeled layer (Undo available)");
+        }
       },
       onToggleExplode: () => {
         const closing = scene.state.explodeFactor > 0.05;
@@ -993,7 +1186,7 @@ async function boot() {
 
   ui.renderSystems(systemsMeta, countsBySystem);
   ui.renderRegions(regionsMeta);
-  ui.renderInspector(null, scene.state);
+  syncDissectionControls();
   panelRig.markDirty();
 
   window.__AV__ = {

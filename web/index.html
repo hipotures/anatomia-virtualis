@@ -83,6 +83,41 @@
             <button type="button" class="tm-segmented__option" data-mode="spread" aria-pressed="false" data-i18n="modeSpread">Spread</button>
           </div>
           <input id="explode-slider" class="av-range" type="range" min="0" max="100" value="0" aria-label="Explosion factor">
+          <div id="spread-layout-row" class="av-inline-row" hidden>
+            <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Spread layout">
+              <button type="button" class="tm-segmented__option" data-spread-layout="gallery" aria-pressed="true" data-i18n="spreadGallery">Gallery</button>
+              <button type="button" class="tm-segmented__option" data-spread-layout="carousel" aria-pressed="false" data-i18n="spreadCarousel">Carousel</button>
+            </div>
+            <button id="btn-carousel-prev" type="button" class="tm-btn tm-btn--sm" title="Previous system" hidden>‹</button>
+            <button id="btn-carousel-next" type="button" class="tm-btn tm-btn--sm" title="Next system" hidden>›</button>
+          </div>
+
+          <div class="av-label-row">
+            <span class="av-label" data-i18n="lblLayers">Anatomical Layers</span>
+            <span id="layer-label" class="av-mono av-subtitle">6/6 · Fascia &amp; Adipose</span>
+          </div>
+          <input id="layer-slider" class="av-range" type="range" min="0" max="6" step="1" value="6" aria-label="Anatomical dissection layer depth">
+
+          <div class="av-label-row">
+            <span class="av-label" data-i18n="lblDissectionTools">Dissection Tools</span>
+            <label class="av-switch-label" title="Click structures to peel away layer by layer (Shortcut: P)">
+              <span data-i18n="lblPeel">Peel (P)</span>
+              <input id="toggle-peel" type="checkbox" class="tm-switch" aria-label="Toggle peeling mode">
+            </label>
+          </div>
+          <div class="av-btn-row av-btn-row--fill">
+            <button id="btn-undo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnUndo">Undo</button>
+            <button id="btn-redo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnRedo">Redo</button>
+            <button id="btn-return-all" type="button" class="tm-btn tm-btn--sm tm-btn--primary" hidden data-i18n="btnReturnAll">Return All</button>
+          </div>
+
+          <span class="av-label" data-i18n="lblPose">Body Pose</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Body pose">
+            <button type="button" class="tm-segmented__option" data-pose="standing" aria-pressed="true" data-i18n="poseStanding">Standing</button>
+            <button type="button" class="tm-segmented__option" data-pose="supine" aria-pressed="false" data-i18n="poseSupine">Supine</button>
+            <button type="button" class="tm-segmented__option" data-pose="prone" aria-pressed="false" data-i18n="poseProne">Prone</button>
+          </div>
+
           <span class="av-label" data-i18n="lblGeometry">Geometry Detail</span>
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Geometry detail">
             <button type="button" class="tm-segmented__option" data-lod="lod1" aria-pressed="true" data-i18n="lod1">LOD1 (Quest)</button>

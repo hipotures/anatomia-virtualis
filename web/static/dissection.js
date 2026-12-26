@@ -1,4 +1,5 @@
-// Pure dissection, explosion, System Spread, Focus Drill-down, and clipping-plane math.
+// Pure dissection, explosion, Local Explode, dynamic Gallery/Carousel Spread,
+// Focus Drill-down, anatomical table pose, layer visibility, and clipping-plane math.
 // Kept framework-free so it can be unit-tested directly in Node.js.
 
 export const BODY_BOUNDS = {
@@ -6,9 +7,18 @@ export const BODY_BOUNDS = {
   max: [0.36, 1.72, 0.16],
 };
 
+export const DISSECTION_LAYERS = Object.freeze([
+  { id: 0, en: "Skeleton", pl: "Kościec" },
+  { id: 1, en: "Joints & Ligaments", pl: "Stawy i więzadła" },
+  { id: 2, en: "Viscera & CNS", pl: "Narządy i OUN" },
+  { id: 3, en: "Vessels & Nerves", pl: "Naczynia i nerwy" },
+  { id: 4, en: "Deep Muscles", pl: "Mięśnie głębokie" },
+  { id: 5, en: "Superficial Muscles", pl: "Mięśnie powierzchowne" },
+  { id: 6, en: "Fascia & Adipose", pl: "Powięzie i tłuszcz" },
+]);
+
 /**
- * Compute System Spread world offset [dx, dy, dz] for an anatomical system
- * along a curved horizontal arc around the observer at 1:1 scale.
+ * Legacy arc offset kept for compatibility with existing callers/tests.
  */
 export function computeSystemSpreadOffset(spreadSlot, totalSystems, factor) {
   const t = clamp01(factor);
@@ -25,6 +35,171 @@ export function computeSystemSpreadOffset(spreadSlot, totalSystems, factor) {
 }
 
 /**
+ * Dynamic bounding-box-aware Spread layout (`gallery` or `carousel`) eliminating
+ * system overlap across 0, 1, or N visible anatomical systems.
+ *
+ * `visibleSystems`: array of `{ id, width }` (width in meters from live system AABB).
+ * Returns `Map<systemId, [dx, dy, dz]>`.
+ */
+export function computeDynamicSpreadOffsets(
+  visibleSystems,
+  factor,
+  { layout = "gallery", activeSystemId = null, gapMeters = 0.24 } = {}
+) {
+  const out = new Map();
+  const t = clamp01(factor);
+  const n = visibleSystems.length;
+  if (n === 0) return out;
+  if (n === 1 || t <= 0) {
+    for (const s of visibleSystems) out.set(s.id, [0, 0, 0]);
+    return out;
+  }
+
+  // Compute cumulative non-overlapping horizontal centers from real system widths.
+  const widths = visibleSystems.map((s) => Math.max(0.42, Number.isFinite(s.width) ? s.width : 0.68));
+  const positions = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    positions[i] = positions[i - 1] + 0.5 * widths[i - 1] + gapMeters + 0.5 * widths[i];
+  }
+
+  const totalSpan = positions[n - 1];
+  let centerShift = totalSpan * 0.5;
+  if (layout === "carousel" && activeSystemId) {
+    const activeIdx = visibleSystems.findIndex((s) => s.id === activeSystemId);
+    if (activeIdx >= 0) {
+      centerShift = positions[activeIdx];
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const xRaw = positions[i] - centerShift;
+    const dx = xRaw * t;
+    // Gentle concave bow toward viewer in gallery; in carousel push non-active systems slightly back.
+    const distNorm = totalSpan > 0.01 ? Math.abs(xRaw) / Math.max(1.0, totalSpan * 0.5) : 0;
+    const dz =
+      layout === "carousel"
+        ? -Math.min(1.4, distNorm * 0.85) * t
+        : -Math.min(0.65, distNorm * distNorm * 0.42) * t;
+    out.set(visibleSystems[i].id, [dx, 0, dz]);
+  }
+  return out;
+}
+
+/**
+ * Collect structures belonging to a Local Explode neighborhood around `anchorId`
+ * (within `radiusMeters` of the anchor centroid, capped so the rest of the body stays still).
+ */
+export function collectLocalExplodeSet(anchorId, structuresById, radiusMeters = 0.24) {
+  const anchor = structuresById.get(anchorId);
+  const ids = new Set();
+  if (!anchor) return { ids, center: [0, 0.9, 0] };
+
+  const ax = anchor.centroid[0];
+  const ay = anchor.centroid[1];
+  const az = anchor.centroid[2];
+  const rSq = radiusMeters * radiusMeters;
+
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  for (const s of structuresById.values()) {
+    const dx = s.centroid[0] - ax;
+    const dy = s.centroid[1] - ay;
+    const dz = s.centroid[2] - az;
+    if (dx * dx + dy * dy + dz * dz <= rSq || s.id === anchorId) {
+      ids.add(s.id);
+      sx += s.centroid[0];
+      sy += s.centroid[1];
+      sz += s.centroid[2];
+    }
+  }
+  const count = Math.max(1, ids.size);
+  return { ids, center: [sx / count, sy / count, sz / count] };
+}
+
+/**
+ * Compute Local Explode translation offset [dx, dy, dz] away from local cluster center.
+ */
+export function computeLocalExplodeOffset(structure, localCenter, factor, amplitude = 0.26) {
+  const t = clamp01(factor);
+  if (t <= 0) return [0, 0, 0];
+  const dx = structure.centroid[0] - localCenter[0];
+  const dy = structure.centroid[1] - localCenter[1];
+  const dz = structure.centroid[2] - localCenter[2];
+  const len = Math.hypot(dx, dy, dz);
+  const layerBoost = 0.55 + (structure.dissection_layer ?? structure.layer_depth ?? 2) * 0.14;
+  if (len < 1e-4) {
+    return [0, 0, amplitude * 0.45 * layerBoost * t];
+  }
+  const scale = (amplitude * layerBoost * t) / len;
+  return [dx * scale, dy * scale, dz * scale];
+}
+
+/**
+ * Compute world pose (`position`, `rotation` Euler XYZ, `cameraTarget`, `cameraDistance`)
+ * for anatomical table stances: `standing`, `supine` (on back), or `prone` (face down).
+ *
+ * When `useTableAnchor` is true (Theatrum), aligns the recumbent body cleanly onto the
+ * real dissection table slab (`position: [2.58, 0.85, -0.58], yaw: -0.32`).
+ */
+export function computeBodyPoseTransform(pose, tableTopAnchor = null, useTableAnchor = false) {
+  const midY = 0.5 * (BODY_BOUNDS.min[1] + BODY_BOUNDS.max[1]); // 0.86 m
+  const halfDepth = 0.14; // half anterior-posterior torso depth
+
+  if (pose !== "supine" && pose !== "prone") {
+    return {
+      pose: "standing",
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      cameraTarget: [0, 0.88, 0],
+      cameraDistance: 2.45,
+      cameraYaw: 0,
+      cameraPitch: 0.08,
+    };
+  }
+
+  // Body standing has head at +Y (1.72), feet at Y=0, face toward +Z.
+  // Supine (face up, +Y): rotate X by -PI/2 -> local +Y maps to -Z, local +Z maps to +Y.
+  // Prone  (face down, -Y): rotate X by +PI/2 -> local +Y maps to +Z, local +Z maps to -Y.
+  const rx = pose === "supine" ? -Math.PI / 2 : Math.PI / 2;
+
+  if (useTableAnchor && tableTopAnchor) {
+    const [tx, ty, tz] = tableTopAnchor.position;
+    const yaw = tableTopAnchor.yaw || 0;
+    // Shift along rotated table long axis so body midpoint (local y = 0.86) sits at table center (tx, tz).
+    // Local (0, midY, 0) rotated by rx then yaw:
+    // After rx = -PI/2: (0, 0, -midY). After ry = yaw: (-midY * sin(yaw), 0, -midY * cos(yaw)).
+    // After rx = +PI/2: (0, 0, +midY). After ry = yaw: (+midY * sin(yaw), 0, +midY * cos(yaw)).
+    const signZ = pose === "supine" ? -1 : 1;
+    const offX = signZ * midY * Math.sin(yaw);
+    const offZ = signZ * midY * Math.cos(yaw);
+    return {
+      pose,
+      position: [tx - offX, ty + halfDepth, tz - offZ],
+      rotation: [rx, yaw, 0],
+      order: "YXZ",
+      cameraTarget: [tx, ty + halfDepth, tz],
+      cameraDistance: 2.1,
+      cameraYaw: yaw - Math.PI * 0.48,
+      cameraPitch: 0.58,
+    };
+  }
+
+  // Studio centered horizontal exam height (0.85 m table plane)
+  const signZ = pose === "supine" ? 1 : -1;
+  return {
+    pose,
+    position: [0, 0.85 + halfDepth, signZ * midY],
+    rotation: [rx, 0, 0],
+    order: "YXZ",
+    cameraTarget: [0, 0.85 + halfDepth, 0],
+    cameraDistance: 2.25,
+    cameraYaw: 0.75,
+    cameraPitch: 0.55,
+  };
+}
+
+/**
  * Compute per-structure translation offset [dx, dy, dz] for the active dissection mode.
  * Zero geometry rebuilds — fed directly into `BatchedMesh.setMatrixAt`.
  */
@@ -33,9 +208,13 @@ export function computeStructureOffset(
   mode,
   factor,
   systemOffset = [0, 0, 0],
-  drilldownIds = null
+  drilldownIds = null,
+  localExplode = null
 ) {
   const t = clamp01(factor);
+  if (mode === "local_explode" && t > 0 && localExplode?.ids?.has(structure.id)) {
+    return computeLocalExplodeOffset(structure, localExplode.center, t);
+  }
   if (mode === "drilldown" && t > 0) {
     if (drilldownIds && !drilldownIds.has(structure.id)) {
       return [0, 0, 0];
@@ -117,8 +296,7 @@ export function computeFreehandClippingPlane(origin, normal, flip = false) {
  * Collect the set of structure IDs belonging to a Focus Drill-down target:
  * - Includes the target structure and all recursive logical descendants (`parent_id`).
  * - If the target has no logical children, groups all structures sharing its
- *   `(region_id, system_id)` (capped around the target if large) so local explosion
- *   meaningfully separates the surrounding anatomical sub-assembly.
+ *   `(region_id, system_id)` so local explosion meaningfully separates the sub-assembly.
  */
 export function collectDrilldownSet(rootId, structuresById) {
   const root = structuresById.get(rootId);
@@ -126,7 +304,6 @@ export function collectDrilldownSet(rootId, structuresById) {
   if (!root) return ids;
   ids.add(rootId);
 
-  // Build parent -> children adjacency once
   const childrenMap = new Map();
   for (const s of structuresById.values()) {
     if (s.parent_id !== null && s.parent_id !== undefined) {
@@ -139,7 +316,6 @@ export function collectDrilldownSet(rootId, structuresById) {
     }
   }
 
-  // BFS descendants
   const queue = [rootId];
   while (queue.length > 0) {
     const cur = queue.shift();
@@ -153,7 +329,6 @@ export function collectDrilldownSet(rootId, structuresById) {
     }
   }
 
-  // Fallback for leaf structures: drill down into their local region+system cluster
   if (ids.size === 1) {
     for (const s of structuresById.values()) {
       if (s.region_id === root.region_id && s.system_id === root.system_id) {
@@ -166,8 +341,7 @@ export function collectDrilldownSet(rootId, structuresById) {
 }
 
 /**
- * Compute comfortable front-of-viewer framing (`scale` and `rootPos`) for Focus Drill-down
- * so the target group spans ~0.85 m at ~1.05 m directly in front of the viewer.
+ * Compute comfortable front-of-viewer framing (`scale` and `rootPos`) for Focus Drill-down.
  */
 export function computeDrilldownFraming(
   targetStructures,
@@ -210,8 +384,13 @@ export function computeDrilldownFraming(
 }
 
 /**
- * Evaluate visibility for a single anatomical structure given system toggles,
- * hidden set, isolation, and Focus Drill-down state.
+ * Evaluate visibility for a single anatomical structure using explicit filter precedence:
+ * 1. Focus Drill-down set
+ * 2. Single-structure Isolate
+ * 3. System visibility toggle
+ * 4. Explicit hidden set (peeled/hidden structures)
+ * 5. Anatomical dissection layer slider (`maxDissectionLayer`, protecting locked/selected structures)
+ * 6. Deep fascia envelope toggle (`showFascia === false`)
  */
 export function isStructureVisible(structure, state) {
   if (state.drilldownIds && state.drilldownIds.size > 0) {
@@ -230,13 +409,25 @@ export function isStructureVisible(structure, state) {
   if (state.hiddenIds.has(structure.id)) {
     return false;
   }
-  // Hide superficial/deep fascia body envelopes (TissueKind::Fascia == 4) by default
-  // so muscles and tendons remain clearly visible unless the user enables Fascia or selects one.
+  const isLocked = state.lockedIds?.has(structure.id) || false;
+  const isSelected = state.selectedId === structure.id;
+
   if (
-    state.showFascia === false &&
-    structure.primary_tissue === 4 &&
-    state.selectedId !== structure.id
+    typeof state.maxDissectionLayer === "number" &&
+    state.maxDissectionLayer < 6 &&
+    !isLocked &&
+    !isSelected
   ) {
+    const layer =
+      typeof structure.dissection_layer === "number"
+        ? structure.dissection_layer
+        : structure.layer_depth ?? 3;
+    if (layer > state.maxDissectionLayer) {
+      return false;
+    }
+  }
+
+  if (state.showFascia === false && structure.primary_tissue === 4 && !isSelected && !isLocked) {
     return false;
   }
   return true;

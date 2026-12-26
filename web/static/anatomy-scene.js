@@ -3,13 +3,17 @@
 
 import {
   collectDrilldownSet,
+  collectLocalExplodeSet,
+  computeBodyPoseTransform,
   computeClippingPlane,
   computeDrilldownFraming,
+  computeDynamicSpreadOffsets,
   computeFreehandClippingPlane,
   computeStructureOffset,
   computeSystemSpreadOffset,
   isStructureVisible,
 } from "./dissection.js";
+import { DissectionHistory } from "./dissection-history.js";
 import {
   createTissueBatchedMaterial,
   createTissuePaletteTexture,
@@ -36,14 +40,23 @@ export class AnatomyScene {
     this.systemOrder = [];
 
     this.state = {
-      mode: "assembled", // "assembled" | "radial" | "spread" | "drilldown"
+      mode: "assembled", // "assembled" | "radial" | "spread" | "local_explode" | "drilldown"
       explodeFactor: 0,
+      spreadLayout: "gallery", // "gallery" | "carousel"
+      carouselSystemId: null,
       systemVisible: new Map(),
       hiddenIds: new Set(),
+      lockedIds: new Set(),
       isolatedId: null,
       drilldownRootId: null,
       drilldownIds: null,
       drilldownHideOthers: true,
+      localExplode: null, // { anchorId, ids: Set, center: [x,y,z] }
+      maxDissectionLayer: 6,
+      peelingMode: false,
+      organGrabMode: false,
+      bodyPose: "standing", // "standing" | "supine" | "prone"
+      examMode: false,
       ghostOthers: false,
       visualMode: "normal", // "normal" | "ghost_skeleton" | "xray"
       selectedId: null,
@@ -57,6 +70,14 @@ export class AnatomyScene {
       palette: "realistic", // "realistic" | "atlas" | "system"
       showFascia: false, // Hide deep fascia envelopes by default to reveal red muscles + cream tendons
     };
+
+    // Direct organ grab overrides (`structureId -> { matrix: THREE.Matrix4, space: "world" | "body" }`)
+    this.detachedTransforms = new Map();
+    this._returnAnims = new Map(); // structureId -> { startMs, durationMs, fromPos, fromQuat, fromScale }
+    this.history = new DissectionHistory(100);
+    this._systemBaseWidths = new Map(); // systemId -> width in meters
+    this._liveSpreadOffsets = new Map(); // systemId -> [dx, dy, dz]
+    this.guideLines = null;
 
     // Shared real-time sectioning plane across all anatomical materials.
     this.clipPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 100);
@@ -174,6 +195,7 @@ export class AnatomyScene {
     worldEl.object3D.add(this.theatrum.group);
     this._setupClipHelper();
     this._setupPinMarker();
+    this._setupGuideLines();
     this._applyDesktopCamera();
     this._bindPointerControls();
     this._registerTickLoop();
@@ -332,6 +354,87 @@ export class AnatomyScene {
     this.rootGroup.add(group);
   }
 
+  _setupGuideLines() {
+    const THREE = this.THREE;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    });
+    const lines = new THREE.LineSegments(geo, mat);
+    lines.name = "dissection-guide-lines";
+    lines.visible = false;
+    lines.frustumCulled = false;
+    lines.renderOrder = 12;
+    this.guideLines = lines;
+    this.rootGroup.add(lines);
+  }
+
+  _syncGuideLines() {
+    if (!this.guideLines) return;
+    const segments = [];
+    const invRoot = this._tmpWorldMat.copy(this.rootGroup.matrixWorld).invert();
+    const cHome = this._tmpVec3;
+    const cLive = new this.THREE.Vector3();
+
+    // 1. Guide lines for any detached / pulled-out organs
+    for (const [structId, entry] of this.detachedTransforms.entries()) {
+      const s = this.structuresById.get(structId);
+      if (!s || !isStructureVisible(s, this.state)) continue;
+      cHome.set(s.centroid[0], s.centroid[1], s.centroid[2]);
+      if (entry.space === "world") {
+        this._tmpInstMat.multiplyMatrices(invRoot, entry.matrix);
+        cLive.copy(cHome).applyMatrix4(this._tmpInstMat);
+      } else {
+        cLive.copy(cHome).applyMatrix4(entry.matrix);
+      }
+      if (cHome.distanceToSquared(cLive) > 1e-4) {
+        segments.push(cHome.x, cHome.y, cHome.z, cLive.x, cLive.y, cLive.z);
+      }
+    }
+
+    // 2. Guide lines for Local Explode cluster
+    if (this.state.mode === "local_explode" && this.state.explodeFactor > 0.02 && this.state.localExplode?.ids) {
+      for (const structId of this.state.localExplode.ids) {
+        if (this.detachedTransforms.has(structId)) continue;
+        const s = this.structuresById.get(structId);
+        if (!s || !isStructureVisible(s, this.state)) continue;
+        const off = computeStructureOffset(
+          s,
+          "local_explode",
+          this.state.explodeFactor,
+          [0, 0, 0],
+          null,
+          this.state.localExplode
+        );
+        if (off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > 1e-4) {
+          segments.push(
+            s.centroid[0],
+            s.centroid[1],
+            s.centroid[2],
+            s.centroid[0] + off[0],
+            s.centroid[1] + off[1],
+            s.centroid[2] + off[2]
+          );
+        }
+      }
+    }
+
+    if (segments.length === 0) {
+      this.guideLines.visible = false;
+      return;
+    }
+
+    this.guideLines.geometry.dispose();
+    const geo = new this.THREE.BufferGeometry();
+    geo.setAttribute("position", new this.THREE.BufferAttribute(new Float32Array(segments), 3));
+    this.guideLines.geometry = geo;
+    this.guideLines.visible = true;
+  }
+
   setPinTarget(structureId, { ghostOthers = false } = {}) {
     this.pinnedStructureId = structureId;
     if (structureId === null || structureId === undefined) {
@@ -461,6 +564,10 @@ export class AnatomyScene {
       const now = performance.now();
       if (now - this._lastHoverCheck >= 32) {
         this._lastHoverCheck = now;
+        if (this.state.examMode) {
+          if (this.state.hoveredId !== null) this.setHovered(null, null);
+          return;
+        }
         const hitId = this._pickAtClientPos(e.clientX, e.clientY);
         if (hitId !== this.state.hoveredId) {
           this.setHovered(hitId, { x: e.clientX, y: e.clientY });
@@ -476,7 +583,11 @@ export class AnatomyScene {
       this.orbit.panning = false;
       if (wasClick) {
         const hitId = this._pickAtClientPos(e.clientX, e.clientY);
-        this.selectStructure(hitId);
+        if (this.state.peelingMode && !this.state.examMode && hitId !== null) {
+          this.peelStructure(hitId);
+        } else {
+          this.selectStructure(hitId);
+        }
       }
     });
 
@@ -616,6 +727,41 @@ export class AnatomyScene {
       }
     }
 
+    // Step smooth Return-to-Body animations for detached organs
+    if (this._returnAnims.size > 0) {
+      const invRoot = this._tmpWorldMat.copy(this.rootGroup.matrixWorld).invert();
+      const targetPos = new this.THREE.Vector3();
+      const targetQuat = new this.THREE.Quaternion();
+      const targetScale = new this.THREE.Vector3(1, 1, 1);
+      const curPos = new this.THREE.Vector3();
+      const curQuat = new this.THREE.Quaternion();
+      const curScale = new this.THREE.Vector3();
+      let changed = false;
+
+      for (const [structId, anim] of [...this._returnAnims.entries()]) {
+        const rawT = Math.min(1, (now - anim.startMs) / Math.max(1, anim.durationMs));
+        const eased = 1 - Math.pow(1 - rawT, 3);
+        const off = this.getStructureWorldOffset(structId);
+        targetPos.set(off[0], off[1], off[2]);
+        targetQuat.identity();
+        if (rawT >= 1) {
+          this._returnAnims.delete(structId);
+          this.detachedTransforms.delete(structId);
+        } else {
+          curPos.lerpVectors(anim.fromPos, targetPos, eased);
+          curQuat.slerpQuaternions(anim.fromQuat, targetQuat, eased);
+          curScale.lerpVectors(anim.fromScale, targetScale, eased);
+          const m = new this.THREE.Matrix4().compose(curPos, curQuat, curScale);
+          this.detachedTransforms.set(structId, { matrix: m, space: "body" });
+        }
+        changed = true;
+      }
+      if (changed) {
+        this.applyDissectionState();
+        this.callbacks.onHistoryChange?.(this.history.summary());
+      }
+    }
+
     // Smooth damped desktop camera orbit & keyboard pan (WASD / Arrow keys)
     if (!this.sceneEl.is("vr-mode") && !this.state.passthroughActive) {
       if (this._keys.size > 0) {
@@ -714,6 +860,21 @@ export class AnatomyScene {
     }
     for (const s of manifest.structures) {
       this.structuresById.set(s.id, s);
+    }
+    // Precompute real X-width of each system from manifest bounds for dynamic non-overlapping Spread.
+    this._systemBaseWidths.clear();
+    const minMaxBySys = new Map();
+    for (const s of manifest.structures) {
+      let b = minMaxBySys.get(s.system_id);
+      if (!b) {
+        b = [Infinity, -Infinity];
+        minMaxBySys.set(s.system_id, b);
+      }
+      if (s.bbox_min[0] < b[0]) b[0] = s.bbox_min[0];
+      if (s.bbox_max[0] > b[1]) b[1] = s.bbox_max[0];
+    }
+    for (const [sysId, [mn, mx]] of minMaxBySys.entries()) {
+      this._systemBaseWidths.set(sysId, Math.max(0.45, mx - mn));
     }
   }
 
@@ -841,14 +1002,431 @@ export class AnatomyScene {
     this._tissueUniforms.paletteMode.value = paletteModeIndex(clean);
   }
 
-  setShowFascia(show) {
-    this.state.showFascia = Boolean(show);
+  setShowFascia(show, { recordHistory = true } = {}) {
+    const prev = this.state.showFascia;
+    const next = Boolean(show);
+    if (prev === next) return;
+    this.state.showFascia = next;
+    if (recordHistory) {
+      this.history.push({
+        type: "fascia",
+        label: next ? "Show Fascia" : "Hide Fascia",
+        before: prev,
+        after: next,
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
     this.applyVisibilityAndHighlights();
   }
 
-  setSystemVisible(systemId, visible) {
-    this.state.systemVisible.set(systemId, visible);
+  setSystemVisible(systemId, visible, { recordHistory = true } = {}) {
+    const prev = Boolean(this.state.systemVisible.get(systemId));
+    const next = Boolean(visible);
+    this.state.systemVisible.set(systemId, next);
+    if (recordHistory && prev !== next) {
+      this.history.push({
+        type: "system_toggle",
+        label: `${next ? "Show" : "Hide"} ${systemId}`,
+        before: { systemId, visible: prev },
+        after: { systemId, visible: next },
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
     this.applyVisibilityAndHighlights();
+    if (this.state.mode === "spread") {
+      this.applyDissectionState();
+    }
+  }
+
+  setMaxDissectionLayer(layer, { recordHistory = true } = {}) {
+    const clamped = Math.max(0, Math.min(6, Math.round(Number(layer))));
+    const prev = this.state.maxDissectionLayer;
+    if (clamped === prev) return;
+    this.state.maxDissectionLayer = clamped;
+    // Automatically reveal fascia when user drags layer slider all the way to 6 via layer slider?
+    // Keep showFascia orthogonal unless layer < 6 hides fascia naturally.
+    if (recordHistory) {
+      this.history.push({
+        type: "layer",
+        label: `Layer depth ${clamped}`,
+        coalesceKey: "dissection_layer",
+        before: prev,
+        after: clamped,
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
+    this.applyVisibilityAndHighlights();
+  }
+
+  setPeelingMode(enabled) {
+    this.state.peelingMode = Boolean(enabled);
+  }
+
+  setOrganGrabMode(enabled) {
+    this.state.organGrabMode = Boolean(enabled);
+  }
+
+  setExamMode(enabled) {
+    this.state.examMode = Boolean(enabled);
+    if (this.state.examMode && this.state.hoveredId !== null) {
+      this.setHovered(null, null);
+    }
+  }
+
+  setSpreadLayout(layout, { activeSystemId = null } = {}) {
+    this.state.spreadLayout = layout === "carousel" ? "carousel" : "gallery";
+    if (activeSystemId) {
+      this.state.carouselSystemId = activeSystemId;
+    } else if (!this.state.carouselSystemId) {
+      this.state.carouselSystemId = this._visibleSystemIds()[0] || null;
+    }
+    if (this.state.mode === "spread") {
+      this.applyDissectionState();
+    }
+  }
+
+  cycleCarousel(dir = 1) {
+    const vis = this._visibleSystemIds();
+    if (vis.length === 0) return null;
+    const idx = Math.max(0, vis.indexOf(this.state.carouselSystemId));
+    const nextIdx = (idx + dir + vis.length) % vis.length;
+    this.state.carouselSystemId = vis[nextIdx];
+    this.state.spreadLayout = "carousel";
+    if (this.state.mode !== "spread") {
+      this.animateDissection("spread", 1.0, { durationMs: 1800, frameDesktop: true });
+    } else {
+      this.applyDissectionState();
+    }
+    return this.state.carouselSystemId;
+  }
+
+  startLocalExplode(anchorId = null, factor = 0.85) {
+    const targetId = anchorId ?? this.state.selectedId;
+    if (targetId === null || targetId === undefined) return false;
+    const cluster = collectLocalExplodeSet(targetId, this.structuresById, 0.24);
+    this.state.localExplode = { anchorId: targetId, ...cluster };
+    this.animateDissection("local_explode", factor, { durationMs: 2200, frameDesktop: false });
+    this.focusStructure(targetId);
+    return true;
+  }
+
+  /**
+   * Place the body in Standing, Supine (lying on back), or Prone (lying face down) pose.
+   * In Theatrum Anatomicum, recumbent poses align accurately onto the 1:1 dissection table.
+   */
+  setBodyPose(pose, { frameDesktop = true, recordHistory = true } = {}) {
+    const clean = pose === "supine" || pose === "prone" ? pose : "standing";
+    const prev = this.state.bodyPose;
+    this.state.bodyPose = clean;
+
+    const useTable =
+      this.state.environment === "theatrum" && !this.state.passthroughActive;
+    const xform = computeBodyPoseTransform(clean, this.theatrum?.tableTopAnchor || null, useTable);
+
+    this.rootGroup.position.set(xform.position[0], xform.position[1], xform.position[2]);
+    this.rootGroup.rotation.order = xform.order || "YXZ";
+    this.rootGroup.rotation.set(xform.rotation[0], xform.rotation[1], xform.rotation[2]);
+    this.rootGroup.updateMatrixWorld(true);
+    this.refreshAxialClipPlane();
+    this._syncContactShadow();
+    this.applyDissectionState();
+
+    if (frameDesktop && !this.sceneEl.is("vr-mode") && !this.state.passthroughActive) {
+      this.orbit.goalTarget.set(
+        xform.cameraTarget[0],
+        xform.cameraTarget[1],
+        xform.cameraTarget[2]
+      );
+      this.orbit.goalDistance = xform.cameraDistance;
+      this.orbit.goalYaw = xform.cameraYaw;
+      this.orbit.goalPitch = xform.cameraPitch;
+    }
+
+    if (recordHistory && prev !== clean) {
+      this.history.push({
+        type: "pose",
+        label: `Pose: ${clean}`,
+        before: prev,
+        after: clean,
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
+  }
+
+  /**
+   * Directly detach/position one organ via a world-space or body-space Matrix4 override
+   * on its BatchedMesh instance (zero extra scene objects, survives LOD reloads).
+   */
+  setDetachedOrganMatrix(structureId, matrix, { space = "world" } = {}) {
+    this._returnAnims.delete(structureId);
+    this.detachedTransforms.set(structureId, {
+      matrix: matrix.clone(),
+      space,
+    });
+    this._applySingleInstanceMatrix(structureId);
+    this.picker.markDirty(this.structuresById.get(structureId)?.system_id || null);
+    this._syncGuideLines();
+    this._syncFocusOverlay();
+    this._syncPinPosition();
+  }
+
+  /**
+   * Desktop-friendly organ extraction: pulls the selected organ out cleanly beside
+   * the body for isolated 360° inspection and records an undoable history step.
+   */
+  pullOutOrgan(structureId, { recordHistory = true } = {}) {
+    const s = this.structuresById.get(structureId);
+    if (!s) return false;
+    const prevEntry = this.detachedTransforms.get(structureId) || null;
+    const prevWorld = this.getStructureWorldMatrix(structureId, new this.THREE.Matrix4());
+    const nextWorld = prevWorld.clone();
+
+    // Pull forward (+Z) and slightly outward along side (+X/-X) toward the viewer.
+    const sideSign = s.centroid[0] >= 0 ? 1 : -1;
+    const delta = new this.THREE.Matrix4().makeTranslation(sideSign * 0.28, 0.04, 0.38);
+    nextWorld.premultiply(delta);
+
+    this.setDetachedOrganMatrix(structureId, nextWorld, { space: "world" });
+    if (recordHistory) {
+      this.commitDetachedOrganHistory(structureId, prevEntry);
+    }
+    return true;
+  }
+
+  /**
+   * Commit a single undoable `"detach"` history entry after an interactive VR organ grab
+   * or desktop pull-out finishes.
+   */
+  commitDetachedOrganHistory(structureId, prevEntry = null) {
+    const s = this.structuresById.get(structureId);
+    const cur = this.detachedTransforms.get(structureId);
+    if (!cur) return;
+    this.history.push({
+      type: "detach",
+      label: `Move ${s?.name_en || `#${structureId}`}`,
+      before: {
+        structureId,
+        entry: prevEntry ? { matrix: prevEntry.matrix.clone(), space: prevEntry.space } : null,
+      },
+      after: {
+        structureId,
+        entry: { matrix: cur.matrix.clone(), space: cur.space },
+      },
+    });
+    this.callbacks.onHistoryChange?.(this.history.summary());
+  }
+
+  returnOrgan(structureId, { animate = true, recordHistory = true } = {}) {
+    const existing = this.detachedTransforms.get(structureId);
+    if (!existing) return false;
+    const s = this.structuresById.get(structureId);
+
+    if (recordHistory) {
+      this.history.push({
+        type: "return_organ",
+        label: `Return ${s?.name_en || `#${structureId}`}`,
+        before: { structureId, entry: { matrix: existing.matrix.clone(), space: existing.space } },
+        after: { structureId, entry: null },
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
+
+    if (!animate) {
+      this._returnAnims.delete(structureId);
+      this.detachedTransforms.delete(structureId);
+      this.applyDissectionState();
+      return true;
+    }
+
+    const bodyMat = this._entryToBodyMatrix(existing);
+    const fromPos = new this.THREE.Vector3();
+    const fromQuat = new this.THREE.Quaternion();
+    const fromScale = new this.THREE.Vector3();
+    bodyMat.decompose(fromPos, fromQuat, fromScale);
+    this._returnAnims.set(structureId, {
+      startMs: performance.now(),
+      durationMs: 360,
+      fromPos,
+      fromQuat,
+      fromScale,
+    });
+    return true;
+  }
+
+  returnAllOrgans({ animate = true, recordHistory = true } = {}) {
+    if (this.detachedTransforms.size === 0) return false;
+    const prevEntries = [];
+    for (const [structureId, entry] of this.detachedTransforms.entries()) {
+      prevEntries.push({
+        structureId,
+        entry: { matrix: entry.matrix.clone(), space: entry.space },
+      });
+    }
+    if (recordHistory) {
+      this.history.push({
+        type: "return_all",
+        label: `Return ${prevEntries.length} organ(s)`,
+        before: prevEntries,
+        after: [],
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
+    for (const { structureId } of prevEntries) {
+      this.returnOrgan(structureId, { animate, recordHistory: false });
+    }
+    return true;
+  }
+
+  isOrganDetached(structureId) {
+    return this.detachedTransforms.has(structureId);
+  }
+
+  peelStructure(structureId, { recordHistory = true } = {}) {
+    if (structureId === null || structureId === undefined) return false;
+    if (this.state.lockedIds.has(structureId)) return false;
+    if (this.state.hiddenIds.has(structureId)) return false;
+    const s = this.structuresById.get(structureId);
+    this.state.hiddenIds.add(structureId);
+    if (this.state.selectedId === structureId) {
+      this.selectStructure(null);
+    }
+    if (recordHistory) {
+      this.history.push({
+        type: "peel",
+        label: `Peel ${s?.name_en || `#${structureId}`}`,
+        before: { structureId, hidden: false },
+        after: { structureId, hidden: true },
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
+    this.applyVisibilityAndHighlights();
+    return true;
+  }
+
+  toggleLockSelected({ recordHistory = true } = {}) {
+    const id = this.state.selectedId;
+    if (id === null) return false;
+    const wasLocked = this.state.lockedIds.has(id);
+    if (wasLocked) this.state.lockedIds.delete(id);
+    else this.state.lockedIds.add(id);
+    if (recordHistory) {
+      const s = this.structuresById.get(id);
+      this.history.push({
+        type: "lock",
+        label: `${wasLocked ? "Unlock" : "Lock"} ${s?.name_en || `#${id}`}`,
+        before: { structureId: id, locked: wasLocked },
+        after: { structureId: id, locked: !wasLocked },
+      });
+      this.callbacks.onHistoryChange?.(this.history.summary());
+    }
+    this.applyVisibilityAndHighlights();
+    return !wasLocked;
+  }
+
+  undo() {
+    const entry = this.history.undo();
+    if (!entry) return null;
+    this._applyHistorySnapshot(entry.type, entry.before);
+    this.callbacks.onHistoryChange?.(this.history.summary());
+    return entry;
+  }
+
+  redo() {
+    const entry = this.history.redo();
+    if (!entry) return null;
+    this._applyHistorySnapshot(entry.type, entry.after);
+    this.callbacks.onHistoryChange?.(this.history.summary());
+    return entry;
+  }
+
+  _applyHistorySnapshot(type, val) {
+    switch (type) {
+      case "peel":
+      case "hide":
+        if (val.hidden) this.state.hiddenIds.add(val.structureId);
+        else this.state.hiddenIds.delete(val.structureId);
+        this.applyVisibilityAndHighlights();
+        break;
+      case "isolate":
+        this.state.isolatedId = val;
+        if (val !== null) this.state.ghostOthers = false;
+        this.applyVisibilityAndHighlights();
+        break;
+      case "lock":
+        if (val.locked) this.state.lockedIds.add(val.structureId);
+        else this.state.lockedIds.delete(val.structureId);
+        this.applyVisibilityAndHighlights();
+        break;
+      case "layer":
+        this.state.maxDissectionLayer = val;
+        this.applyVisibilityAndHighlights();
+        break;
+      case "fascia":
+        this.state.showFascia = Boolean(val);
+        this.applyVisibilityAndHighlights();
+        break;
+      case "system_toggle":
+        this.state.systemVisible.set(val.systemId, Boolean(val.visible));
+        this.applyVisibilityAndHighlights();
+        if (this.state.mode === "spread") this.applyDissectionState();
+        break;
+      case "pose":
+        this.setBodyPose(val, { frameDesktop: true, recordHistory: false });
+        break;
+      case "detach":
+      case "return_organ":
+        this._returnAnims.delete(val.structureId);
+        if (val.entry) {
+          this.detachedTransforms.set(val.structureId, {
+            matrix: val.entry.matrix.clone(),
+            space: val.entry.space,
+          });
+        } else {
+          this.detachedTransforms.delete(val.structureId);
+        }
+        this.applyDissectionState();
+        break;
+      case "return_all":
+        this._returnAnims.clear();
+        this.detachedTransforms.clear();
+        for (const item of val) {
+          this.detachedTransforms.set(item.structureId, {
+            matrix: item.entry.matrix.clone(),
+            space: item.entry.space,
+          });
+        }
+        this.applyDissectionState();
+        break;
+      default:
+        break;
+    }
+  }
+
+  _visibleSystemIds() {
+    return this.systemOrder.filter((id) => Boolean(this.state.systemVisible.get(id)));
+  }
+
+  _entryToBodyMatrix(entry) {
+    if (entry.space === "world") {
+      this.rootGroup.updateMatrixWorld(true);
+      const invRoot = this._tmpWorldMat.copy(this.rootGroup.matrixWorld).invert();
+      return new this.THREE.Matrix4().multiplyMatrices(invRoot, entry.matrix);
+    }
+    return entry.matrix.clone();
+  }
+
+  _applySingleInstanceMatrix(structureId) {
+    const s = this.structuresById.get(structureId);
+    if (!s) return;
+    const rec = this.systems.get(s.system_id);
+    const batched = rec?.batchedMesh;
+    const instId = rec?.batchIndexByStructureId.get(structureId);
+    if (!batched || instId === undefined) return;
+    const entry = this.detachedTransforms.get(structureId);
+    if (entry) {
+      const m = this._entryToBodyMatrix(entry);
+      batched.setMatrixAt(instId, m);
+    }
   }
 
   setDissection(mode, explodeFactor, { frameDesktop = false } = {}) {
@@ -1098,7 +1676,11 @@ float avNoise3(vec3 x) {
     if (this.sceneEl.renderer) {
       this.sceneEl.renderer.setClearColor(bgHex, 1.0);
     }
-    this._syncContactShadow();
+    if (this.state.bodyPose === "supine" || this.state.bodyPose === "prone") {
+      this.setBodyPose(this.state.bodyPose, { frameDesktop: true, recordHistory: false });
+    } else {
+      this._syncContactShadow();
+    }
   }
 
   setTheatrumCenter(x, y, z) {
@@ -1282,8 +1864,9 @@ float avNoise3(vec3 x) {
     const prevRec = prev !== null ? this.structuresById.get(prev) : null;
     const nextRec = structureId !== null ? this.structuresById.get(structureId) : null;
     if (
-      this.state.showFascia === false &&
-      (prevRec?.primary_tissue === 4 || nextRec?.primary_tissue === 4)
+      this.state.maxDissectionLayer < 6 ||
+      (this.state.showFascia === false &&
+        (prevRec?.primary_tissue === 4 || nextRec?.primary_tissue === 4))
     ) {
       this.applyVisibilityAndHighlights();
     } else {
@@ -1299,18 +1882,37 @@ float avNoise3(vec3 x) {
 
   isolateSelected() {
     if (this.state.selectedId === null) return;
-    this.state.isolatedId =
-      this.state.isolatedId === this.state.selectedId ? null : this.state.selectedId;
+    const prev = this.state.isolatedId;
+    const next = prev === this.state.selectedId ? null : this.state.selectedId;
+    this.state.isolatedId = next;
     if (this.state.isolatedId !== null) {
       this.state.ghostOthers = false;
     }
+    const s = this.structuresById.get(this.state.selectedId);
+    this.history.push({
+      type: "isolate",
+      label: next !== null ? `Isolate ${s?.name_en || `#${next}`}` : "Clear Isolate",
+      before: prev,
+      after: next,
+    });
+    this.callbacks.onHistoryChange?.(this.history.summary());
     this.applyVisibilityAndHighlights();
   }
 
   hideSelected() {
     if (this.state.selectedId === null) return;
-    this.state.hiddenIds.add(this.state.selectedId);
+    if (this.state.lockedIds.has(this.state.selectedId)) return;
+    const id = this.state.selectedId;
+    const s = this.structuresById.get(id);
+    this.state.hiddenIds.add(id);
     this.state.isolatedId = null;
+    this.history.push({
+      type: "hide",
+      label: `Hide ${s?.name_en || `#${id}`}`,
+      before: { structureId: id, hidden: false },
+      after: { structureId: id, hidden: true },
+    });
+    this.callbacks.onHistoryChange?.(this.history.summary());
     this.selectStructure(null);
     this.applyVisibilityAndHighlights();
   }
@@ -1327,12 +1929,23 @@ float avNoise3(vec3 x) {
     this.state.isolatedId = null;
     this.state.drilldownRootId = null;
     this.state.drilldownIds = null;
+    this.state.localExplode = null;
     this.state.ghostOthers = false;
+    this.state.maxDissectionLayer = 6;
+    this.state.peelingMode = false;
     this.state.hiddenIds.clear();
+    this.state.lockedIds.clear();
+    this._returnAnims.clear();
+    this.detachedTransforms.clear();
     for (const id of this.systemOrder) {
       this.state.systemVisible.set(id, true);
     }
+    if (this.state.bodyPose !== "standing") {
+      this.setBodyPose("standing", { frameDesktop: true, recordHistory: false });
+    }
+    this.applyDissectionState();
     this.applyVisibilityAndHighlights();
+    this.callbacks.onHistoryChange?.(this.history.summary());
   }
 
   focusStructure(structureId) {
@@ -1356,17 +1969,12 @@ float avNoise3(vec3 x) {
     if (this.state.mode !== "spread" || this.state.explodeFactor <= 0.001) {
       return [0, 0, 0];
     }
-    if (this.state.selectedId === null) {
-      return [0, 0, 0];
-    }
-    const s = this.structuresById.get(this.state.selectedId);
-    const rec = s ? this.systems.get(s.system_id) : null;
-    if (!rec) return [0, 0, 0];
-    return computeSystemSpreadOffset(
-      rec.def.spread_slot,
-      this.systemOrder.length,
-      this.state.explodeFactor
-    );
+    const targetSys =
+      this.state.selectedId !== null
+        ? this.structuresById.get(this.state.selectedId)?.system_id
+        : this.state.carouselSystemId;
+    if (!targetSys) return [0, 0, 0];
+    return this._liveSpreadOffsets.get(targetSys) || [0, 0, 0];
   }
 
   focusRegion(preset) {
@@ -1398,17 +2006,38 @@ float avNoise3(vec3 x) {
   }
 
   applyDissectionState() {
-    const totalSystems = this.systemOrder.length;
+    const visibleForSpread = this.systemOrder
+      .filter((id) => Boolean(this.state.systemVisible.get(id)))
+      .map((id) => ({ id, width: this._systemBaseWidths.get(id) ?? 0.68 }));
+    this._liveSpreadOffsets = computeDynamicSpreadOffsets(
+      visibleForSpread,
+      this.state.explodeFactor,
+      {
+        layout: this.state.spreadLayout,
+        activeSystemId: this.state.carouselSystemId,
+        gapMeters: 0.24,
+      }
+    );
+
     const radialLiftY = this.state.mode === "radial" ? 0.68 * this.state.explodeFactor : 0;
+    this.rootGroup.updateMatrixWorld(true);
+    const invRoot = this._tmpWorldMat.copy(this.rootGroup.matrixWorld).invert();
+
     for (const rec of this.systems.values()) {
       const batched = rec.batchedMesh;
       if (!batched) continue;
-      const sysOff = computeSystemSpreadOffset(
-        rec.def.spread_slot,
-        totalSystems,
-        this.state.explodeFactor
-      );
+      const sysOff = this._liveSpreadOffsets.get(rec.def.id) || [0, 0, 0];
       for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
+        const detached = this.detachedTransforms.get(structId);
+        if (detached) {
+          if (detached.space === "world") {
+            this._tempMatrix.multiplyMatrices(invRoot, detached.matrix);
+          } else {
+            this._tempMatrix.copy(detached.matrix);
+          }
+          batched.setMatrixAt(instanceId, this._tempMatrix);
+          continue;
+        }
         const s = this.structuresById.get(structId);
         if (!s) continue;
         const off = computeStructureOffset(
@@ -1416,7 +2045,8 @@ float avNoise3(vec3 x) {
           this.state.mode,
           this.state.explodeFactor,
           sysOff,
-          this.state.drilldownIds
+          this.state.drilldownIds,
+          this.state.localExplode
         );
         this._tempMatrix.makeTranslation(off[0], off[1] + radialLiftY, off[2]);
         batched.setMatrixAt(instanceId, this._tempMatrix);
@@ -1424,6 +2054,7 @@ float avNoise3(vec3 x) {
     }
     this.picker.markDirty();
     this._syncContactShadow();
+    this._syncGuideLines();
     this._syncFocusOverlay();
     this._syncPinPosition();
   }
@@ -1469,16 +2100,21 @@ float avNoise3(vec3 x) {
   getStructureWorldOffset(structureId) {
     const s = this.structuresById.get(structureId);
     if (!s) return [0, 0, 0];
-    const rec = this.systems.get(s.system_id);
-    const sysOff = rec
-      ? computeSystemSpreadOffset(rec.def.spread_slot, this.systemOrder.length, this.state.explodeFactor)
-      : [0, 0, 0];
+    const detached = this.detachedTransforms.get(structureId);
+    if (detached) {
+      const bodyMat = this._entryToBodyMatrix(detached);
+      const c = new this.THREE.Vector3(s.centroid[0], s.centroid[1], s.centroid[2]);
+      const moved = c.clone().applyMatrix4(bodyMat);
+      return [moved.x - c.x, moved.y - c.y, moved.z - c.z];
+    }
+    const sysOff = this._liveSpreadOffsets.get(s.system_id) || [0, 0, 0];
     const off = computeStructureOffset(
       s,
       this.state.mode,
       this.state.explodeFactor,
       sysOff,
-      this.state.drilldownIds
+      this.state.drilldownIds,
+      this.state.localExplode
     );
     if (this.state.mode === "radial") {
       return [off[0], off[1] + 0.68 * this.state.explodeFactor, off[2]];

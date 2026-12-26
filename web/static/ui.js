@@ -1,6 +1,7 @@
 // Desktop UI controller built on The Mechanics design grammar.
 // Keeps UI/menu language (`uiLang`) cleanly separated from anatomical nomenclature (`lang`).
 
+import { DISSECTION_LAYERS } from "./dissection.js";
 import { bodyPresetLabel, tUi } from "./i18n.js";
 
 export class AtlasUI {
@@ -8,6 +9,8 @@ export class AtlasUI {
     this.handlers = handlers;
     this.lang = "en"; // anatomical nomenclature: "la" | "pl" | "en"
     this.uiLang = "en"; // interface menu language: "en" | "pl"
+    this.examMode = false;
+    this._maxLayer = 6;
     this._searchTimer = null;
     this._lastBuild = null;
     this._lastSseStatus = "disconnected";
@@ -31,6 +34,17 @@ export class AtlasUI {
       modeButtons: document.querySelectorAll("[data-mode]"),
       explodeSlider: document.getElementById("explode-slider"),
       explodeValue: document.getElementById("explode-value"),
+      spreadLayoutRow: document.getElementById("spread-layout-row"),
+      spreadLayoutButtons: document.querySelectorAll("[data-spread-layout]"),
+      btnCarouselPrev: document.getElementById("btn-carousel-prev"),
+      btnCarouselNext: document.getElementById("btn-carousel-next"),
+      layerSlider: document.getElementById("layer-slider"),
+      layerLabel: document.getElementById("layer-label"),
+      togglePeel: document.getElementById("toggle-peel"),
+      btnUndo: document.getElementById("btn-undo"),
+      btnRedo: document.getElementById("btn-redo"),
+      btnReturnAll: document.getElementById("btn-return-all"),
+      poseButtons: document.querySelectorAll("[data-pose]"),
       lodButtons: document.querySelectorAll("[data-lod]"),
       paletteButtons: document.querySelectorAll("[data-palette]"),
       toggleFascia: document.getElementById("toggle-fascia"),
@@ -144,15 +158,78 @@ export class AtlasUI {
       this.handlers.onResetPrefs?.();
     });
 
-    // Global desktop shortcuts: `L` cycles anatomical nomenclature LA -> PL -> EN; `Escape` closes Settings
+    for (const btn of this.els.spreadLayoutButtons) {
+      btn.addEventListener("click", () => {
+        const layout = btn.dataset.spreadLayout;
+        this.handlers.onSpreadLayoutChange?.(layout);
+      });
+    }
+    this.els.btnCarouselPrev?.addEventListener("click", () => {
+      this.handlers.onCarouselStep?.(-1);
+    });
+    this.els.btnCarouselNext?.addEventListener("click", () => {
+      this.handlers.onCarouselStep?.(1);
+    });
+    this.els.layerSlider?.addEventListener("input", () => {
+      const val = Number(this.els.layerSlider.value);
+      this.setLayerState(val);
+      this.handlers.onLayerChange?.(val);
+    });
+    this.els.togglePeel?.addEventListener("change", () => {
+      this.handlers.onPeelingToggle?.(this.els.togglePeel.checked);
+    });
+    this.els.btnUndo?.addEventListener("click", () => {
+      this.handlers.onUndo?.();
+    });
+    this.els.btnRedo?.addEventListener("click", () => {
+      this.handlers.onRedo?.();
+    });
+    this.els.btnReturnAll?.addEventListener("click", () => {
+      this.handlers.onReturnAllOrgans?.();
+    });
+    for (const btn of this.els.poseButtons) {
+      btn.addEventListener("click", () => {
+        const pose = btn.dataset.pose;
+        this.setPoseState(pose);
+        this.handlers.onBodyPoseChange?.(pose);
+      });
+    }
+
+    // Global desktop shortcuts:
+    // L: cycle LA/PL/EN · P: toggle Peel · H: Hide selected · I: Isolate selected
+    // Ctrl/Cmd+Z: Undo · Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z: Redo · Escape: close Settings
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.els.settingsBackdrop && !this.els.settingsBackdrop.hidden) {
         this.els.settingsBackdrop.hidden = true;
         return;
       }
       if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
-      if ((e.key === "l" || e.key === "L") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) {
+          e.preventDefault();
+          this.handlers.onUndo?.();
+          return;
+        }
+        if (k === "y" || (k === "z" && e.shiftKey)) {
+          e.preventDefault();
+          this.handlers.onRedo?.();
+          return;
+        }
+      }
+      if (mod || e.altKey) return;
+
+      const k = e.key.toLowerCase();
+      if (k === "l") {
         this.handlers.onCycleAnatLang?.();
+      } else if (k === "p") {
+        this.handlers.onPeelingToggle?.();
+      } else if (k === "h") {
+        this.handlers.onHide?.();
+      } else if (k === "i") {
+        this.handlers.onIsolate?.();
       }
     });
 
@@ -320,6 +397,66 @@ export class AtlasUI {
     }
   }
 
+  setSpreadLayoutState(mode, layout) {
+    const isSpread = mode === "spread";
+    if (this.els.spreadLayoutRow) {
+      this.els.spreadLayoutRow.hidden = !isSpread;
+    }
+    this._setGroupActive(this.els.spreadLayoutButtons, (b) => b.dataset.spreadLayout === layout);
+    const showCarouselSteps = isSpread && layout === "carousel";
+    if (this.els.btnCarouselPrev) this.els.btnCarouselPrev.hidden = !showCarouselSteps;
+    if (this.els.btnCarouselNext) this.els.btnCarouselNext.hidden = !showCarouselSteps;
+  }
+
+  setLayerState(layerIdx) {
+    const clamped = Math.max(0, Math.min(6, Math.round(Number(layerIdx) || 0)));
+    this._maxLayer = clamped;
+    if (this.els.layerSlider) {
+      this.els.layerSlider.value = String(clamped);
+    }
+    if (this.els.layerLabel) {
+      const def = DISSECTION_LAYERS[clamped] || DISSECTION_LAYERS[6];
+      const name = this.uiLang === "pl" ? def.pl : def.en;
+      this.els.layerLabel.textContent = `${clamped}/6 · ${name}`;
+    }
+  }
+
+  setPeelingState(enabled) {
+    if (this.els.togglePeel) {
+      this.els.togglePeel.checked = Boolean(enabled);
+    }
+  }
+
+  setPoseState(pose) {
+    this._setGroupActive(this.els.poseButtons, (b) => b.dataset.pose === pose);
+  }
+
+  setHistoryState(summary, detachedCount = 0) {
+    if (this.els.btnUndo) {
+      this.els.btnUndo.disabled = !summary?.canUndo;
+      this.els.btnUndo.title = summary?.lastLabel ? `Undo: ${summary.lastLabel}` : "Undo (Ctrl+Z)";
+    }
+    if (this.els.btnRedo) {
+      this.els.btnRedo.disabled = !summary?.canRedo;
+    }
+    if (this.els.btnReturnAll) {
+      this.els.btnReturnAll.hidden = detachedCount <= 0;
+    }
+  }
+
+  setExamMode(enabled) {
+    this.examMode = Boolean(enabled);
+    if (this.examMode && this.els.hoverPill) {
+      this.els.hoverPill.hidden = true;
+    }
+  }
+
+  syncSystemCheckboxes(systemVisibleMap) {
+    for (const [sysId, { cb }] of this._systemRows.entries()) {
+      cb.checked = Boolean(systemVisibleMap.get(sysId));
+    }
+  }
+
   applyUiTranslations() {
     for (const el of document.querySelectorAll("[data-i18n]")) {
       const key = el.getAttribute("data-i18n");
@@ -341,6 +478,7 @@ export class AtlasUI {
     if (this._lastBuild) {
       this.setBuildHeader(this._lastBuild);
     }
+    this.setLayerState(this._maxLayer);
     this.setSseStatus(this._lastSseStatus, this._lastSseCode);
   }
 
@@ -539,7 +677,7 @@ export class AtlasUI {
         b.className = "tm-btn tm-btn--sm";
         b.style.textAlign = "left";
         b.textContent = this.formatName(ch);
-        b.addEventListener("click", () => this.handlers.onQuizChoice?.(ch.structure_id));
+        b.addEventListener("click", () => this.handlers.onQuizChoice?.(ch.structure_id, summary.index));
         list.appendChild(b);
       }
     } else {
@@ -644,7 +782,7 @@ export class AtlasUI {
 
   renderHover(record, pointerPos) {
     const pill = this.els.hoverPill;
-    if (!record || !pointerPos) {
+    if (this.examMode || !record || !pointerPos) {
       pill.hidden = true;
       return;
     }
@@ -655,8 +793,14 @@ export class AtlasUI {
     pill.hidden = false;
   }
 
-  renderInspector(detail, sceneState) {
+  renderInspector(detail, sceneState, { isDetached = false } = {}) {
     const body = this.els.inspectorBody;
+    if (this.examMode) {
+      body.innerHTML = `
+        <div class="av-exam-lock">${escapeHtml(this.t("examHiddenNotice"))}</div>
+      `;
+      return;
+    }
     if (!detail) {
       body.innerHTML = `
         <p class="av-subtitle">${escapeHtml(this.t("inspectorEmpty"))}</p>
@@ -680,6 +824,9 @@ export class AtlasUI {
     const isolated = sceneState.isolatedId === s.id;
     const ghosted = sceneState.ghostOthers;
     const inDrill = sceneState.drilldownRootId !== null;
+    const locked = Boolean(sceneState.lockedIds?.has(s.id));
+    const inLocalExplode =
+      sceneState.mode === "local_explode" && sceneState.localExplode?.anchorId === s.id;
 
     body.innerHTML = `
       <div class="av-section">
@@ -703,6 +850,9 @@ export class AtlasUI {
           <button type="button" class="tm-btn tm-btn--sm ${isolated ? "tm-btn--primary" : ""}" id="btn-isolate">${escapeHtml(this.t("btnIsolate"))}</button>
           <button type="button" class="tm-btn tm-btn--sm" id="btn-hide">${escapeHtml(this.t("btnHidePart"))}</button>
           <button type="button" class="tm-btn tm-btn--sm ${ghosted ? "tm-btn--primary" : ""}" id="btn-ghost">${escapeHtml(this.t("btnGhost"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm ${isDetached ? "tm-btn--primary" : ""}" id="btn-pull-return">${escapeHtml(isDetached ? this.t("btnReturn") : this.t("btnPullOut"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm ${inLocalExplode ? "tm-btn--primary" : ""}" id="btn-local-explode">${escapeHtml(this.t("btnLocalExplode"))}</button>
+          <button type="button" class="tm-btn tm-btn--sm ${locked ? "tm-btn--primary" : ""}" id="btn-lock">${escapeHtml(locked ? this.t("btnUnlock") : this.t("btnLock"))}</button>
           <button type="button" class="tm-btn tm-btn--sm ${inDrill ? "tm-btn--primary" : ""}" id="btn-drilldown">${escapeHtml(inDrill ? this.t("btnExitDrill") : this.t("btnDrilldown"))}</button>
           <button type="button" class="tm-btn tm-btn--sm" id="btn-focus">${escapeHtml(this.t("btnFocus"))}</button>
           <button type="button" class="tm-btn tm-btn--sm" id="btn-reset">${escapeHtml(this.t("btnReset"))}</button>
@@ -727,6 +877,16 @@ export class AtlasUI {
     body.querySelector("#btn-isolate")?.addEventListener("click", () => this.handlers.onIsolate?.());
     body.querySelector("#btn-hide")?.addEventListener("click", () => this.handlers.onHide?.());
     body.querySelector("#btn-ghost")?.addEventListener("click", () => this.handlers.onGhostOthers?.());
+    body.querySelector("#btn-pull-return")?.addEventListener("click", () => {
+      if (isDetached) this.handlers.onReturnOrgan?.(s.id);
+      else this.handlers.onPullOutOrgan?.(s.id);
+    });
+    body.querySelector("#btn-local-explode")?.addEventListener("click", () => {
+      this.handlers.onLocalExplode?.(s.id);
+    });
+    body.querySelector("#btn-lock")?.addEventListener("click", () => {
+      this.handlers.onToggleLock?.();
+    });
     body.querySelector("#btn-drilldown")?.addEventListener("click", () => this.handlers.onDrilldown?.());
     body.querySelector("#btn-focus")?.addEventListener("click", () => this.handlers.onFocus?.(s.id));
     body.querySelector("#btn-reset")?.addEventListener("click", () => this.handlers.onResetAll?.());

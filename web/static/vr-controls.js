@@ -47,6 +47,7 @@ export class VrControllerManager {
     this.draggingSlider = null; // { hand, widget, panel }
     this.draggingPanel = null; // { hand, panel, dist, offsetWorld }
     this.oneHandGrab = null; // { hand, startHandPos, startRootPos }
+    this.organGrab = null; // { hand, structureId, handToPart, prevEntry }
     this.twoGripScale = null; // { startDist, startScale, pivotWorld, startRootPos }
     this.twoTrigExplode = null; // { startDist, startFactor }
     this.pendingPick = null; // { hand, structureId, startDir }
@@ -57,6 +58,9 @@ export class VrControllerManager {
     this._tmpOrigin = new THREE.Vector3();
     this._tmpDir = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
+    this._tmpHandMat = new THREE.Matrix4();
+    this._tmpInvHandMat = new THREE.Matrix4();
+    this._tmpPartMat = new THREE.Matrix4();
     this._tmpHeadPos = new THREE.Vector3();
     this._tmpHeadBefore = new THREE.Vector3();
     this._tmpHeadAfter = new THREE.Vector3();
@@ -235,6 +239,7 @@ export class VrControllerManager {
     this.draggingSlider = null;
     this.draggingPanel = null;
     this.oneHandGrab = null;
+    this.organGrab = null;
     this.twoGripScale = null;
     this.twoTrigExplode = null;
     this.pendingPick = null;
@@ -305,6 +310,14 @@ export class VrControllerManager {
     const el = hand === "left" ? this.lcEl : this.rcEl;
     if (!el?.object3D) return false;
     el.object3D.getWorldPosition(outPos);
+    return true;
+  }
+
+  _getHandWorldMatrix(hand, outMat) {
+    const el = hand === "left" ? this.lcEl : this.rcEl;
+    if (!el?.object3D) return false;
+    el.object3D.updateMatrixWorld(true);
+    outMat.copy(el.object3D.matrixWorld);
     return true;
   }
 
@@ -468,7 +481,11 @@ export class VrControllerManager {
           const confirm = this._raycastClosest(hand, { allowCache: false });
           const targetId =
             confirm?.kind === "anatomy" ? confirm.hit.structureId : pending.structureId;
-          this.actions.onSelectStructure?.(targetId);
+          if (this.anatomyScene.state.peelingMode && !this.anatomyScene.state.examMode) {
+            this.actions.onPeelStructure?.(targetId);
+          } else {
+            this.actions.onSelectStructure?.(targetId);
+          }
         }
       }
     }
@@ -479,7 +496,43 @@ export class VrControllerManager {
     if (hand === "left") this.leftGrip = true;
     else this.rightGrip = true;
 
-    if (this.leftGrip && this.rightGrip) {
+    // Right Grip alone: direct 6-DoF single-organ grab when aimed at an unlocked structure
+    // (either within 1.25 m natural reach or whenever Organ Grab mode is active).
+    if (
+      hand === "right" &&
+      !this.leftGrip &&
+      !this.anatomyScene.state.examMode &&
+      this._getHandWorldMatrix("right", this._tmpHandMat)
+    ) {
+      const closest = this._raycastClosest("right", { allowCache: false });
+      const canGrab =
+        closest?.kind === "anatomy" &&
+        (this.anatomyScene.state.organGrabMode || closest.hit.distance <= 1.25) &&
+        !this.anatomyScene.state.lockedIds.has(closest.hit.structureId);
+      if (canGrab) {
+        const structureId = closest.hit.structureId;
+        const existing = this.anatomyScene.detachedTransforms.get(structureId);
+        const prevEntry = existing
+          ? { matrix: existing.matrix.clone(), space: existing.space }
+          : null;
+        this.anatomyScene.getStructureWorldMatrix(structureId, this._tmpPartMat);
+        this._tmpInvHandMat.copy(this._tmpHandMat).invert();
+        const handToPart = new this.THREE.Matrix4().multiplyMatrices(
+          this._tmpInvHandMat,
+          this._tmpPartMat
+        );
+        this.organGrab = {
+          hand: "right",
+          structureId,
+          handToPart,
+          prevEntry,
+        };
+        this.showToast("Organ Grab · Release to place");
+        return;
+      }
+    }
+
+    if (this.leftGrip && this.rightGrip && !this.organGrab) {
       // Transition to continuous 2-hand scaling
       this.oneHandGrab = null;
       if (this._getHandPos("left", this._tmpHandL) && this._getHandPos("right", this._tmpHandR)) {
@@ -494,7 +547,7 @@ export class VrControllerManager {
       return;
     }
 
-    if (hand === "left" && this._getHandPos("left", this._tmpHandL)) {
+    if (hand === "left" && !this.organGrab && this._getHandPos("left", this._tmpHandL)) {
       this.oneHandGrab = {
         hand: "left",
         startHandPos: this._tmpHandL.clone(),
@@ -506,6 +559,14 @@ export class VrControllerManager {
   _onGripUp(hand) {
     if (hand === "left") this.leftGrip = false;
     else this.rightGrip = false;
+
+    if (this.organGrab?.hand === hand) {
+      const { structureId, prevEntry } = this.organGrab;
+      this.organGrab = null;
+      this.anatomyScene.commitDetachedOrganHistory(structureId, prevEntry);
+      this.panelRig.markDirty("ctrl");
+      this.panelRig.markDirty("info");
+    }
 
     if (!this.leftGrip || !this.rightGrip) {
       this.twoGripScale = null;
@@ -559,7 +620,14 @@ export class VrControllerManager {
       }
     }
 
-    // 2. 1-hand grab, 2-hand scaling, 2-hand explosion sculpting
+    // 2. Direct single-organ grab, 1-hand body grab, 2-hand scaling, 2-hand explosion sculpting
+    if (this.organGrab && this._getHandWorldMatrix(this.organGrab.hand, this._tmpHandMat)) {
+      this._tmpPartMat.multiplyMatrices(this._tmpHandMat, this.organGrab.handToPart);
+      this.anatomyScene.setDetachedOrganMatrix(this.organGrab.structureId, this._tmpPartMat, {
+        space: "world",
+      });
+    }
+
     if (this.oneHandGrab && this._getHandPos("left", this._tmpHandL)) {
       const delta = this._tmpHandL.clone().sub(this.oneHandGrab.startHandPos);
       this.anatomyScene.rootGroup.position.copy(this.oneHandGrab.startRootPos).add(delta);

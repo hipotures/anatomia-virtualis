@@ -247,7 +247,7 @@ export class VrPanelRig {
       nav: new SpatialPanel(THREE, "nav", 0.72, 0.86, 760, 900, "NAVIGATION & TA2 SEARCH", (c, p) =>
         this._paintNav(c, p)
       ),
-      ctrl: new SpatialPanel(THREE, "ctrl", 0.74, 0.44, 780, 460, "DISSECTION & VR DECK", (c, p) =>
+      ctrl: new SpatialPanel(THREE, "ctrl", 0.74, 0.48, 780, 520, "DISSECTION & VR DECK", (c, p) =>
         this._paintCtrl(c, p)
       ),
       info: new SpatialPanel(THREE, "info", 0.72, 0.86, 760, 900, "TELEMETRY & INSPECTOR", (c, p) =>
@@ -336,7 +336,7 @@ export class VrPanelRig {
   }
 
   updateSelectionLabel(structure, worldOffset = [0, 0, 0], worldScale = 1, rootPos = [0, 0, 0]) {
-    if (!structure) {
+    if (!structure || this.model.isExamMode?.()) {
       this._hasLabelTarget = false;
       this._lastLabelKey = null;
       this.labelSprite.visible = false;
@@ -543,24 +543,51 @@ export class VrPanelRig {
       onClick: () => m.toggleXrPassthrough(),
     });
 
-    // Row 4: Quality Profile (Auto 72Hz / High / Balanced / Perf)
-    drawText(c, "QUALITY PROFILE", 20, 330, { size: 15, font: MONO, color: "#94a3b8" });
+    // Row 4: Interactive Dissection Tools (Peel, Organ Grab, Undo, Pose, Return Organs)
+    drawText(c, "DISSECTION TOOLS & POSE", 20, 326, { size: 15, font: MONO, color: "#94a3b8" });
+    const detachedCount = m.getDetachedCount?.() || 0;
+    const canUndo = Boolean(m.canUndo?.());
+    p.addButton("ctrl:peel", 20, 336, 132, 40, "Peel", {
+      active: Boolean(s.peelingMode),
+      onClick: () => m.togglePeelingMode?.(),
+    });
+    p.addButton("ctrl:grab", 160, 336, 152, 40, "Organ Grab", {
+      active: Boolean(s.organGrabMode),
+      onClick: () => m.toggleOrganGrabMode?.(),
+    });
+    p.addButton("ctrl:undo", 320, 336, 118, 40, canUndo ? "Undo" : "Undo ·", {
+      active: canUndo,
+      onClick: () => m.undo?.(),
+    });
+    const poseLabel =
+      s.bodyPose === "supine" ? "Pose:Supine" : s.bodyPose === "prone" ? "Pose:Prone" : "Pose:Stand";
+    p.addButton("ctrl:pose", 446, 336, 156, 40, poseLabel, {
+      active: s.bodyPose !== "standing",
+      onClick: () => m.cycleBodyPose?.(),
+    });
+    p.addButton("ctrl:return", 610, 336, 150, 40, detachedCount > 0 ? `Return (${detachedCount})` : "Return", {
+      active: detachedCount > 0,
+      onClick: () => m.returnAllOrgans?.(),
+    });
+
+    // Row 5: Quality Profile (Auto 72Hz / High / Balanced / Perf)
+    drawText(c, "QUALITY PROFILE", 20, 402, { size: 15, font: MONO, color: "#94a3b8" });
     const profiles = Object.values(QUALITY_PROFILES);
     profiles.forEach((prof, i) => {
-      p.addButton(`ctrl:q:${prof.id}`, 20 + i * 186, 340, 178, 42, prof.label, {
+      p.addButton(`ctrl:q:${prof.id}`, 20 + i * 186, 412, 178, 40, prof.label, {
         active: m.getQualityProfile() === prof.id,
         onClick: () => m.setQualityProfile(prof.id),
       });
     });
 
-    // Row 5: Recenter / Reset / Exit VR
-    p.addButton("ctrl:recenter", 20, 396, 240, 46, "Recenter (A)", {
+    // Row 6: Recenter / Reset / Exit VR
+    p.addButton("ctrl:recenter", 20, 464, 240, 44, "Recenter (A)", {
       onClick: () => m.recenterPanels(),
     });
-    p.addButton("ctrl:reset", 270, 396, 240, 46, "Reset Body", {
+    p.addButton("ctrl:reset", 270, 464, 240, 44, "Reset Body", {
       onClick: () => m.resetAll(),
     });
-    p.addButton("ctrl:exit", 520, 396, 240, 46, "Exit VR", {
+    p.addButton("ctrl:exit", 520, 464, 240, 44, "Exit VR", {
       onClick: () => m.exitVr(),
     });
   }
@@ -648,6 +675,15 @@ export class VrPanelRig {
       return;
     }
 
+    if (m.isExamMode?.()) {
+      drawText(c, "EXAM MODE ACTIVE", 20, 296, { size: 18, font: MONO, color: "#f59e0b" });
+      drawText(c, "Inspector details are hidden during quiz.", 20, 334, {
+        size: 20,
+        color: "#fde68a",
+      });
+      return;
+    }
+
     // Selected Structure Inspector
     const detail = m.getSelectedDetail();
     const sState = m.getSceneState();
@@ -661,8 +697,8 @@ export class VrPanelRig {
       const help = [
         "L-Stick: Smooth Move     R-Stick: ±30° Snap / Elev",
         "Stick Click: Cycle LA/PL/EN Nomenclature",
-        "L-Grip: Grab Body        Both Grips: 2-Hand Scale",
-        "Both Triggers (open):    2-Hand Radial Explode",
+        "L-Grip: Grab Body        R-Grip: Grab Single Organ",
+        "Both Grips: 2-Hand Scale Both Triggers: Explode",
         "A: Recenter · B: Explode · X: Visual · Y: UI",
       ];
       help.forEach((line, i) => {
@@ -788,7 +824,7 @@ export class VrPanelRig {
       for (let i = 0; i < q.choices.length; i++) {
         const ch = q.choices[i];
         p.addButton(`quiz:ch:${ch.structure_id}`, 20, y, p.pw - 40, 56, `${i + 1}. ${m.formatName(ch)}`, {
-          onClick: () => m.submitQuizChoice(ch.structure_id),
+          onClick: () => m.submitQuizChoice(ch.structure_id, quiz.index),
         });
         y += 66;
       }
