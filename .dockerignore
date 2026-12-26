@@ -1,0 +1,21 @@
+# Keep OCI build context lean while preserving pre-baked publishable assets in assets/baked/.
+.git
+.github
+.homestack
+.gitignore
+target
+data
+assets/raw
+docs
+fixtures
+scripts
+certs
+deploy
+README.md
+AGENTS.md
+LICENSE
+*.blend
+*.zip
+*.pem
+*.key
+*.crt

@@ -1,0 +1,23 @@
+schema: 3
+id: anatomia-virtualis
+name: Anatomia Virtualis
+image:
+  repository: ghcr.io/hipotures/anatomia-virtualis
+runtime:
+  telemetry: homestack
+  ports:
+    - name: http
+      port: 8080
+      protocol: tcp
+  healthcheck:
+    type: http
+    port: http
+    path: /health/ready
+    expected_status: 200
+    heartbeat_seconds: 60
+persistence: {}
+exposure:
+  pangolin:
+    port: http
+    name: Anatomia Virtualis
+    subdomain: anatomia

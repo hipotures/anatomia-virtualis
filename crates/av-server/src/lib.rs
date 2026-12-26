@@ -4,6 +4,7 @@
 //! serving an in-memory baked manifest, diacritic-insensitive TA2 search API,
 //! immutable compressed `.glb` shards, and static `web/` frontend without an external DB.
 
+pub mod health;
 pub mod session;
 
 use anyhow::Result;
@@ -20,6 +21,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_core::Stream;
+use health::HeartbeatTracker;
 use laravel::http::middleware::TrustHosts;
 use laravel::prelude::{Application, Router as LaravelRouter};
 use serde::Deserialize;
@@ -47,6 +49,7 @@ pub struct AppState {
     pub manifest_json: Option<Bytes>,
     pub load_time_ms: f64,
     pub sessions: Arc<SessionHub>,
+    pub heartbeat: Arc<HeartbeatTracker>,
 }
 
 impl AppState {
@@ -72,6 +75,7 @@ impl AppState {
             manifest_json,
             load_time_ms: started.elapsed().as_secs_f64() * 1000.0,
             sessions: Arc::new(SessionHub::new()),
+            heartbeat: Arc::new(HeartbeatTracker::from_env()),
         })
     }
 }
@@ -118,6 +122,9 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .nest_service("/vendor", ServeDir::new(web_dir.join("vendor")))
         .nest("/assets/baked", baked_service)
         .route("/health", get(health))
+        .route("/health/live", get(health_live))
+        .route("/health/ready", get(health_ready))
+        .route("/.well-known/homestack/status", get(homestack_status))
         .route("/api/v1/build", get(build_info))
         .route("/api/v1/manifest", get(get_manifest))
         .route("/api/v1/systems", get(get_systems))
@@ -162,6 +169,41 @@ async fn health() -> Json<Value> {
         "service": "av-server",
         "version": env!("CARGO_PKG_VERSION"),
     }))
+}
+
+fn health_json_response(ok: bool, body: Value) -> Response {
+    let status = if ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let bytes = serde_json::to_vec(&body).unwrap_or_else(|_| b"{\"status\":\"fail\"}".to_vec());
+    let mut resp = (status, bytes).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/health+json"),
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+async fn health_live(State(state): State<AppState>) -> Response {
+    let (ok, body) = state.heartbeat.live_payload();
+    health_json_response(ok, body)
+}
+
+async fn health_ready(State(state): State<AppState>) -> Response {
+    let (ok, body) = state.heartbeat.ready_payload(state.catalog.is_some());
+    health_json_response(ok, body)
+}
+
+async fn homestack_status(State(state): State<AppState>) -> Response {
+    let body = state.heartbeat.homestack_status_payload();
+    let mut resp = Json(body).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
 }
 
 async fn build_info(State(state): State<AppState>) -> Json<Value> {
@@ -738,5 +780,115 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn homestack_health_heartbeat_and_status_telemetry_work() {
+        let mut state = AppState::from_manifest(
+            PathBuf::from("./web"),
+            PathBuf::from("./assets/baked"),
+            Some(synthetic_manifest()),
+        )
+        .expect("state");
+        state.heartbeat = Arc::new(HeartbeatTracker::new(1));
+        let heartbeat = state.heartbeat.clone();
+        let app = build_router(state).await.expect("build router");
+
+        // 1. Fresh live, ready, and telemetry v3 endpoints
+        let live = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/health/live")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(live.status(), StatusCode::OK);
+        assert_eq!(
+            live.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/health+json"
+        );
+        let live_json = read_json(live).await;
+        assert_eq!(live_json["status"], "pass");
+        assert_eq!(live_json["checks"]["heartbeat:age"][0]["observedUnit"], "s");
+
+        let ready = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ready.status(), StatusCode::OK);
+        let ready_json = read_json(ready).await;
+        assert_eq!(ready_json["status"], "pass");
+        assert_eq!(ready_json["checks"]["catalog:loaded"][0]["status"], "pass");
+
+        let status = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/.well-known/homestack/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status.status(), StatusCode::OK);
+        assert_eq!(
+            status.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+        let status_json = read_json(status).await;
+        assert_eq!(status_json["schema"], 3);
+        assert_eq!(status_json["status"], "pass");
+        #[cfg(target_os = "linux")]
+        assert!(status_json["process_rss_bytes"].as_u64().unwrap() > 0);
+
+        // 2. Stalled heartbeat (> 3 intervals) turns /health/live, /health/ready to 503 and status to fail
+        heartbeat.force_stale_for_test(Duration::from_secs(5));
+
+        let live_fail = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/health/live")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(live_fail.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(read_json(live_fail).await["status"], "fail");
+
+        let ready_fail = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ready_fail.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(read_json(ready_fail).await["status"], "fail");
+
+        let status_fail = app
+            .oneshot(
+                Request::builder()
+                    .uri("/.well-known/homestack/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_fail.status(), StatusCode::OK);
+        assert_eq!(read_json(status_fail).await["status"], "fail");
     }
 }

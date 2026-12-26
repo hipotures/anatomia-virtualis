@@ -58,6 +58,12 @@ Do not mistake planned features for implemented functionality. Do not invent ben
 - Run `cargo fmt --check`, `cargo clippy`, `cargo test`, and browser verification scripts whenever applicable.
 - Report exact changes, verification results, measured metrics, assumptions, and unresolved issues honestly. Never claim tests or benchmarks passed if they were not executed.
 
+## HomeStack OCI image releases
+
+- This repository ships a Schema 3 HomeStack service manifest under `.homestack/services/anatomia-virtualis/` and publishes immutable `linux/amd64` images to `ghcr.io/hipotures/anatomia-virtualis:MAJOR.MINOR.PATCH` on annotated Git tags `anatomia-virtualis-MAJOR.MINOR.PATCH`.
+- After committing and pushing a completed change, decide whether the OCI image contents changed (`crates/`, `web/`, `Containerfile`, `Cargo.toml`, `Cargo.lock`, or asset baking behavior). If so, run `python3 scripts/tag-image.py` on clean, pushed `HEAD` (never pick version numbers by hand or move/overwrite existing release tags).
+- Changes limited to `.homestack/` manifests, documentation, tests, CI workflows, or developer tooling do **not** require a new image release.
+
 ## Documentation map
 
 - `README.md`: public project overview.
@@ -66,3 +72,4 @@ Do not mistake planned features for implemented functionality. Do not invent ben
 - `docs/technology.md`: selected stack, reference projects, and delegated decisions.
 - `docs/roadmap.md`: milestones M0–M5, acceptance criteria, and benchmarking plan.
 - `docs/quest3-acceptance-checklist.md`: consolidated physical Meta Quest 3 verification checklist.
+- `deploy/README.md`: OCI / HomeStack runtime contract and measured container preflight record.

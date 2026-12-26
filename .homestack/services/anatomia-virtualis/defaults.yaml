@@ -1,0 +1,12 @@
+schema: 3
+service: anatomia-virtualis
+resources:
+  cores: 1
+  memory: 128M
+  swap: 0M
+  rootfs: 128M
+deployment:
+  hostname: anatomia-virtualis
+  instances: 1
+  placement: spread
+  state_model: stateless

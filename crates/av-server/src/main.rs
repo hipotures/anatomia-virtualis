@@ -82,16 +82,25 @@ async fn main() -> Result<()> {
         );
     }
 
+    let heartbeat = state.heartbeat.clone();
     let router = build_router(state).await?;
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
     let addr = listener.local_addr()?;
+
+    let (hb_stop_tx, hb_stop_rx) = tokio::sync::watch::channel(false);
+    heartbeat.clone().spawn_loop(addr, hb_stop_rx);
+
     info!(
+        heartbeat_seconds = heartbeat.interval_secs(),
         total_startup_ms = format!("{:.2}", boot_start.elapsed().as_secs_f64() * 1000.0),
         "av-server listening on http://{addr}"
     );
 
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let _ = hb_stop_tx.send(true);
+        })
         .await?;
     Ok(())
 }
