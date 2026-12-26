@@ -7,7 +7,7 @@ use clap::Parser;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::time::Instant;
 use tracing::{info, warn};
 
 #[derive(Parser, Debug)]
@@ -54,18 +54,13 @@ async fn main() -> Result<()> {
         )
         .init();
 
+    let boot_start = Instant::now();
     let settings = Settings::parse();
     let manifest_path = settings.baked_dir.join("manifest.json");
     let manifest = if manifest_path.exists() {
         let raw = fs::read_to_string(&manifest_path)?;
-        let parsed: AtlasManifest = serde_json::from_str(&raw)?;
-        info!(
-            structures = parsed.structures.len(),
-            systems = parsed.systems.len(),
-            path = %manifest_path.display(),
-            "loaded baked atlas manifest into memory"
-        );
-        Some(Arc::new(parsed))
+        let parsed = AtlasManifest::from_json_str(&raw)?;
+        Some(parsed)
     } else {
         warn!(
             path = %manifest_path.display(),
@@ -74,16 +69,26 @@ async fn main() -> Result<()> {
         None
     };
 
-    let router = build_router(AppState {
-        web_dir: settings.web_dir,
-        baked_dir: settings.baked_dir,
-        manifest,
-    })
-    .await?;
+    let state = AppState::from_manifest(settings.web_dir, settings.baked_dir, manifest)?;
+    if let Some(catalog) = &state.catalog {
+        let m = catalog.manifest();
+        info!(
+            structures = m.structures.len(),
+            systems = m.systems.len(),
+            index_ms = format!("{:.2}", state.load_time_ms),
+            boot_ms = format!("{:.2}", boot_start.elapsed().as_secs_f64() * 1000.0),
+            path = %manifest_path.display(),
+            "loaded baked atlas manifest into memory"
+        );
+    }
 
+    let router = build_router(state).await?;
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
     let addr = listener.local_addr()?;
-    info!("av-server listening on http://{addr}");
+    info!(
+        total_startup_ms = format!("{:.2}", boot_start.elapsed().as_secs_f64() * 1000.0),
+        "av-server listening on http://{addr}"
+    );
 
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())

@@ -42,13 +42,20 @@ Z-Anatomy (.blend) + TA2.csv (LA/PL/EN)
 
 No external database (such as ClickHouse or PostgreSQL) is required for the core atlas. The structured TA2 catalog and precomputed layout metadata fit comfortably in server memory.
 
-## Getting started (M0 bootstrap)
+## Getting started (M0–M1)
 
 External anatomical assets and headless Blender are kept outside Git. A single helper script downloads Z-Anatomy (`Z-Anatomy.zip`, `TA2.csv`, `License.txt`, ~84 MB) into the gitignored `data/z-anatomy/` directory and installs standalone Blender 3.6 LTS into `~/.local/opt/` (no `sudo` required on Linux `x86_64`):
 
 ```bash
 ./scripts/fetch-assets.sh          # downloads Z-Anatomy + standalone Blender 3.6 LTS
-cargo test --workspace             # runs unit tests on deterministic synthetic fixtures
+cargo test --workspace             # runs unit & API integration tests on synthetic fixtures
+```
+
+After extracting (`scripts/extract_z_anatomy.py`) and baking (`cargo run --release -p av-bake -- ...`), start the local server (bound to `127.0.0.1:8080`) and optional Caddy HTTPS proxy for Meta Quest 3:
+
+```bash
+cargo run --release -p av-server -- --baked-dir ./assets/baked
+./scripts/run-https-proxy.sh       # terminates TLS on :8443 -> 127.0.0.1:8080
 ```
 
 Run `./scripts/fetch-assets.sh --help` for options (`--skip-blender`, `--skip-dataset`, `--data-dir`, `--force`).

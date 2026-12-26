@@ -1,30 +1,75 @@
 //! HTTP and SSE backend library for Anatomia Virtualis (`av-server`).
 //!
 //! Uses Laravel Rust (`0.3`), Axum (`0.8`), Tokio (`1`), and `tower-http` (`0.6`),
-//! serving an in-memory baked manifest and static `web/` frontend without an external DB.
+//! serving an in-memory baked manifest, diacritic-insensitive TA2 search API,
+//! immutable compressed `.glb` shards, and static `web/` frontend without an external DB.
 
 use anyhow::Result;
 use av_core::schema::{AtlasManifest, SCHEMA_VERSION};
+use av_core::search::{AtlasCatalog, SearchLang, SearchQuery, parse_region_slug};
 use axum::Json;
 use axum::Router;
-use axum::extract::State;
-use axum::http::header;
-use axum::response::Response;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use laravel::http::middleware::TrustHosts;
 use laravel::prelude::{Application, Router as LaravelRouter};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
-/// Shared immutable server state loaded at startup.
+const HEADER_SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing");
+
+/// Shared immutable server state loaded once at startup.
 #[derive(Clone)]
 pub struct AppState {
     pub web_dir: PathBuf,
     pub baked_dir: PathBuf,
-    pub manifest: Option<Arc<AtlasManifest>>,
+    pub catalog: Option<Arc<AtlasCatalog>>,
+    pub manifest_json: Option<Bytes>,
+    pub load_time_ms: f64,
+}
+
+impl AppState {
+    /// Construct `AppState` from an optional loaded `AtlasManifest`, indexing the
+    /// catalog and pre-serializing the manifest bytes for fast `/api/v1/manifest` delivery.
+    pub fn from_manifest(
+        web_dir: PathBuf,
+        baked_dir: PathBuf,
+        manifest: Option<AtlasManifest>,
+    ) -> Result<Self> {
+        let started = Instant::now();
+        let (catalog, manifest_json) = if let Some(m) = manifest {
+            let bytes = Bytes::from(serde_json::to_vec(&m)?);
+            let cat = Arc::new(AtlasCatalog::new(m));
+            (Some(cat), Some(bytes))
+        } else {
+            (None, None)
+        };
+        Ok(Self {
+            web_dir,
+            baked_dir,
+            catalog,
+            manifest_json,
+            load_time_ms: started.elapsed().as_secs_f64() * 1000.0,
+        })
+    }
+}
+
+struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
 }
 
 /// Build the Laravel Rust + Axum application router.
@@ -46,21 +91,33 @@ pub async fn build_router(state: AppState) -> Result<Router> {
     let web_dir = state.web_dir.clone();
     let baked_dir = state.baked_dir.clone();
 
-    let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any);
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .expose_headers([HEADER_SERVER_TIMING]);
+
+    let baked_service = Router::new()
+        .fallback_service(ServeDir::new(baked_dir))
+        .layer(middleware::from_fn(baked_asset_cache_headers));
 
     let api = Router::new()
         .route_service("/", ServeFile::new(web_dir.join("index.html")))
         .nest_service("/static", ServeDir::new(web_dir.join("static")))
         .nest_service("/vendor", ServeDir::new(web_dir.join("vendor")))
-        .nest_service("/assets/baked", ServeDir::new(baked_dir))
+        .nest("/assets/baked", baked_service)
         .route("/health", get(health))
         .route("/api/v1/build", get(build_info))
+        .route("/api/v1/manifest", get(get_manifest))
+        .route("/api/v1/systems", get(get_systems))
+        .route("/api/v1/structures/search", get(search_structures))
+        .route("/api/v1/structures/{id}", get(get_structure_detail))
+        .layer(CompressionLayer::new())
         .layer(cors)
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response.headers_mut().insert(
                     header::X_CONTENT_TYPE_OPTIONS,
-                    header::HeaderValue::from_static("nosniff"),
+                    HeaderValue::from_static("nosniff"),
                 );
                 response
             },
@@ -68,6 +125,20 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .with_state(state);
 
     Ok(application.into_router().merge(api))
+}
+
+async fn baked_asset_cache_headers(req: Request, next: Next) -> Response {
+    let is_glb = req.uri().path().ends_with(".glb");
+    let mut resp = next.run(req).await;
+    if resp.status().is_success() {
+        let value = if is_glb {
+            HeaderValue::from_static("public, max-age=31536000, immutable")
+        } else {
+            HeaderValue::from_static("public, max-age=60")
+        };
+        resp.headers_mut().insert(header::CACHE_CONTROL, value);
+    }
+    resp
 }
 
 async fn health() -> Json<Value> {
@@ -79,39 +150,290 @@ async fn health() -> Json<Value> {
 }
 
 async fn build_info(State(state): State<AppState>) -> Json<Value> {
-    match &state.manifest {
-        Some(manifest) => Json(json!({
-            "schema_version": manifest.schema_version,
-            "loaded": true,
-            "provenance": manifest.provenance,
-            "system_count": manifest.systems.len(),
-            "structure_count": manifest.structures.len(),
-        })),
+    match &state.catalog {
+        Some(catalog) => {
+            let m = catalog.manifest();
+            let shard_count: usize = m.systems.iter().map(|s| s.shards.len()).sum();
+            Json(json!({
+                "schema_version": m.schema_version,
+                "loaded": true,
+                "load_time_ms": (state.load_time_ms * 100.0).round() / 100.0,
+                "provenance": m.provenance,
+                "system_count": m.systems.len(),
+                "structure_count": m.structures.len(),
+                "shard_count": shard_count,
+            }))
+        }
         None => Json(json!({
             "schema_version": SCHEMA_VERSION,
             "loaded": false,
+            "load_time_ms": (state.load_time_ms * 100.0).round() / 100.0,
             "system_count": 0,
             "structure_count": 0,
+            "shard_count": 0,
         })),
     }
+}
+
+async fn get_manifest(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let Some(bytes) = &state.manifest_json else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no baked manifest loaded".to_string(),
+        ));
+    };
+
+    let mut resp = bytes.clone().into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=60"),
+    );
+    Ok(resp)
+}
+
+async fn get_systems(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let Some(catalog) = &state.catalog else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no baked manifest loaded".to_string(),
+        ));
+    };
+
+    let systems: Vec<Value> = catalog
+        .systems()
+        .iter()
+        .map(|s| {
+            let mut shards_with_urls = serde_json::Map::new();
+            for (lod, meta) in &s.shards {
+                let lod_key = serde_json::to_value(lod)
+                    .ok()
+                    .and_then(|v| v.as_str().map(ToOwned::to_owned))
+                    .unwrap_or_else(|| format!("{lod:?}").to_ascii_lowercase());
+                shards_with_urls.insert(
+                    lod_key,
+                    json!({
+                        "file": meta.file,
+                        "url": format!("/assets/baked/{}", meta.file.trim_start_matches('/')),
+                        "byte_size": meta.byte_size,
+                        "sha256": meta.sha256,
+                        "triangle_count": meta.triangle_count,
+                        "vertex_count": meta.vertex_count,
+                    }),
+                );
+            }
+            json!({
+                "id": s.id,
+                "name_la": s.name_la,
+                "name_pl": s.name_pl,
+                "name_en": s.name_en,
+                "default_color": s.default_color,
+                "spread_slot": s.spread_slot,
+                "shards": shards_with_urls,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "schema_version": catalog.manifest().schema_version,
+        "provenance": catalog.manifest().provenance,
+        "systems": systems,
+        "regions": catalog.region_presets(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchParams {
+    #[serde(default)]
+    q: String,
+    lang: Option<String>,
+    system: Option<String>,
+    region: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn search_structures(
+    State(state): State<AppState>,
+    Query(params): Query<SearchParams>,
+) -> Result<Response, ApiError> {
+    let Some(catalog) = &state.catalog else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no baked manifest loaded".to_string(),
+        ));
+    };
+
+    let started = Instant::now();
+    let lang = SearchLang::parse(params.lang.as_deref());
+    let region = parse_region_slug(params.region.as_deref());
+    let limit = params.limit.unwrap_or(25).clamp(1, 200);
+
+    let hits = catalog.search(&SearchQuery {
+        q: &params.q,
+        lang,
+        system: params.system.as_deref(),
+        region,
+        limit,
+    });
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    let mut resp = Json(json!({
+        "query": params.q,
+        "lang": lang,
+        "count": hits.len(),
+        "results": hits,
+    }))
+    .into_response();
+
+    if let Ok(timing) = HeaderValue::from_str(&format!("search;dur={elapsed_ms:.3}")) {
+        resp.headers_mut().insert(HEADER_SERVER_TIMING, timing);
+    }
+    Ok(resp)
+}
+
+async fn get_structure_detail(
+    State(state): State<AppState>,
+    Path(id): Path<u32>,
+) -> Result<Json<Value>, ApiError> {
+    let Some(catalog) = &state.catalog else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no baked manifest loaded".to_string(),
+        ));
+    };
+
+    let Some(detail) = catalog.structure_detail(id) else {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("structure {id} not found"),
+        ));
+    };
+
+    Ok(Json(serde_json::to_value(detail).map_err(|e| {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    })?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use av_core::schema::{
+        AttributionRecord, BuildProvenance, Laterality, LicenseProfile, LodLevel, RegionId,
+        ShardMeta, StructureRecord, SystemDef,
+    };
     use axum::body::Body;
-    use axum::http::{Request, StatusCode};
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use std::collections::BTreeMap;
     use tower::ServiceExt;
+
+    fn synthetic_manifest() -> AtlasManifest {
+        let mut shards = BTreeMap::new();
+        shards.insert(
+            LodLevel::Lod1,
+            ShardMeta {
+                file: "shards/skeletal_lod1.glb".to_string(),
+                byte_size: 16,
+                sha256: "0".repeat(64),
+                triangle_count: 1,
+                vertex_count: 3,
+            },
+        );
+        AtlasManifest {
+            schema_version: SCHEMA_VERSION,
+            provenance: BuildProvenance {
+                dataset_name: "synthetic".to_string(),
+                dataset_revision: "m1-test".to_string(),
+                source_url: "https://example.invalid".to_string(),
+                source_sha256: "a".repeat(64),
+                blender_version: "3.6.23".to_string(),
+                baker_version: "0.1.0".to_string(),
+                license_profile: LicenseProfile::Publishable,
+            },
+            systems: vec![SystemDef {
+                id: "skeletal".to_string(),
+                name_la: "Systema skeletale".to_string(),
+                name_pl: "Układ kostny".to_string(),
+                name_en: "Skeletal system".to_string(),
+                default_color: "#d8d1be".to_string(),
+                spread_slot: 0,
+                shards,
+            }],
+            structures: vec![
+                StructureRecord {
+                    id: 0,
+                    ta2_code: Some("1129".to_string()),
+                    za_name: "Sternum".to_string(),
+                    laterality: Laterality::Midline,
+                    system_id: "skeletal".to_string(),
+                    region_id: RegionId::Thorax,
+                    parent_id: None,
+                    name_la: "Sternum".to_string(),
+                    name_pl: "Mostek".to_string(),
+                    name_en: "Sternum".to_string(),
+                    description: None,
+                    shard_id: "skeletal".to_string(),
+                    batch_index: 0,
+                    bbox_min: [-0.03, 1.18, 0.08],
+                    bbox_max: [0.03, 1.34, 0.11],
+                    centroid: [0.0, 1.26, 0.095],
+                    explode_global: [0.0, 0.04, 0.4],
+                    explode_local: [0.0, 0.0, 0.15],
+                    layer_depth: 0,
+                    license_tag: "CC-BY-SA-4.0".to_string(),
+                    attribution_id: "z-anatomy-bodyparts3d".to_string(),
+                },
+                StructureRecord {
+                    id: 1,
+                    ta2_code: Some("1360".to_string()),
+                    za_name: "Femur.l".to_string(),
+                    laterality: Laterality::Left,
+                    system_id: "skeletal".to_string(),
+                    region_id: RegionId::LowerLimb,
+                    parent_id: Some(0),
+                    name_la: "Os femoris".to_string(),
+                    name_pl: "Kość udowa".to_string(),
+                    name_en: "Femur".to_string(),
+                    description: None,
+                    shard_id: "skeletal".to_string(),
+                    batch_index: 1,
+                    bbox_min: [0.03, 0.43, -0.05],
+                    bbox_max: [0.15, 0.88, 0.02],
+                    centroid: [0.09, 0.65, -0.015],
+                    explode_global: [0.22, -0.08, 0.03],
+                    explode_local: [0.1, 0.0, 0.0],
+                    layer_depth: 0,
+                    license_tag: "CC-BY-SA-4.0".to_string(),
+                    attribution_id: "z-anatomy-bodyparts3d".to_string(),
+                },
+            ],
+            attributions: vec![AttributionRecord {
+                id: "z-anatomy-bodyparts3d".to_string(),
+                title: "Z-Anatomy".to_string(),
+                license_tag: "CC-BY-SA-4.0".to_string(),
+                source_url: "https://example.invalid".to_string(),
+                notes: "test".to_string(),
+            }],
+        }
+    }
+
+    async fn read_json(resp: Response) -> Value {
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).expect("valid json body")
+    }
 
     #[tokio::test]
     async fn health_and_build_endpoints_respond_ok() {
-        let app = build_router(AppState {
-            web_dir: PathBuf::from("./web"),
-            baked_dir: PathBuf::from("./assets/baked"),
-            manifest: None,
-        })
-        .await
-        .expect("build router");
+        let state = AppState::from_manifest(
+            PathBuf::from("./web"),
+            PathBuf::from("./assets/baked"),
+            None,
+        )
+        .expect("empty state");
+        let app = build_router(state).await.expect("build router");
 
         let resp = app
             .clone()
@@ -135,5 +457,113 @@ mod tests {
             .await
             .expect("build info response");
         assert_eq!(resp_build.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn catalog_search_detail_and_immutable_shard_headers_work() {
+        let tmp = std::env::temp_dir().join(format!("av_server_m1_test_{}", std::process::id()));
+        let shards_dir = tmp.join("shards");
+        std::fs::create_dir_all(&shards_dir).expect("create temp shards dir");
+        std::fs::write(shards_dir.join("skeletal_lod1.glb"), b"glTF_dummy_shard")
+            .expect("write dummy shard");
+
+        let state = AppState::from_manifest(
+            PathBuf::from("./web"),
+            tmp.clone(),
+            Some(synthetic_manifest()),
+        )
+        .expect("state with manifest");
+        let app = build_router(state).await.expect("build router");
+
+        // 1. Systems + shard URLs + region presets
+        let sys_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/systems")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sys_resp.status(), StatusCode::OK);
+        let sys_json = read_json(sys_resp).await;
+        assert_eq!(
+            sys_json["systems"][0]["shards"]["lod1"]["url"],
+            "/assets/baked/shards/skeletal_lod1.glb"
+        );
+        assert_eq!(sys_json["regions"].as_array().unwrap().len(), 2);
+
+        // 2. Polish diacritic-insensitive search
+        let search_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/structures/search?q=kosc%20udowa&lang=pl&limit=5")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(search_resp.status(), StatusCode::OK);
+        assert!(search_resp.headers().contains_key(&HEADER_SERVER_TIMING));
+        let search_json = read_json(search_resp).await;
+        assert_eq!(search_json["count"], 1);
+        assert_eq!(search_json["results"][0]["id"], 1);
+        assert_eq!(search_json["results"][0]["name_pl"], "Kość udowa");
+
+        // 3. Structure detail with hierarchy + 404 check
+        let detail_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/structures/1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(detail_resp.status(), StatusCode::OK);
+        let detail_json = read_json(detail_resp).await;
+        assert_eq!(detail_json["structure"]["ta2_code"], "1360");
+        assert_eq!(detail_json["ancestors"][0]["id"], 0);
+        assert_eq!(detail_json["attribution"]["license_tag"], "CC-BY-SA-4.0");
+
+        let not_found_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/structures/9999")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(not_found_resp.status(), StatusCode::NOT_FOUND);
+
+        // 4. Immutable Cache-Control on baked .glb shard
+        let shard_resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/baked/shards/skeletal_lod1.glb")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(shard_resp.status(), StatusCode::OK);
+        assert_eq!(
+            shard_resp.headers().get(header::CACHE_CONTROL).unwrap(),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            shard_resp
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

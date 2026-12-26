@@ -4,4 +4,5 @@
 pub mod explosion;
 pub mod license;
 pub mod schema;
+pub mod search;
 pub mod terminology;

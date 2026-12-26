@@ -76,3 +76,15 @@ Compression format: `EXT_meshopt_compression` (`meshopt 0.7.0`) + `KHR_mesh_quan
 - **Inner Ear (`CC-BY-NC-SA-4.0`, University of Dundee):** `Cochlea.l`, `Cochlea.r`, `Vestibule.l`, `Vestibule.r` (`4` objects).
 - **Kidney (`CC-BY-NC-4.0`, Lissie Cowley):** `Kidney.l`, `Kidney.r`, `Renal pelvis.l`, `Renal pelvis.r`, `Intrarenal arteries/veins of left/right kidney` (`8` objects).
 - **White Matter (`UNSPECIFIED-THIRD-PARTY`, University of Washington):** `Corpus callosum`, `Anterior/Posterior/Hippocampal commissure`, `Anterior/Lateral corticospinal tract`, `Stria medullaris thalami.l/.r`, `Stria terminalis.l/.r`, `White matter of spinal cord`, `White matter of telencephalon.l/.r` (`13` objects).
+
+## Stage 3 — Backend Catalog & Asset Server (`av-server --release`, M1)
+
+Measured against the baked `--publishable` dataset (`2,799` structures, `7` systems, `14` compressed `.glb` shards):
+
+| Metric | Measured Value | M1 Target |
+| --- | ---: | --- |
+| Manifest parse + index build | `3.86 ms` | — |
+| Total startup to listening socket | **`10.39 ms`** | **`< 200 ms`** (PASS) |
+| `/api/v1/structures/search` latency (`Server-Timing`) | **`0.50–0.78 ms`** | **`< 5 ms`** (PASS) |
+| `/api/v1/manifest` payload (raw / gzip / brotli) | `1.74 MiB` / `244 KiB` / `230 KiB` | — |
+| `/assets/baked/shards/*.glb` cache headers | `public, max-age=31536000, immutable` + `nosniff` | Immutable caching (PASS) |
