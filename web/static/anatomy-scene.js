@@ -422,6 +422,7 @@ export class AnatomyScene {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
     canvas.addEventListener("pointerdown", (e) => {
+      if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
       this.orbit.dragging = true;
       this.orbit.panning = e.button === 2 || e.shiftKey;
       this.orbit.downX = e.clientX;
@@ -490,6 +491,7 @@ export class AnatomyScene {
       "wheel",
       (e) => {
         e.preventDefault();
+        if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
         const scale = Math.exp(e.deltaY * 0.0011);
         this.orbit.goalDistance = Math.max(0.25, Math.min(7.5, this.orbit.goalDistance * scale));
       },
@@ -592,6 +594,22 @@ export class AnatomyScene {
       this.state.mode = rawT >= 1 ? anim.endMode : anim.activeMode;
       this.state.explodeFactor = rawT >= 1 ? anim.toFactor : curFactor;
       this.applyDissectionState();
+      if (anim.frameDesktop) {
+        if (anim.isReassembling) {
+          // Stay framed wide while body collapses, gliding smoothly closer as pieces converge.
+          const camFactor = rawT >= 1 ? 0 : Math.pow(Math.max(0, curFactor), 0.72);
+          this._frameDesktopForDissection(
+            rawT >= 1 ? "assembled" : anim.activeMode,
+            camFactor,
+            { allowZoomIn: true }
+          );
+        } else {
+          // Gently lead expansion so exploding parts stay comfortably inside the viewport.
+          const camFactor =
+            anim.fromFactor + (anim.toFactor - anim.fromFactor) * Math.min(1, eased * 1.25);
+          this._frameDesktopForDissection(anim.activeMode, camFactor, { allowZoomIn: false });
+        }
+      }
       this.callbacks.onDissectionProgress?.(this.state.mode, this.state.explodeFactor);
       if (rawT >= 1) {
         this._dissectionAnim = null;
@@ -866,15 +884,14 @@ export class AnatomyScene {
     const toFactor = isReassembling ? 0 : Math.max(0, Math.min(1, targetFactor));
     const delta = Math.abs(toFactor - fromFactor);
 
-    if (frameDesktop) {
-      this._frameDesktopForDissection(targetMode, toFactor);
-    }
-
     if (delta < 0.005) {
       this._dissectionAnim = null;
       this.state.mode = targetMode;
       this.state.explodeFactor = toFactor;
       this.applyDissectionState();
+      if (frameDesktop) {
+        this._frameDesktopForDissection(targetMode, toFactor, { allowZoomIn: isReassembling });
+      }
       this.callbacks.onDissectionProgress?.(this.state.mode, this.state.explodeFactor);
       return;
     }
@@ -887,6 +904,8 @@ export class AnatomyScene {
       toFactor,
       activeMode,
       endMode: isReassembling ? "assembled" : targetMode,
+      isReassembling,
+      frameDesktop: Boolean(frameDesktop),
     };
   }
 
@@ -1034,26 +1053,32 @@ float avNoise3(vec3 x) {
     };
   }
 
-  _frameDesktopForDissection(mode, factor) {
+  _frameDesktopForDissection(mode, factor, { allowZoomIn = false } = {}) {
     if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
-    if (mode === "assembled" || factor <= 0.01) {
+    if (mode === "assembled" || factor <= 0.005) {
       this.orbit.goalTarget.set(0, 0.88, 0);
       this.orbit.goalPitch = 0.08;
       this.orbit.goalDistance = 2.45;
       return;
     }
     if (mode === "spread") {
-      this.orbit.goalTarget.set(0, 0.9, 0);
-      this.orbit.goalPitch = 0.12;
-      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.85);
+      this.orbit.goalTarget.set(0, 0.88 + factor * 0.02, 0);
+      this.orbit.goalPitch = 0.08 + factor * 0.04;
+      const desired = 2.45 + factor * 2.85;
+      this.orbit.goalDistance = allowZoomIn
+        ? Math.min(this.orbit.goalDistance, desired)
+        : Math.max(this.orbit.goalDistance, desired);
       return;
     }
     if (mode === "radial") {
       // Lifted exploded envelope sits cleanly above y = 0 (y in [0.02, 2.75 m]);
       // keep camera in the open front bay of the Theatrum looking straight at the burst.
       this.orbit.goalTarget.set(0, 0.88 + factor * 0.42, 0);
-      this.orbit.goalPitch = 0.11;
-      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.05);
+      this.orbit.goalPitch = 0.08 + factor * 0.03;
+      const desired = 2.45 + factor * 2.05;
+      this.orbit.goalDistance = allowZoomIn
+        ? Math.min(this.orbit.goalDistance, desired)
+        : Math.max(this.orbit.goalDistance, desired);
     }
   }
 
