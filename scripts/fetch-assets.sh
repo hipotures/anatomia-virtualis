@@ -195,8 +195,19 @@ fetch_blender() {
   rm -f "$cache_archive"
 
   ln -sf "${target_dir}/blender" "${BIN_DIR}/blender"
-  echo "  [ok]     Installed $("${target_dir}/blender" --version | head -n 1)"
   echo "  [link]   ${BIN_DIR}/blender -> ${target_dir}/blender"
+
+  local ver=""
+  if ver="$("${target_dir}/blender" --version 2>/dev/null | head -n 1)" && [[ -n "$ver" ]]; then
+    echo "  [ok]     Installed ${ver}"
+  else
+    echo "  [warn]   Blender binary was extracted, but shared runtime libraries are missing:" >&2
+    if command -v ldd >/dev/null 2>&1; then
+      ldd "${target_dir}/blender" | grep "not found" >&2 || true
+    fi
+    echo "           On Debian/Ubuntu headless servers, install:" >&2
+    echo "             sudo apt-get update && sudo apt-get install -y libxxf86vm1 libsm6 libice6 libgl1" >&2
+  fi
 }
 
 if [[ "$SKIP_DATASET" -eq 0 ]]; then
