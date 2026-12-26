@@ -481,26 +481,35 @@ export class VrPanelRig {
       m.setExplodeFactor(val)
     );
 
-    // Row 3: Clip Plane (Off / Freehand / Freeze) + Visual Mode + VR <-> MR switch
-    drawText(c, "FREEHAND CLIP & XR MODE", 20, 250, { size: 15, font: MONO, color: "#94a3b8" });
-    p.addButton("ctrl:clip:off", 20, 260, 82, 42, "Off", {
+    // Row 3: Clip Plane (Off / Freehand / Freeze) + Visual Mode + Theatrum / MR
+    drawText(c, "FREEHAND CLIP, VISUAL & ENVIRONMENT", 20, 250, {
+      size: 15,
+      font: MONO,
+      color: "#94a3b8",
+    });
+    p.addButton("ctrl:clip:off", 20, 260, 74, 42, "Off", {
       active: s.clipAxis === "off",
       onClick: () => m.setClipAxis("off"),
     });
-    p.addButton("ctrl:clip:freehand", 108, 260, 128, 42, "Freehand", {
+    p.addButton("ctrl:clip:freehand", 100, 260, 118, 42, "Freehand", {
       active: s.clipAxis === "freehand",
       onClick: () => m.setClipAxis("freehand"),
     });
-    p.addButton("ctrl:clip:freeze", 242, 260, 108, 42, s.clipFrozen ? "Unfreeze" : "Freeze", {
+    p.addButton("ctrl:clip:freeze", 224, 260, 102, 42, s.clipFrozen ? "Unfreeze" : "Freeze", {
       active: s.clipAxis === "freehand" && s.clipFrozen,
       onClick: () => m.toggleFreezeClip(),
     });
-    p.addButton("ctrl:vis", 358, 260, 196, 42, `Vis: ${m.getVisualMode()}`, {
+    p.addButton("ctrl:vis", 332, 260, 152, 42, `Vis:${m.getVisualMode()}`, {
       active: m.getVisualMode() !== "normal",
       onClick: () => m.cycleVisualMode(),
     });
+    const isTheatrum = s.environment === "theatrum" && !s.passthroughActive;
+    p.addButton("ctrl:theatrum", 490, 260, 134, 42, "Theatrum", {
+      active: isTheatrum,
+      onClick: () => m.toggleTheatrum(),
+    });
     const isMr = Boolean(s.passthroughActive);
-    p.addButton("ctrl:mr", 562, 260, 198, 42, isMr ? "Switch -> VR" : "Switch -> MR", {
+    p.addButton("ctrl:mr", 630, 260, 130, 42, isMr ? "-> VR" : "-> MR", {
       active: isMr,
       onClick: () => m.toggleXrPassthrough(),
     });

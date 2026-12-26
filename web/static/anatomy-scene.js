@@ -10,6 +10,7 @@ import {
   computeSystemSpreadOffset,
   isStructureVisible,
 } from "./dissection.js";
+import { TheatrumAnatomicum } from "./theatrum.js";
 
 const COLOR_WHITE = 0xffffff;
 const COLOR_HOVER = 0x5eead4; // Crisp retro-tech cyan/teal hover tint
@@ -46,12 +47,14 @@ export class AnatomyScene {
       clipFlip: false,
       clipFrozen: false,
       passthroughActive: false,
+      environment: "studio", // "studio" | "theatrum"
     };
 
     // Shared real-time sectioning plane across all anatomical materials.
     this.clipPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 100);
     this.clipHelper = null;
     this.studioGrid = null;
+    this.theatrum = null;
     this.pinMarker = null;
     this.pinnedStructureId = null;
 
@@ -121,6 +124,8 @@ export class AnatomyScene {
     worldEl.object3D.add(this.rootGroup);
 
     this._setupLightingAndStudio();
+    this.theatrum = new TheatrumAnatomicum(this.THREE);
+    worldEl.object3D.add(this.theatrum.group);
     this._setupClipHelper();
     this._setupPinMarker();
     this._applyDesktopCamera();
@@ -615,6 +620,9 @@ export class AnatomyScene {
     if (mode === "spread") {
       this.orbit.goalTarget.set(0, 0.9, 0);
       this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.95);
+      if (this.state.environment === "theatrum") {
+        this.orbit.goalPitch = Math.max(this.orbit.goalPitch, 0.32);
+      }
       return;
     }
     if (mode === "radial") {
@@ -622,22 +630,49 @@ export class AnatomyScene {
       // pull back smoothly so head, feet, and anterior tissues stay cleanly framed.
       this.orbit.goalTarget.set(0, 0.9, 0);
       this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.15);
+      if (this.state.environment === "theatrum") {
+        this.orbit.goalPitch = Math.max(this.orbit.goalPitch, 0.24);
+      }
     }
+  }
+
+  setEnvironment(env) {
+    const next = env === "theatrum" ? "theatrum" : "studio";
+    this.state.environment = next;
+    if (this.state.passthroughActive) return;
+
+    const isTheatrum = next === "theatrum";
+    this.theatrum?.setVisible(isTheatrum);
+    if (this.studioGrid) {
+      this.studioGrid.visible = !isTheatrum;
+    }
+    const bgHex = isTheatrum ? 0x120d0a : 0x060910;
+    const bgStr = isTheatrum ? "#120d0a" : "#060910";
+    this.sceneEl.setAttribute("background", `color: ${bgStr}`);
+    if (this.sceneEl.renderer) {
+      this.sceneEl.renderer.setClearColor(bgHex, 1.0);
+    }
+    // In Theatrum mode, give a slight gallery elevation when already zoomed out.
+    if (isTheatrum && this.orbit.goalDistance > 3.2) {
+      this.orbit.goalPitch = Math.max(this.orbit.goalPitch, 0.26);
+    }
+  }
+
+  setTheatrumCenter(x, y, z) {
+    this.theatrum?.setCenter(x, y, z);
   }
 
   setPassthroughVisuals(enabled) {
     this.state.passthroughActive = Boolean(enabled);
-    if (this.studioGrid) {
-      this.studioGrid.visible = !enabled;
-    }
     const renderer = this.sceneEl.renderer;
     if (enabled) {
+      if (this.studioGrid) this.studioGrid.visible = false;
+      this.theatrum?.setVisible(false);
       this.sceneEl.removeAttribute("background");
       if (this.sceneEl.object3D) this.sceneEl.object3D.background = null;
       if (renderer) renderer.setClearColor(0x000000, 0.0);
     } else {
-      this.sceneEl.setAttribute("background", "color: #060910");
-      if (renderer) renderer.setClearColor(0x060910, 1.0);
+      this.setEnvironment(this.state.environment);
     }
   }
 

@@ -203,6 +203,7 @@ export class VrControllerManager {
     this.camEl.object3D.position.set(0, 0, 0);
     this.camEl.object3D.quaternion.identity();
     this.anatomyScene.setWorldPose([0, 0, -1.55], 1.0);
+    this.anatomyScene.setTheatrumCenter(0, 0, -1.55);
 
     this._applyUiVisibility();
     // Recenter panels after first XR camera pose settles
@@ -227,6 +228,7 @@ export class VrControllerManager {
 
     // Restore desktop origin pose
     this.anatomyScene.setWorldPose([0, 0, 0], 1.0);
+    this.anatomyScene.setTheatrumCenter(0, 0, 0);
   }
 
   _applyUiVisibility() {

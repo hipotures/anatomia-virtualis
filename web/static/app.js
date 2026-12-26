@@ -227,16 +227,32 @@ async function boot() {
     }
   }
 
+  function toggleTheatrum({ fromMrFallback = false } = {}) {
+    const next = scene.state.environment === "theatrum" ? "studio" : "theatrum";
+    scene.setEnvironment(next);
+    ui.setEnvironmentState(next);
+    panelRig?.markDirty("ctrl");
+    if (next === "theatrum") {
+      const msg = fromMrFallback
+        ? "MR unavailable — Theatrum Anatomicum (1869) active"
+        : "Theatrum Anatomicum · MDCCCLXIX";
+      ui.setLoadingStatus(fromMrFallback ? msg : "");
+      vrControls?.showToast("Theatrum Anatomicum · 1869");
+    } else {
+      ui.setLoadingStatus("");
+      vrControls?.showToast("Studio Environment");
+    }
+  }
+
   async function enterMixedReality() {
     if (!navigator.xr) {
-      ui.setLoadingStatus("WebXR unavailable in this browser.");
+      toggleTheatrum({ fromMrFallback: true });
       return;
     }
     try {
       const supported = await navigator.xr.isSessionSupported("immersive-ar");
       if (!supported) {
-        ui.setLoadingStatus("MR Passthrough (immersive-ar) is not supported on this device.");
-        vrControls?.showToast("MR unsupported on device");
+        toggleTheatrum({ fromMrFallback: true });
         return;
       }
       scene.setPassthroughVisuals(true);
@@ -335,6 +351,9 @@ async function boot() {
   }
 
   const ui = new AtlasUI({
+    onToggleTheatrum: () => {
+      toggleTheatrum();
+    },
     onEnterMr: () => {
       enterMixedReality();
     },
@@ -628,6 +647,9 @@ async function boot() {
       const next = cycleVisualMode(scene.state.visualMode);
       scene.setVisualMode(next);
       panelRig.markDirty("ctrl");
+    },
+    toggleTheatrum: () => {
+      toggleTheatrum();
     },
     toggleXrPassthrough: () => {
       toggleXrPassthrough();

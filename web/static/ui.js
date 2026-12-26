@@ -8,6 +8,7 @@ export class AtlasUI {
 
     this.els = {
       controlPanel: document.getElementById("control-panel"),
+      btnTheatrum: document.getElementById("btn-theatrum"),
       btnEnterMr: document.getElementById("btn-enter-mr"),
       btnTogglePanel: document.getElementById("btn-toggle-panel"),
       subtitle: document.getElementById("dataset-subtitle"),
@@ -50,6 +51,10 @@ export class AtlasUI {
   }
 
   _bindEvents() {
+    this.els.btnTheatrum?.addEventListener("click", () => {
+      this.handlers.onToggleTheatrum?.();
+    });
+
     this.els.btnEnterMr?.addEventListener("click", () => {
       this.handlers.onEnterMr?.();
     });
@@ -188,6 +193,10 @@ export class AtlasUI {
         b.classList.toggle("tm-btn--primary", b.dataset.mode === mode);
       }
     }
+  }
+
+  setEnvironmentState(env) {
+    this.els.btnTheatrum?.classList.toggle("tm-btn--primary", env === "theatrum");
   }
 
   setLoadingStatus(text) {
