@@ -3,6 +3,7 @@
 
 pub mod explosion;
 pub mod license;
+pub mod quiz;
 pub mod schema;
 pub mod search;
 pub mod terminology;

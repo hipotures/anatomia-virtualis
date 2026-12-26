@@ -1,4 +1,4 @@
-# Meta Quest 3 Immersive VR Architecture & Verification (M3)
+# Meta Quest 3 Immersive VR, MR, Quizzes & Remote SSE (M3–M5)
 
 Automated checks verify VR state machines, keyboard search, Touch Plus gesture math, and `Auto 72Hz` quality stepping. All physical stereoscopic comfort, optical legibility, and real Quest 3 compositor frame pacing checks are tracked separately in [quest3-acceptance-checklist.md](quest3-acceptance-checklist.md).
 
@@ -70,3 +70,18 @@ Executed via `scripts/verify_m3.mjs` against live `./target/release/av-server`:
   - Freehand oblique plane normalization, origin distance `= 0`, and flip inversion: **PASS**
   - Focus Drill-down grouping, front-of-viewer framing, `explode_local` isolation, and visibility filtering: **PASS**
   - Live `Frontal bone` cranial drill-down + skeletal `LOD0` WASM decode over HTTP: **PASS**
+
+## 7. 3D Pin Quizzes ("Egzamin szpilkowy") & Remote Instructor SSE (M5)
+
+- **3D Pin Quiz API (`POST /api/v1/quiz/generate`) & Client (`web/static/quiz.js`):**
+  - **`identify_pin`:** places a depth-tested 3D exam pin (`quiz-pin-marker`) on the target structure's centroid (ghosting surrounding layers for deeper structures) and presents 4 deduplicated LA/PL/EN choices.
+  - **`find_structure`:** prompts the user with a structure name and evaluates direct 3D mouse clicks or VR Touch Plus laser picks, accepting bilateral twins that share the same TA2 code (e.g. `Femur.l` / `Femur.r`), with 3 progressive hints (`System` → `Region` → `Ghost Reveal`).
+  - **VR-native loop:** selectable from the right spatial panel (`info` → `Pin Quiz` tab) with zero desktop keyboard required.
+- **Remote Instructor SSE (`GET /api/v1/session/{code}/events`, `POST /api/v1/session/{code}/command`):**
+  - In-memory `tokio::sync::broadcast` rooms keyed by short room codes (e.g. `MED1`), with 15 s SSE keep-alive and optional `?session=MED1` auto-join URL parameter for Quest 3 Browser.
+  - Supported live commands: `highlight`, `explode`, `toggle_system`, `clip`, `push_pin`, `clear_pin`, and `reset`.
+- **Automated M5 checks (`scripts/verify_m5.mjs`):**
+  - ES module syntax across `quiz.js`, `remote-sse.js`, `api.js`, `anatomy-scene.js`, `ui.js`, `vr-panels.js`, `app.js`: **PASS**
+  - `PinQuizController` state machine, 3-level hints, and bilateral TA2 twin scoring: **PASS**
+  - Live `POST /api/v1/quiz/generate` (deterministic `seed`, `identify_pin` skeletal filter, `find_structure`): **PASS**
+  - Live HTTP SSE stream (`GET /api/v1/session/MED1/events` + `POST /api/v1/session/MED1/command`) delivering `push_pin` and `explode` commands in real time: **PASS**

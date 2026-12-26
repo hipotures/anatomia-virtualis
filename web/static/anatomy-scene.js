@@ -52,6 +52,8 @@ export class AnatomyScene {
     this.clipPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 100);
     this.clipHelper = null;
     this.studioGrid = null;
+    this.pinMarker = null;
+    this.pinnedStructureId = null;
 
     // Dedicated single-mesh highlight overlay used in Ghost Others mode so the
     // selected structure stays crisp and solid while its owning system turns translucent.
@@ -115,6 +117,7 @@ export class AnatomyScene {
 
     this._setupLightingAndStudio();
     this._setupClipHelper();
+    this._setupPinMarker();
     this._bindPointerControls();
     this._registerTickLoop();
   }
@@ -181,6 +184,83 @@ export class AnatomyScene {
     // Attach clipHelper to world scene root so freehand controller world poses match 1:1.
     const worldEl = document.getElementById("world");
     worldEl.object3D.add(this.clipHelper);
+  }
+
+  _setupPinMarker() {
+    const THREE = this.THREE;
+    const group = new THREE.Group();
+    group.name = "quiz-pin-marker";
+
+    // High-contrast 3D anatomical exam pin (needle + amber/red pinhead) with depthTest: true
+    // so nearer VR spatial panels cleanly occlude pins physically behind them.
+    const needle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0022, 0.0008, 0.12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfef3c7, depthTest: true, depthWrite: true })
+    );
+    needle.position.y = 0.06;
+
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.015, 16, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        depthTest: true,
+        depthWrite: true,
+        toneMapped: false,
+      })
+    );
+    head.position.y = 0.125;
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.022, 0.0025, 8, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        depthTest: true,
+        depthWrite: true,
+        toneMapped: false,
+      })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.005;
+
+    group.add(needle, head, ring);
+    group.visible = false;
+    group.renderOrder = 16;
+    this.pinMarker = group;
+    this.rootGroup.add(group);
+  }
+
+  setPinTarget(structureId, { ghostOthers = false } = {}) {
+    this.pinnedStructureId = structureId;
+    if (structureId === null || structureId === undefined) {
+      if (this.pinMarker) this.pinMarker.visible = false;
+      return;
+    }
+    const s = this.structuresById.get(structureId);
+    if (!s || !this.pinMarker) return;
+    if (ghostOthers) {
+      this.state.selectedId = structureId;
+      this.state.ghostOthers = true;
+      this.applyVisibilityAndHighlights();
+    }
+    this._syncPinPosition();
+    this.pinMarker.visible = true;
+  }
+
+  clearPin() {
+    this.pinnedStructureId = null;
+    if (this.pinMarker) this.pinMarker.visible = false;
+  }
+
+  _syncPinPosition() {
+    if (this.pinnedStructureId === null || !this.pinMarker) return;
+    const s = this.structuresById.get(this.pinnedStructureId);
+    if (!s) return;
+    const off = this.getStructureWorldOffset(s.id);
+    this.pinMarker.position.set(
+      s.centroid[0] + off[0],
+      s.bbox_max[1] + off[1],
+      s.centroid[2] + off[2]
+    );
   }
 
   _bindPointerControls() {
@@ -710,6 +790,7 @@ export class AnatomyScene {
       }
     }
     this._syncFocusOverlay();
+    this._syncPinPosition();
   }
 
   setVisualMode(mode) {
@@ -795,6 +876,7 @@ export class AnatomyScene {
     }
 
     this._syncFocusOverlay();
+    this._syncPinPosition();
   }
 
   _updateStructureColor(structId) {

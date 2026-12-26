@@ -4,7 +4,10 @@
 //! serving an in-memory baked manifest, diacritic-insensitive TA2 search API,
 //! immutable compressed `.glb` shards, and static `web/` frontend without an external DB.
 
+pub mod session;
+
 use anyhow::Result;
+use av_core::quiz::{QuizGenerateRequest, generate_quiz};
 use av_core::schema::{AtlasManifest, SCHEMA_VERSION};
 use av_core::search::{AtlasCatalog, SearchLang, SearchQuery, parse_region_slug};
 use axum::Json;
@@ -13,15 +16,22 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
+use futures_core::Stream;
 use laravel::http::middleware::TrustHosts;
 use laravel::prelude::{Application, Router as LaravelRouter};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use session::{RemoteCommand, SessionHub, normalize_session_code};
+use std::convert::Infallible;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Instant;
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
@@ -36,6 +46,7 @@ pub struct AppState {
     pub catalog: Option<Arc<AtlasCatalog>>,
     pub manifest_json: Option<Bytes>,
     pub load_time_ms: f64,
+    pub sessions: Arc<SessionHub>,
 }
 
 impl AppState {
@@ -60,6 +71,7 @@ impl AppState {
             catalog,
             manifest_json,
             load_time_ms: started.elapsed().as_secs_f64() * 1000.0,
+            sessions: Arc::new(SessionHub::new()),
         })
     }
 }
@@ -111,6 +123,9 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .route("/api/v1/systems", get(get_systems))
         .route("/api/v1/structures/search", get(search_structures))
         .route("/api/v1/structures/{id}", get(get_structure_detail))
+        .route("/api/v1/quiz/generate", post(post_quiz_generate))
+        .route("/api/v1/session/{code}/events", get(get_session_events))
+        .route("/api/v1/session/{code}/command", post(post_session_command))
         .layer(CompressionLayer::new())
         .layer(cors)
         .layer(axum::middleware::map_response(
@@ -315,6 +330,103 @@ async fn get_structure_detail(
     Ok(Json(serde_json::to_value(detail).map_err(|e| {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
     })?))
+}
+
+async fn post_quiz_generate(
+    State(state): State<AppState>,
+    Json(req): Json<QuizGenerateRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let Some(catalog) = &state.catalog else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no baked manifest loaded".to_string(),
+        ));
+    };
+    let quiz = generate_quiz(catalog, &req);
+    Ok(Json(serde_json::to_value(quiz).map_err(|e| {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    })?))
+}
+
+struct MpscSseStream {
+    rx: mpsc::Receiver<Result<SseEvent, Infallible>>,
+}
+
+impl Stream for MpscSseStream {
+    type Item = Result<SseEvent, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+async fn get_session_events(
+    State(state): State<AppState>,
+    Path(raw_code): Path<String>,
+) -> Result<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
+    let Some(code) = normalize_session_code(&raw_code) else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "session code must be 1-16 alphanumeric characters".to_string(),
+        ));
+    };
+
+    let mut rx = state.sessions.subscribe(&code).await;
+    let (tx, out_rx) = mpsc::channel::<Result<SseEvent, Infallible>>(32);
+
+    let init_payload = json!({
+        "session_code": code,
+        "status": "connected",
+    })
+    .to_string();
+    let _ = tx
+        .send(Ok(SseEvent::default()
+            .event("connected")
+            .data(init_payload)))
+        .await;
+
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(evt) => {
+                    if let Ok(data) = serde_json::to_string(&evt)
+                        && tx
+                            .send(Ok(SseEvent::default().event("command").data(data)))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    Ok(Sse::new(MpscSseStream { rx: out_rx }).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("ping"),
+    ))
+}
+
+async fn post_session_command(
+    State(state): State<AppState>,
+    Path(raw_code): Path<String>,
+    Json(command): Json<RemoteCommand>,
+) -> Result<Json<Value>, ApiError> {
+    let Some(code) = normalize_session_code(&raw_code) else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "session code must be 1-16 alphanumeric characters".to_string(),
+        ));
+    };
+    let (event, delivered) = state.sessions.publish(&code, command).await;
+    Ok(Json(json!({
+        "delivered_to": delivered,
+        "event": event,
+    })))
 }
 
 #[cfg(test)]
@@ -565,5 +677,66 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn quiz_generate_and_sse_command_delivery_work() {
+        let state = AppState::from_manifest(
+            PathBuf::from("./web"),
+            PathBuf::from("./assets/baked"),
+            Some(synthetic_manifest()),
+        )
+        .expect("state");
+        let sessions = state.sessions.clone();
+        let app = build_router(state).await.expect("build router");
+
+        // 1. POST /api/v1/quiz/generate
+        let quiz_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/quiz/generate")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"mode":"identify_pin","system":"skeletal","count":2,"seed":7}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(quiz_resp.status(), StatusCode::OK);
+        let quiz_json = read_json(quiz_resp).await;
+        assert_eq!(quiz_json["questions"].as_array().unwrap().len(), 2);
+
+        // 2. Subscribe to room MED1 and POST /api/v1/session/med1/command
+        let mut rx = sessions.subscribe("MED1").await;
+        let cmd_resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/session/med1/command")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"type":"push_pin","structure_id":1,"prompt":"Locate bone","ghost_others":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cmd_resp.status(), StatusCode::OK);
+        let cmd_json = read_json(cmd_resp).await;
+        assert_eq!(cmd_json["delivered_to"], 1);
+
+        let evt = rx.recv().await.expect("received sse event");
+        assert_eq!(evt.session_code, "MED1");
+        assert!(matches!(
+            evt.command,
+            RemoteCommand::PushPin {
+                structure_id: 1,
+                ghost_others: true,
+                ..
+            }
+        ));
     }
 }

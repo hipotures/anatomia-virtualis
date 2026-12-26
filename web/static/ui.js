@@ -32,6 +32,16 @@ export class AtlasUI {
       btnClipFlip: document.getElementById("btn-clip-flip"),
       inspector: document.getElementById("inspector-panel"),
       inspectorBody: document.getElementById("inspector-body"),
+      quizHud: document.getElementById("quiz-hud"),
+      btnQuizIdentify: document.getElementById("btn-quiz-identify"),
+      btnQuizFind: document.getElementById("btn-quiz-find"),
+      quizSystemSelect: document.getElementById("quiz-system-select"),
+      sseStatus: document.getElementById("sse-status"),
+      sseCodeInput: document.getElementById("sse-code-input"),
+      btnSseConnect: document.getElementById("btn-sse-connect"),
+      btnSsePushPin: document.getElementById("btn-sse-push-pin"),
+      btnSseSyncExplode: document.getElementById("btn-sse-sync-explode"),
+      btnSseClear: document.getElementById("btn-sse-clear"),
       hoverPill: document.getElementById("hover-pill"),
     };
 
@@ -146,6 +156,23 @@ export class AtlasUI {
       this.els.btnClipFlip.classList.toggle("tm-btn--primary", clipFlip);
       emitClip();
     });
+
+    this.els.btnQuizIdentify?.addEventListener("click", () => {
+      this.handlers.onStartQuiz?.("identify_pin", this.els.quizSystemSelect?.value || "");
+    });
+    this.els.btnQuizFind?.addEventListener("click", () => {
+      this.handlers.onStartQuiz?.("find_structure", this.els.quizSystemSelect?.value || "");
+    });
+    this.els.btnSseConnect?.addEventListener("click", () => {
+      const code = this.els.sseCodeInput?.value.trim() || "MED1";
+      if (this.els.sseCodeInput && !this.els.sseCodeInput.value.trim()) {
+        this.els.sseCodeInput.value = code;
+      }
+      this.handlers.onSseToggle?.(code);
+    });
+    this.els.btnSsePushPin?.addEventListener("click", () => this.handlers.onSsePushPin?.());
+    this.els.btnSseSyncExplode?.addEventListener("click", () => this.handlers.onSseSyncExplode?.());
+    this.els.btnSseClear?.addEventListener("click", () => this.handlers.onSseClearPin?.());
   }
 
   formatName(record) {
@@ -213,6 +240,107 @@ export class AtlasUI {
       this.els.systemsList.appendChild(label);
       this._systemRows.set(sys.id, { sys, cb, nameEl, meta });
     }
+
+    if (this.els.quizSystemSelect) {
+      this.els.quizSystemSelect.innerHTML = '<option value="">All Systems</option>';
+      for (const sys of systems) {
+        const opt = document.createElement("option");
+        opt.value = sys.id;
+        opt.textContent = this.formatName(sys);
+        this.els.quizSystemSelect.appendChild(opt);
+      }
+    }
+  }
+
+  setSseStatus(status, code) {
+    if (this.els.sseStatus) {
+      this.els.sseStatus.textContent = status === "connected" ? `LIVE:${code}` : status;
+    }
+    if (this.els.btnSseConnect) {
+      this.els.btnSseConnect.textContent = status === "connected" ? "Leave" : "Join";
+      this.els.btnSseConnect.classList.toggle("tm-btn--primary", status === "connected");
+    }
+  }
+
+  renderQuizHud(summary) {
+    const hud = this.els.quizHud;
+    if (!hud) return;
+    if (!summary || (!summary.active && !summary.finished)) {
+      hud.hidden = true;
+      hud.innerHTML = "";
+      return;
+    }
+    hud.hidden = false;
+
+    const feedback = summary.lastOutcome
+      ? `<div class="av-subtitle av-mono" style="color:${summary.lastOutcome.correct ? "#34d399" : "#f87171"}">
+           Last: ${summary.lastOutcome.correct ? "CORRECT" : `MISSED (${escapeHtml(this.formatName({ name_en: summary.lastOutcome.expectedNameEn, name_la: summary.lastOutcome.expectedNameLa, name_pl: summary.lastOutcome.expectedNamePl }))})`}
+         </div>`
+      : "";
+
+    if (summary.finished) {
+      hud.innerHTML = `
+        <div class="av-section">
+          <div class="av-label-row">
+            <span class="av-label">Pin Quiz Complete</span>
+            <span class="av-mono">${summary.score} / ${summary.total}</span>
+          </div>
+          ${feedback}
+          <div class="av-btn-row">
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" id="btn-quiz-close">Done</button>
+          </div>
+        </div>
+      `;
+      hud.querySelector("#btn-quiz-close")?.addEventListener("click", () => this.handlers.onStopQuiz?.());
+      return;
+    }
+
+    const q = summary.question;
+    if (summary.mode === "identify_pin") {
+      hud.innerHTML = `
+        <div class="av-section">
+          <div class="av-label-row">
+            <span class="av-label">Identify the Pin (${summary.index + 1}/${summary.total})</span>
+            <span class="av-mono">Score: ${summary.score}</span>
+          </div>
+          ${feedback}
+          <div class="av-stack" style="padding:0;gap:5px" id="quiz-choices"></div>
+          <div class="av-btn-row">
+            <button type="button" class="tm-btn tm-btn--sm" id="btn-quiz-stop">End Quiz</button>
+          </div>
+        </div>
+      `;
+      const list = hud.querySelector("#quiz-choices");
+      for (const ch of q.choices) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tm-btn tm-btn--sm";
+        b.style.textAlign = "left";
+        b.textContent = this.formatName(ch);
+        b.addEventListener("click", () => this.handlers.onQuizChoice?.(ch.structure_id));
+        list.appendChild(b);
+      }
+    } else {
+      const hintText =
+        summary.hintLevel > 0 ? q.hints.slice(0, summary.hintLevel).join(" · ") : "Click the structure in 3D.";
+      hud.innerHTML = `
+        <div class="av-section">
+          <div class="av-label-row">
+            <span class="av-label">Find in 3D (${summary.index + 1}/${summary.total})</span>
+            <span class="av-mono">Score: ${summary.score}</span>
+          </div>
+          <h2 class="av-inspector-title">${escapeHtml(this.formatName(q))}</h2>
+          <div class="av-subtitle av-mono">${escapeHtml(hintText)}</div>
+          ${feedback}
+          <div class="av-btn-row">
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" id="btn-quiz-hint">Hint (${summary.hintLevel}/3)</button>
+            <button type="button" class="tm-btn tm-btn--sm" id="btn-quiz-stop">End Quiz</button>
+          </div>
+        </div>
+      `;
+      hud.querySelector("#btn-quiz-hint")?.addEventListener("click", () => this.handlers.onQuizHint?.());
+    }
+    hud.querySelector("#btn-quiz-stop")?.addEventListener("click", () => this.handlers.onStopQuiz?.());
   }
 
   refreshSystemLabels() {

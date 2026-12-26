@@ -137,15 +137,45 @@
           </div>
           <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
         </section>
+
+        <!-- M5: 3D Pin Quiz ("Egzamin szpilkowy") -->
+        <section class="av-section">
+          <span class="av-label">3D Pin Quiz</span>
+          <div class="av-btn-row av-btn-row--fill">
+            <button id="btn-quiz-identify" type="button" class="tm-btn tm-btn--sm">Identify Pin (5Q)</button>
+            <button id="btn-quiz-find" type="button" class="tm-btn tm-btn--sm">Find 3D (5Q)</button>
+          </div>
+          <select id="quiz-system-select" class="tm-select av-input" aria-label="Quiz system filter">
+            <option value="">All Systems</option>
+          </select>
+        </section>
+
+        <!-- M5: Remote Instructor SSE Channel -->
+        <section class="av-section">
+          <div class="av-label-row">
+            <span class="av-label">Remote Session (SSE)</span>
+            <span id="sse-status" class="av-mono av-subtitle">offline</span>
+          </div>
+          <div class="av-btn-row">
+            <input id="sse-code-input" class="tm-input av-input av-mono" type="text" maxlength="16" placeholder="Room code (e.g. MED1)" style="flex: 1">
+            <button id="btn-sse-connect" type="button" class="tm-btn tm-btn--sm">Join</button>
+          </div>
+          <div class="av-btn-row av-btn-row--fill">
+            <button id="btn-sse-push-pin" type="button" class="tm-btn tm-btn--sm">Push Pin</button>
+            <button id="btn-sse-sync-explode" type="button" class="tm-btn tm-btn--sm">Sync Explode</button>
+            <button id="btn-sse-clear" type="button" class="tm-btn tm-btn--sm">Clear Pin</button>
+          </div>
+        </section>
       </div>
     </aside>
 
-    <!-- Right Structure Inspector (The Mechanics) -->
+    <!-- Right Structure Inspector & Quiz HUD (The Mechanics) -->
     <aside id="inspector-panel" class="tm-panel av-panel av-panel--right">
       <header class="av-panel__head">
         <span class="tm-panel__title av-brand">INSPECTOR</span>
         <span class="av-subtitle av-mono">TA2 · LA/PL/EN</span>
       </header>
+      <div id="quiz-hud" class="av-stack" hidden></div>
       <div id="inspector-body" class="av-stack"></div>
     </aside>
   </div>

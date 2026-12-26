@@ -33,3 +33,27 @@ export function searchStructures({ q = "", lang = "all", system = "", region = "
 export function fetchStructureDetail(id) {
   return fetchJson(`/api/v1/structures/${encodeURIComponent(id)}`);
 }
+
+export async function generateQuiz(payload) {
+  const resp = await fetch("/api/v1/quiz/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    throw new Error(`Quiz API ${resp.status}`);
+  }
+  return resp.json();
+}
+
+export async function sendSessionCommand(code, command) {
+  const resp = await fetch(`/api/v1/session/${encodeURIComponent(code)}/command`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(command),
+  });
+  if (!resp.ok) {
+    throw new Error(`Session command API ${resp.status}`);
+  }
+  return resp.json();
+}

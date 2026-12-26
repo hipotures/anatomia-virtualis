@@ -7,9 +7,13 @@ import {
   fetchManifest,
   fetchStructureDetail,
   fetchSystems,
+  generateQuiz,
   searchStructures,
+  sendSessionCommand,
 } from "./api.js";
 import { AnatomyScene } from "./anatomy-scene.js";
+import { PinQuizController } from "./quiz.js";
+import { RemoteSessionClient } from "./remote-sse.js";
 import { AtlasUI } from "./ui.js";
 import { VrControllerManager } from "./vr-controls.js";
 import { QualityController, VrKeyboardState, cycleVisualMode } from "./vr-logic.js";
@@ -25,6 +29,7 @@ async function boot() {
   const workerLoader = new ShardWorkerLoader();
   const quality = new QualityController("auto");
   const vrKeyboard = new VrKeyboardState();
+  const quiz = new PinQuizController();
 
   let systemsMeta = [];
   let regionsMeta = [];
@@ -35,8 +40,168 @@ async function boot() {
   let panelRig = null;
   let vrControls = null;
   let activeArSession = null;
+  let vrInfoTab = "inspector";
+  let sseStatus = "disconnected";
 
   const uiLayer = document.getElementById("ui-layer");
+
+  function syncQuizViews() {
+    ui.renderQuizHud(quiz.summary());
+    panelRig?.markDirty("info");
+  }
+
+  function presentCurrentQuizQuestion() {
+    const summary = quiz.summary();
+    const q = summary.question;
+    if (!q) {
+      scene.clearPin();
+      if (scene.state.ghostOthers) {
+        scene.state.ghostOthers = false;
+        scene.applyVisibilityAndHighlights();
+      }
+      syncQuizViews();
+      return;
+    }
+
+    // Ensure the target system is visible so the pin/structure can be seen.
+    if (!scene.state.systemVisible.get(q.system_id)) {
+      scene.setSystemVisible(q.system_id, true);
+    }
+
+    if (summary.mode === "identify_pin") {
+      scene.state.ghostOthers = false;
+      scene.setPinTarget(q.target_id, { ghostOthers: q.layer_depth <= 1 });
+      if (!vrControls?.inVr) {
+        scene.focusStructure(q.target_id);
+      }
+    } else {
+      scene.clearPin();
+      if (scene.state.ghostOthers) {
+        scene.state.ghostOthers = false;
+        scene.applyVisibilityAndHighlights();
+      }
+    }
+    syncQuizViews();
+  }
+
+  async function startQuiz(mode, systemId = "") {
+    try {
+      const session = await generateQuiz({
+        mode,
+        count: 5,
+        system: systemId || null,
+      });
+      quiz.start(session);
+      vrInfoTab = "quiz";
+      presentCurrentQuizQuestion();
+      vrControls?.showToast(
+        mode === "identify_pin" ? "Quiz: Identify the Pin" : "Quiz: Find Structure 3D"
+      );
+    } catch (err) {
+      console.error("Failed to start quiz:", err);
+      ui.setLoadingStatus(`Quiz error: ${err.message}`);
+    }
+  }
+
+  function stopQuiz() {
+    quiz.stop();
+    scene.clearPin();
+    if (scene.state.ghostOthers) {
+      scene.state.ghostOthers = false;
+      scene.applyVisibilityAndHighlights();
+    }
+    vrInfoTab = "inspector";
+    syncQuizViews();
+  }
+
+  function handleQuizAnswer(pickedId) {
+    const res = quiz.submitAnswer(pickedId, scene.structuresById);
+    if (!res) return;
+    vrControls?.showToast(
+      res.outcome.correct
+        ? `Correct! (${res.score}/${res.total})`
+        : `Missed (${res.outcome.expectedNameEn})`
+    );
+    presentCurrentQuizQuestion();
+  }
+
+  function triggerQuizHint() {
+    const hint = quiz.nextHint();
+    const q = quiz.currentQuestion();
+    if (hint.ghostOthers && q) {
+      scene.state.selectedId = q.target_id;
+      scene.state.ghostOthers = true;
+      scene.applyVisibilityAndHighlights();
+    }
+    if (hint.text) {
+      vrControls?.showToast(`Hint ${hint.level}: ${hint.text}`);
+    }
+    syncQuizViews();
+  }
+
+  function applyRemoteCommand(cmd) {
+    if (!cmd || !cmd.type) return;
+    switch (cmd.type) {
+      case "highlight":
+        scene.selectStructure(cmd.structure_id, { focusCamera: Boolean(cmd.focus) });
+        vrControls?.showToast(`Instructor highlighted #${cmd.structure_id}`);
+        break;
+      case "explode":
+        scene.setDissection(cmd.mode || "radial", Number(cmd.factor ?? 0));
+        syncVrSelectionLabel();
+        panelRig?.markDirty("ctrl");
+        vrControls?.showToast(`Instructor explode: ${Math.round((cmd.factor ?? 0) * 100)}%`);
+        break;
+      case "toggle_system":
+        scene.setSystemVisible(cmd.system_id, Boolean(cmd.visible));
+        panelRig?.markDirty("nav");
+        vrControls?.showToast(`System ${cmd.system_id}: ${cmd.visible ? "ON" : "OFF"}`);
+        break;
+      case "clip":
+        scene.setClipping(cmd.axis || "off", Number(cmd.pos ?? 0.5), Boolean(cmd.flip));
+        panelRig?.markDirty("ctrl");
+        break;
+      case "push_pin":
+        scene.setPinTarget(cmd.structure_id, { ghostOthers: Boolean(cmd.ghost_others) });
+        if (!vrControls?.inVr) {
+          scene.focusStructure(cmd.structure_id);
+        }
+        vrControls?.showToast(cmd.prompt || "Instructor placed a 3D Pin");
+        panelRig?.markDirty("info");
+        break;
+      case "clear_pin":
+        scene.clearPin();
+        if (scene.state.ghostOthers) {
+          scene.state.ghostOthers = false;
+          scene.applyVisibilityAndHighlights();
+        }
+        vrControls?.showToast("Instructor cleared Pin");
+        panelRig?.markDirty("info");
+        break;
+      case "reset":
+        scene.clearPin();
+        scene.resetVisibility();
+        scene.setVisualMode("normal");
+        scene.setDissection("assembled", 0);
+        ui.setAllSystemCheckboxes(true);
+        ui.renderInspector(currentDetail, scene.state);
+        syncVrSelectionLabel();
+        panelRig?.markDirty();
+        vrControls?.showToast("Instructor reset scene");
+        break;
+      default:
+        break;
+    }
+  }
+
+  const remoteSse = new RemoteSessionClient(
+    (cmd) => applyRemoteCommand(cmd),
+    (status, code) => {
+      sseStatus = status;
+      ui.setSseStatus(status, code);
+      panelRig?.markDirty("info");
+    }
+  );
 
   async function upgradeSystemsToLod0(systemIds) {
     for (const sysId of systemIds) {
@@ -230,12 +395,70 @@ async function boot() {
       scene.focusStructure(id);
     },
     onResetAll: () => {
+      scene.clearPin();
       scene.resetVisibility();
       scene.focusRegion(null);
       scene.setVisualMode("normal");
       ui.setAllSystemCheckboxes(true);
       ui.renderInspector(currentDetail, scene.state);
       panelRig?.markDirty();
+    },
+    onStartQuiz: (mode, systemId) => {
+      startQuiz(mode, systemId);
+    },
+    onQuizChoice: (structureId) => {
+      handleQuizAnswer(structureId);
+    },
+    onQuizHint: () => {
+      triggerQuizHint();
+    },
+    onStopQuiz: () => {
+      stopQuiz();
+    },
+    onSseToggle: (code) => {
+      if (remoteSse.code) {
+        remoteSse.disconnect();
+      } else {
+        remoteSse.connect(code);
+      }
+    },
+    onSsePushPin: async () => {
+      const code = remoteSse.code || ui.els.sseCodeInput?.value.trim() || "MED1";
+      const targetId = currentDetail?.structure?.id;
+      if (targetId === undefined || targetId === null) {
+        ui.setLoadingStatus("Select a structure first to Push Pin to the SSE room.");
+        return;
+      }
+      try {
+        await sendSessionCommand(code, {
+          type: "push_pin",
+          structure_id: targetId,
+          prompt: `Identify: ${ui.formatName(currentDetail.structure)}`,
+          ghost_others: scene.state.ghostOthers,
+        });
+      } catch (err) {
+        console.error("SSE Push Pin failed:", err);
+      }
+    },
+    onSseSyncExplode: async () => {
+      const code = remoteSse.code || ui.els.sseCodeInput?.value.trim() || "MED1";
+      try {
+        await sendSessionCommand(code, {
+          type: "explode",
+          mode: scene.state.mode,
+          factor: scene.state.explodeFactor,
+        });
+      } catch (err) {
+        console.error("SSE Sync Explode failed:", err);
+      }
+    },
+    onSseClearPin: async () => {
+      const code = remoteSse.code || ui.els.sseCodeInput?.value.trim() || "MED1";
+      try {
+        await sendSessionCommand(code, { type: "clear_pin" });
+      } catch (err) {
+        console.error("SSE Clear Pin failed:", err);
+      }
     },
   });
 
@@ -260,6 +483,10 @@ async function boot() {
       ui.renderHover(rec, pos);
     },
     onSelect: async (id) => {
+      if (id !== null && quiz.isActive() && quiz.summary().mode === "find_structure") {
+        handleQuizAnswer(id);
+        return;
+      }
       if (id === null) {
         currentDetail = null;
         ui.renderInspector(null, scene.state);
@@ -430,6 +657,25 @@ async function boot() {
     toggleDrilldown: () => {
       toggleDrilldown();
     },
+    getInfoTab: () => vrInfoTab,
+    setInfoTab: (tab) => {
+      vrInfoTab = tab;
+      panelRig.markDirty("info");
+    },
+    getSseCode: () => (sseStatus === "connected" ? remoteSse.code : null),
+    getQuizSummary: () => quiz.summary(),
+    startQuiz: (mode, systemId) => {
+      startQuiz(mode, systemId);
+    },
+    stopQuiz: () => {
+      stopQuiz();
+    },
+    submitQuizChoice: (structureId) => {
+      handleQuizAnswer(structureId);
+    },
+    triggerQuizHint: () => {
+      triggerQuizHint();
+    },
   });
 
   vrControls = new VrControllerManager(
@@ -440,7 +686,13 @@ async function boot() {
     scene,
     panelRig,
     {
-      onSelectStructure: (id) => scene.selectStructure(id, { focusCamera: false }),
+      onSelectStructure: (id) => {
+        if (quiz.isActive() && quiz.summary().mode === "find_structure") {
+          handleQuizAnswer(id);
+          return;
+        }
+        scene.selectStructure(id, { focusCamera: false });
+      },
       onToggleExplode: () => {
         const next = scene.state.explodeFactor > 0.05 ? 0 : 0.55;
         scene.setDissection(next > 0 ? "radial" : "assembled", next);
@@ -503,8 +755,17 @@ async function boot() {
     ui,
     manifest,
     build,
+    quiz,
+    remoteSse,
     vr: { panelRig, vrControls, quality, vrKeyboard },
   };
+
+  // Optional `?session=CODE` query param auto-connects Quest 3 to a live instructor SSE room.
+  const urlSession = new URLSearchParams(window.location.search).get("session");
+  if (urlSession) {
+    if (ui.els.sseCodeInput) ui.els.sseCodeInput.value = urlSession.toUpperCase();
+    remoteSse.connect(urlSession);
+  }
 
   async function loadAllShards(lod) {
     const t0 = performance.now();

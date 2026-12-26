@@ -42,7 +42,7 @@ Z-Anatomy (.blend) + TA2.csv (LA/PL/EN)
 
 No external database (such as ClickHouse or PostgreSQL) is required for the core atlas. The structured TA2 catalog and precomputed layout metadata fit comfortably in server memory.
 
-## Getting started (M0–M1)
+## Getting started (M0–M5)
 
 External anatomical assets and headless Blender are kept outside Git. A single helper script downloads Z-Anatomy (`Z-Anatomy.zip`, `TA2.csv`, `License.txt`, ~84 MB) into the gitignored `data/z-anatomy/` directory and installs standalone Blender 3.6 LTS into `~/.local/opt/` (no `sudo` required on Linux `x86_64`):
 
@@ -51,12 +51,23 @@ External anatomical assets and headless Blender are kept outside Git. A single h
 cargo test --workspace             # runs unit & API integration tests on synthetic fixtures
 ```
 
-After extracting (`scripts/extract_z_anatomy.py`) and baking (`cargo run --release -p av-bake -- ...`), start the local server (bound to `127.0.0.1:8080`) and optional Caddy HTTPS proxy for Meta Quest 3:
+Extract raw geometry from `Startup.blend` and bake publishable Meshopt-compressed `.glb` shards (`LOD0` + `LOD1`):
+
+```bash
+~/.local/bin/blender --background --factory-startup --python scripts/extract_z_anatomy.py -- \
+  --blend ./data/z-anatomy/Startup.blend --out ./assets/raw
+cargo run --release -p av-bake -- \
+  --raw-dir ./assets/raw --ta2 ./data/z-anatomy/TA2.csv --out ./assets/baked --publishable
+```
+
+Start the local server (bound to `127.0.0.1:8080`) and optional Caddy HTTPS proxy for Meta Quest 3 WebXR (`immersive-vr` / `immersive-ar`):
 
 ```bash
 cargo run --release -p av-server -- --baked-dir ./assets/baked
 ./scripts/run-https-proxy.sh       # terminates TLS on :8443 -> 127.0.0.1:8080
 ```
+
+Open `http://127.0.0.1:8080` on desktop, or `https://<LAN-IP>:8443` (optionally `?session=MED1` for live Remote Instructor SSE) in Meta Quest Browser.
 
 Run `./scripts/fetch-assets.sh --help` for options (`--skip-blender`, `--skip-dataset`, `--data-dir`, `--force`).
 
@@ -68,7 +79,7 @@ Run `./scripts/fetch-assets.sh --help` for options (`--skip-blender`, `--skip-da
 - [Development roadmap and milestones (M0–M5)](docs/roadmap.md)
 - [M0–M1 extraction, baking, and server benchmarks](docs/benchmarks.md)
 - [M2 desktop 3D atlas validation](docs/m2-validation.md)
-- [M3 Meta Quest 3 VR architecture and verification](docs/vr-quest3.md)
+- [M3–M5 Meta Quest 3 VR, MR, Pin Quizzes & Remote SSE](docs/vr-quest3.md)
 - [Meta Quest 3 physical acceptance checklist](docs/quest3-acceptance-checklist.md)
 - [Agent contribution instructions](AGENTS.md)
 

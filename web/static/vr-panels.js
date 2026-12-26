@@ -579,16 +579,40 @@ export class VrPanelRig {
     c.fillStyle = "#1e293b";
     c.fillRect(20, 206, p.pw - 40, 2);
 
+    // Info Panel Mode Switcher: Inspector vs 3D Pin Quiz (zero desktop keyboard needed)
+    const quiz = m.getQuizSummary();
+    const quizTab = m.getInfoTab() === "quiz" || quiz.active || quiz.finished;
+    p.addButton("info:tab:inspector", 20, 218, 220, 38, "Inspector", {
+      active: !quizTab,
+      onClick: () => m.setInfoTab("inspector"),
+    });
+    p.addButton("info:tab:quiz", 250, 218, 220, 38, "Pin Quiz", {
+      active: quizTab,
+      onClick: () => m.setInfoTab("quiz"),
+    });
+    const sseCode = m.getSseCode();
+    drawText(c, sseCode ? `SSE: ${sseCode}` : "SSE: OFF", p.pw - 20, 244, {
+      size: 15,
+      font: MONO,
+      align: "right",
+      color: sseCode ? "#34d399" : "#64748b",
+    });
+
+    if (quizTab) {
+      this._paintQuizSection(c, p, quiz);
+      return;
+    }
+
     // Selected Structure Inspector
     const detail = m.getSelectedDetail();
     const sState = m.getSceneState();
-    drawText(c, "SELECTED STRUCTURE", 20, 236, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, "SELECTED STRUCTURE", 20, 286, { size: 15, font: MONO, color: "#94a3b8" });
 
     if (!detail) {
-      drawText(c, "Point & pull Trigger on any organ", 20, 282, { size: 22, color: "#cbd5e1" });
-      drawText(c, "or use A-Z search on the left panel.", 20, 314, { size: 20, color: "#64748b" });
+      drawText(c, "Point & pull Trigger on any organ", 20, 330, { size: 22, color: "#cbd5e1" });
+      drawText(c, "or use A-Z search on the left panel.", 20, 362, { size: 20, color: "#64748b" });
 
-      drawText(c, "TOUCH PLUS SHORTCUTS", 20, 410, { size: 15, font: MONO, color: "#38bdf8" });
+      drawText(c, "TOUCH PLUS SHORTCUTS", 20, 444, { size: 15, font: MONO, color: "#38bdf8" });
       const help = [
         "L-Stick: Smooth Move     R-Stick: ±30° Snap / Elev",
         "L-Grip: Grab Body        Both Grips: 2-Hand Scale",
@@ -597,24 +621,24 @@ export class VrPanelRig {
         "X: Visual Mode Cycle     Y: UI Visibility Cycle",
       ];
       help.forEach((line, i) => {
-        drawText(c, line, 20, 444 + i * 32, { size: 17, font: MONO, color: "#94a3b8" });
+        drawText(c, line, 20, 478 + i * 32, { size: 17, font: MONO, color: "#94a3b8" });
       });
       return;
     }
 
     const s = detail.structure;
     c.font = `700 28px ${SANS}`;
-    drawText(c, clipText(c, m.formatName(s), p.pw - 40), 20, 276, {
+    drawText(c, clipText(c, m.formatName(s), p.pw - 40), 20, 324, {
       size: 28,
       weight: 700,
       color: "#fef3c7",
     });
-    drawText(c, `LA: ${clipText(c, s.name_la, p.pw - 90)}`, 20, 314, { size: 20, color: "#e2e8f0" });
-    drawText(c, `PL: ${clipText(c, s.name_pl, p.pw - 90)}`, 20, 344, { size: 20, color: "#cbd5e1" });
-    drawText(c, `EN: ${clipText(c, s.name_en, p.pw - 90)}`, 20, 374, { size: 20, color: "#cbd5e1" });
+    drawText(c, `LA: ${clipText(c, s.name_la, p.pw - 90)}`, 20, 362, { size: 20, color: "#e2e8f0" });
+    drawText(c, `PL: ${clipText(c, s.name_pl, p.pw - 90)}`, 20, 392, { size: 20, color: "#cbd5e1" });
+    drawText(c, `EN: ${clipText(c, s.name_en, p.pw - 90)}`, 20, 422, { size: 20, color: "#cbd5e1" });
 
     const metaLine = `${s.ta2_code ? `TA2 ${s.ta2_code}` : "No TA2"} · ${s.system_id} · ${s.region_id} · ${s.laterality}`;
-    drawText(c, clipText(c, metaLine, p.pw - 40), 20, 412, {
+    drawText(c, clipText(c, metaLine, p.pw - 40), 20, 456, {
       size: 16,
       font: MONO,
       color: "#38bdf8",
@@ -622,34 +646,135 @@ export class VrPanelRig {
 
     // Actions row
     const btnW = 172;
-    p.addButton("info:isolate", 20, 434, btnW, 48, "Isolate", {
+    p.addButton("info:isolate", 20, 476, btnW, 48, "Isolate", {
       active: sState.isolatedId === s.id,
       onClick: () => m.isolateSelected(),
     });
-    p.addButton("info:hide", 202, 434, btnW, 48, "Hide", {
+    p.addButton("info:hide", 202, 476, btnW, 48, "Hide", {
       onClick: () => m.hideSelected(),
     });
-    p.addButton("info:ghost", 384, 434, btnW, 48, "Ghost Others", {
+    p.addButton("info:ghost", 384, 476, btnW, 48, "Ghost Others", {
       active: sState.ghostOthers,
       onClick: () => m.toggleGhostOthers(),
     });
     const inDrill = sState.drilldownRootId !== null;
-    p.addButton("info:focus", 566, 434, btnW, 48, inDrill ? "Exit Drill" : "Drill-down", {
+    p.addButton("info:focus", 566, 476, btnW, 48, inDrill ? "Exit Drill" : "Drill-down", {
       active: inDrill,
       onClick: () => m.toggleDrilldown(),
     });
 
     // Provenance & License block
-    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 536, { size: 15, font: MONO, color: "#94a3b8" });
-    drawText(c, `License: ${s.license_tag}`, 20, 568, { size: 18, font: MONO, color: "#e2e8f0" });
-    drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 598, {
+    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 574, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, `License: ${s.license_tag}`, 20, 606, { size: 18, font: MONO, color: "#e2e8f0" });
+    drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 636, {
       size: 17,
       color: "#cbd5e1",
     });
-    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 628, {
+    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 666, {
       size: 15,
       font: MONO,
       color: "#64748b",
     });
+  }
+
+  _paintQuizSection(c, p, quiz) {
+    const m = this.model;
+    if (!quiz.active && !quiz.finished) {
+      drawText(c, "3D PIN QUIZ (EGZAMIN SZPILKOWY)", 20, 296, { size: 17, font: MONO, color: "#38bdf8" });
+      drawText(c, "Choose a 5-question mode to start in VR:", 20, 334, { size: 20, color: "#cbd5e1" });
+      p.addButton("quiz:start:identify", 20, 360, 350, 56, "Identify the Pin (5Q)", {
+        onClick: () => m.startQuiz("identify_pin", ""),
+      });
+      p.addButton("quiz:start:find", 390, 360, 350, 56, "Find Structure 3D (5Q)", {
+        onClick: () => m.startQuiz("find_structure", ""),
+      });
+      p.addButton("quiz:start:skel", 20, 434, 350, 50, "Skeletal Pin Quiz", {
+        onClick: () => m.startQuiz("identify_pin", "skeletal"),
+      });
+      p.addButton("quiz:start:musc", 390, 434, 350, 50, "Muscular Pin Quiz", {
+        onClick: () => m.startQuiz("identify_pin", "muscular"),
+      });
+      return;
+    }
+
+    if (quiz.finished) {
+      drawText(c, "QUIZ COMPLETE", 20, 306, { size: 22, font: MONO, color: "#34d399" });
+      drawText(c, `Final Score: ${quiz.score} / ${quiz.total}`, 20, 358, {
+        size: 34,
+        weight: 700,
+        color: "#f8fafc",
+      });
+      p.addButton("quiz:again", 20, 404, 240, 52, "Play Again", {
+        active: true,
+        onClick: () => m.startQuiz(quiz.mode || "identify_pin", ""),
+      });
+      p.addButton("quiz:done", 276, 404, 220, 52, "Close Quiz", {
+        onClick: () => m.stopQuiz(),
+      });
+      return;
+    }
+
+    const q = quiz.question;
+    drawText(
+      c,
+      `${quiz.mode === "identify_pin" ? "IDENTIFY THE PIN" : "FIND IN 3D"}  (${quiz.index + 1}/${quiz.total})`,
+      20,
+      292,
+      { size: 17, font: MONO, color: "#f59e0b" }
+    );
+    drawText(c, `SCORE: ${quiz.score}`, p.pw - 20, 292, {
+      size: 18,
+      font: MONO,
+      align: "right",
+      color: "#34d399",
+    });
+
+    if (quiz.lastOutcome) {
+      const ok = quiz.lastOutcome.correct;
+      drawText(c, ok ? "PREVIOUS: CORRECT" : `PREVIOUS: MISSED (${quiz.lastOutcome.expectedNameEn})`, 20, 326, {
+        size: 16,
+        font: MONO,
+        color: ok ? "#34d399" : "#f87171",
+      });
+    }
+
+    if (quiz.mode === "identify_pin") {
+      let y = 350;
+      for (let i = 0; i < q.choices.length; i++) {
+        const ch = q.choices[i];
+        p.addButton(`quiz:ch:${ch.structure_id}`, 20, y, p.pw - 40, 56, `${i + 1}. ${m.formatName(ch)}`, {
+          onClick: () => m.submitQuizChoice(ch.structure_id),
+        });
+        y += 66;
+      }
+      p.addButton("quiz:stop", 20, y + 12, 200, 46, "End Quiz", {
+        onClick: () => m.stopQuiz(),
+      });
+    } else {
+      c.font = `700 28px ${SANS}`;
+      drawText(c, clipText(c, m.formatName(q), p.pw - 40), 20, 376, {
+        size: 28,
+        weight: 700,
+        color: "#fef3c7",
+      });
+      drawText(c, "Laser-pick the matching 3D structure with Trigger.", 20, 416, {
+        size: 18,
+        color: "#94a3b8",
+      });
+      for (let i = 0; i < quiz.hintLevel; i++) {
+        drawText(c, `Hint ${i + 1}: ${q.hints[i]}`, 20, 462 + i * 32, {
+          size: 18,
+          font: MONO,
+          color: "#38bdf8",
+        });
+      }
+      p.addButton("quiz:hint", 20, 578, 240, 52, `Hint (${quiz.hintLevel}/3)`, {
+        active: true,
+        onClick: () => m.triggerQuizHint(),
+      });
+      p.addButton("quiz:stop", 280, 578, 220, 52, "End Quiz", {
+        onClick: () => m.stopQuiz(),
+      });
+    }
   }
 }

@@ -16,6 +16,7 @@ anyhow = "1"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 csv = "1.4"
+futures-core = "0.3"
 gltf = { version = "1.4", default-features = false, features = ["utils", "extras", "names", "extensions"] }
 gltf-json = { version = "1.4", features = ["extras", "names", "extensions"] }
 laravel = { package = "laravel-rust", version = "0.3", default-features = false }

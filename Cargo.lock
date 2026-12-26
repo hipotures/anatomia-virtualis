@@ -228,6 +228,7 @@ dependencies = [
  "av-core",
  "axum",
  "clap",
+ "futures-core",
  "http-body-util",
  "laravel-rust",
  "serde",
