@@ -33,40 +33,49 @@
     <!-- Left Control Deck (The Mechanics) -->
     <aside id="control-panel" class="tm-panel av-panel av-panel--left">
       <header class="av-panel__head">
-        <div>
+        <div class="av-panel__brand">
           <h1 class="tm-panel__title av-brand">ANATOMIA VIRTUALIS</h1>
           <div id="dataset-subtitle" class="av-subtitle av-mono">Connecting…</div>
         </div>
-        <div class="av-btn-row">
-          <button id="btn-theatrum" type="button" class="tm-btn tm-btn--sm" title="Toggle Theatrum Anatomicum (1869 Kraków / Leiden amphitheater)">Theatrum</button>
-          <button id="btn-enter-mr" type="button" class="tm-btn tm-btn--sm" title="Enter Mixed Reality Passthrough (Quest 3) or Theatrum fallback on desktop">MR</button>
-          <button id="btn-toggle-panel" type="button" class="tm-btn tm-btn--sm">Hide</button>
-        </div>
+        <button id="btn-toggle-panel" type="button" class="tm-btn tm-btn--sm" data-i18n="btnHide">Hide</button>
       </header>
 
       <div id="panel-body" class="av-stack">
         <div id="loading-status" class="av-loading-bar av-mono" hidden></div>
 
-        <!-- Multilingual Search & Language Toggle -->
+        <!-- Environment & Anatomical Nomenclature -->
         <section class="av-section">
-          <div class="av-label-row">
-            <label class="av-label" for="search-input" data-i18n="lblSearch">TA2 Search (LA / PL / EN)</label>
-            <div class="tm-segmented tm-segmented--sm" role="group" aria-label="Anatomical nomenclature language" title="Anatomical nomenclature language (Shortcut: L / VR thumbstick click)">
-              <button type="button" class="tm-segmented__option" data-lang="la" aria-pressed="false">LA</button>
-              <button type="button" class="tm-segmented__option" data-lang="pl" aria-pressed="false">PL</button>
-              <button type="button" class="tm-segmented__option" data-lang="en" aria-pressed="true">EN</button>
-            </div>
+          <span class="av-label" data-i18n="lblEnvironment">Environment</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Environment mode">
+            <button type="button" class="tm-segmented__option" data-env-mode="studio" aria-pressed="true" data-i18n="envStudio">Studio</button>
+            <button type="button" class="tm-segmented__option" data-env-mode="theatrum" aria-pressed="false" data-i18n="envTheatrum">Theatrum</button>
+            <button type="button" class="tm-segmented__option" data-env-mode="mr" aria-pressed="false" data-i18n="envMr" title="Enter Mixed Reality Passthrough (Quest 3) or Theatrum fallback on desktop">MR</button>
           </div>
-          <div class="av-btn-row">
+          <div class="av-label-row">
+            <span class="av-label" data-i18n="lblNomenclature">Anatomical Nomenclature</span>
+            <span class="av-subtitle av-mono">L</span>
+          </div>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Anatomical nomenclature language" title="Anatomical nomenclature language (Shortcut: L / VR thumbstick click)">
+            <button type="button" class="tm-segmented__option" data-lang="la" aria-pressed="false">LA</button>
+            <button type="button" class="tm-segmented__option" data-lang="pl" aria-pressed="false">PL</button>
+            <button type="button" class="tm-segmented__option" data-lang="en" aria-pressed="true">EN</button>
+          </div>
+        </section>
+
+        <!-- Multilingual Search -->
+        <section class="av-section">
+          <label class="av-label" for="search-input" data-i18n="lblSearch">Search Structures</label>
+          <div class="tm-clearable">
             <input
               id="search-input"
               class="tm-input av-input"
               type="search"
               placeholder="e.g. sternum, kość udowa, aorta…"
               autocomplete="off"
-              style="flex: 1"
             >
-            <button id="btn-search-clear" type="button" class="tm-btn tm-btn--sm" hidden>×</button>
+            <span class="tm-input-clear">
+              <button id="btn-search-clear" type="button" class="tm-input-clear__btn" aria-label="Clear search">×</button>
+            </span>
           </div>
           <div id="search-results" class="av-search-results" hidden></div>
         </section>
@@ -153,14 +162,19 @@
         <section class="av-section">
           <div class="av-label-row">
             <span class="av-label" data-i18n="lblClipping">Clipping Plane</span>
-            <span id="clip-value" class="av-mono av-subtitle">50%</span>
+            <div class="av-inline-row">
+              <label class="av-switch-label">
+                <span data-i18n="clipFlip">Flip</span>
+                <input id="toggle-clip-flip" type="checkbox" class="tm-switch" aria-label="Flip clipping plane">
+              </label>
+              <span id="clip-value" class="av-mono av-subtitle">50%</span>
+            </div>
           </div>
-          <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-clip="off" data-i18n="clipOff">Off</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-clip="x">X</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-clip="y">Y</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-clip="z">Z</button>
-            <button id="btn-clip-flip" type="button" class="tm-btn tm-btn--sm" data-i18n="clipFlip">Flip</button>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Clipping plane axis">
+            <button type="button" class="tm-segmented__option" data-clip="off" aria-pressed="true" data-i18n="clipOff">Off</button>
+            <button type="button" class="tm-segmented__option" data-clip="x" aria-pressed="false">X</button>
+            <button type="button" class="tm-segmented__option" data-clip="y" aria-pressed="false">Y</button>
+            <button type="button" class="tm-segmented__option" data-clip="z" aria-pressed="false">Z</button>
           </div>
           <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
         </section>
@@ -248,31 +262,31 @@
       <div class="av-stack">
         <section class="av-section">
           <span class="av-label" data-i18n="settingsMenuLang">Menu Language</span>
-          <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-ui-lang="en">English (EN)</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-ui-lang="pl">Polski (PL)</button>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Menu language">
+            <button type="button" class="tm-segmented__option" data-ui-lang="en" aria-pressed="true">English (EN)</button>
+            <button type="button" class="tm-segmented__option" data-ui-lang="pl" aria-pressed="false">Polski (PL)</button>
           </div>
         </section>
         <section class="av-section">
           <span class="av-label" data-i18n="settingsAnatLang">Anatomical Nomenclature (L / VR Stick Click)</span>
-          <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm" data-pref-anat="la">Latin (LA)</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-pref-anat="pl">Polski (PL)</button>
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-pref-anat="en">English (EN)</button>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Default anatomical nomenclature">
+            <button type="button" class="tm-segmented__option" data-pref-anat="la" aria-pressed="false">Latin (LA)</button>
+            <button type="button" class="tm-segmented__option" data-pref-anat="pl" aria-pressed="false">Polski (PL)</button>
+            <button type="button" class="tm-segmented__option" data-pref-anat="en" aria-pressed="true">English (EN)</button>
           </div>
         </section>
         <section class="av-section">
           <span class="av-label" data-i18n="settingsEnv">Default Environment</span>
-          <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-pref-env="studio">Studio</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-pref-env="theatrum">Theatrum Anatomicum</button>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Default environment">
+            <button type="button" class="tm-segmented__option" data-pref-env="studio" aria-pressed="true">Studio</button>
+            <button type="button" class="tm-segmented__option" data-pref-env="theatrum" aria-pressed="false">Theatrum Anatomicum</button>
           </div>
         </section>
         <section class="av-section">
           <span class="av-label" data-i18n="settingsLod">Default Geometry Detail</span>
-          <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-pref-lod="lod1" data-i18n="lod1">LOD1 (Quest)</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-pref-lod="lod0" data-i18n="lod0">LOD0 (High)</button>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Default geometry detail">
+            <button type="button" class="tm-segmented__option" data-pref-lod="lod1" aria-pressed="true" data-i18n="lod1">LOD1 (Quest)</button>
+            <button type="button" class="tm-segmented__option" data-pref-lod="lod0" aria-pressed="false" data-i18n="lod0">LOD0 (High)</button>
           </div>
         </section>
         <section class="av-section">

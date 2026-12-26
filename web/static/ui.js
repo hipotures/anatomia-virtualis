@@ -18,8 +18,7 @@ export class AtlasUI {
 
     this.els = {
       controlPanel: document.getElementById("control-panel"),
-      btnTheatrum: document.getElementById("btn-theatrum"),
-      btnEnterMr: document.getElementById("btn-enter-mr"),
+      envModeButtons: document.querySelectorAll("[data-env-mode]"),
       btnTogglePanel: document.getElementById("btn-toggle-panel"),
       subtitle: document.getElementById("dataset-subtitle"),
       loadingStatus: document.getElementById("loading-status"),
@@ -53,7 +52,7 @@ export class AtlasUI {
       clipButtons: document.querySelectorAll("[data-clip]"),
       clipSlider: document.getElementById("clip-slider"),
       clipValue: document.getElementById("clip-value"),
-      btnClipFlip: document.getElementById("btn-clip-flip"),
+      toggleClipFlip: document.getElementById("toggle-clip-flip"),
       inspector: document.getElementById("inspector-panel"),
       inspectorBody: document.getElementById("inspector-body"),
       debugBackend: document.getElementById("debug-backend"),
@@ -89,13 +88,16 @@ export class AtlasUI {
   }
 
   _bindEvents() {
-    this.els.btnTheatrum?.addEventListener("click", () => {
-      this.handlers.onToggleTheatrum?.();
-    });
-
-    this.els.btnEnterMr?.addEventListener("click", () => {
-      this.handlers.onEnterMr?.();
-    });
+    for (const btn of this.els.envModeButtons) {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.envMode;
+        if (mode === "mr") {
+          this.handlers.onEnterMr?.();
+        } else {
+          this.handlers.onSelectEnvironment?.(mode);
+        }
+      });
+    }
 
     this.els.btnTogglePanel?.addEventListener("click", () => {
       const collapsed = this.els.controlPanel.classList.toggle("is-collapsed");
@@ -236,7 +238,6 @@ export class AtlasUI {
     this.els.searchInput?.addEventListener("input", () => {
       clearTimeout(this._searchTimer);
       const q = this.els.searchInput.value.trim();
-      this.els.searchClear.hidden = q.length === 0;
       if (q.length === 0) {
         this.renderSearchResults([]);
         return;
@@ -248,7 +249,6 @@ export class AtlasUI {
 
     this.els.searchClear?.addEventListener("click", () => {
       this.els.searchInput.value = "";
-      this.els.searchClear.hidden = true;
       this.renderSearchResults([]);
       this.els.searchInput.focus();
     });
@@ -294,16 +294,13 @@ export class AtlasUI {
     for (const btn of this.els.clipButtons) {
       btn.addEventListener("click", () => {
         activeClip = btn.dataset.clip;
-        for (const b of this.els.clipButtons) {
-          b.classList.toggle("tm-btn--primary", b === btn);
-        }
+        this._setGroupActive(this.els.clipButtons, (b) => b === btn);
         emitClip();
       });
     }
     this.els.clipSlider?.addEventListener("input", emitClip);
-    this.els.btnClipFlip?.addEventListener("click", () => {
-      clipFlip = !clipFlip;
-      this.els.btnClipFlip.classList.toggle("tm-btn--primary", clipFlip);
+    this.els.toggleClipFlip?.addEventListener("change", () => {
+      clipFlip = Boolean(this.els.toggleClipFlip.checked);
       emitClip();
     });
 
@@ -359,24 +356,13 @@ export class AtlasUI {
   setUiLang(uiLang) {
     this.uiLang = uiLang === "pl" ? "pl" : "en";
     document.documentElement.lang = this.uiLang;
-    for (const b of this.els.uiLangButtons) {
-      b.classList.toggle("tm-btn--primary", b.dataset.uiLang === this.uiLang);
-    }
+    this._setGroupActive(this.els.uiLangButtons, (b) => b.dataset.uiLang === this.uiLang);
     this.applyUiTranslations();
   }
 
   setLodState(lod) {
-    for (const b of this.els.lodButtons) {
-      const active = b.dataset.lod === lod;
-      if (b.classList.contains("tm-segmented__option")) {
-        b.setAttribute("aria-pressed", String(active));
-      } else {
-        b.classList.toggle("tm-btn--primary", active);
-      }
-    }
-    for (const b of this.els.prefLodButtons) {
-      b.classList.toggle("tm-btn--primary", b.dataset.prefLod === lod);
-    }
+    this._setGroupActive(this.els.lodButtons, (b) => b.dataset.lod === lod);
+    this._setGroupActive(this.els.prefLodButtons, (b) => b.dataset.prefLod === lod);
   }
 
   setPaletteState(palette) {
@@ -505,10 +491,8 @@ export class AtlasUI {
   }
 
   setEnvironmentState(env) {
-    this.els.btnTheatrum?.classList.toggle("tm-btn--primary", env === "theatrum");
-    for (const b of this.els.prefEnvButtons) {
-      b.classList.toggle("tm-btn--primary", b.dataset.prefEnv === env);
-    }
+    this._setGroupActive(this.els.envModeButtons, (b) => b.dataset.envMode === env);
+    this._setGroupActive(this.els.prefEnvButtons, (b) => b.dataset.prefEnv === env);
   }
 
   setLoadingStatus(text) {

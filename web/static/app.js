@@ -557,6 +557,7 @@ async function boot() {
     onSelectEnvironment: (env) => {
       scene.setEnvironment(env);
       ui.setEnvironmentState(env);
+      ui.setLoadingStatus("");
       persistPrefs({ environment: env });
       panelRig?.markDirty("ctrl");
     },
