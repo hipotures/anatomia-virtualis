@@ -197,9 +197,11 @@ export class VrControllerManager {
     this.inVr = true;
     this.uiVisibility = "panels";
 
-    // Reset rig to room origin and anchor 1:1 standing body 1.55 m directly ahead on floor (y = 0)
+    // Reset rig and camera group to identity: WebXR local-floor supplies real eye height directly.
     this.rigEl.object3D.position.set(0, 0, 0);
     this.rigEl.object3D.rotation.set(0, 0, 0);
+    this.camEl.object3D.position.set(0, 0, 0);
+    this.camEl.object3D.quaternion.identity();
     this.anatomyScene.setWorldPose([0, 0, -1.55], 1.0);
 
     this._applyUiVisibility();
@@ -241,8 +243,9 @@ export class VrControllerManager {
 
   recenterPanels() {
     if (!this.inVr) return;
-    this.camEl.object3D.getWorldPosition(this._tmpHeadPos);
-    this.camEl.object3D.getWorldQuaternion(this._tmpQuat);
+    const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
+    camObj.getWorldPosition(this._tmpHeadPos);
+    camObj.getWorldQuaternion(this._tmpQuat);
     this._tmpHeadEuler.setFromQuaternion(this._tmpQuat, "YXZ");
     if (this._tmpHeadPos.y < 0.4) this._tmpHeadPos.y = 1.55;
     this.panelRig.recenter(this._tmpHeadPos, this._tmpHeadEuler.y);

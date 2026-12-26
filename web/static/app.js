@@ -294,12 +294,13 @@ async function boot() {
     const inVr = Boolean(vrControls?.inVr);
     let viewerPos = [0, 1.45, 0];
     let forwardDir = [0, 0, -1];
-    if (inVr && camEl?.object3D) {
+    if (inVr && camEl) {
+      const camObj = camEl.getObject3D("camera") || camEl.object3D;
       const p = new window.AFRAME.THREE.Vector3();
       const d = new window.AFRAME.THREE.Vector3(0, 0, -1);
       const q = new window.AFRAME.THREE.Quaternion();
-      camEl.object3D.getWorldPosition(p);
-      camEl.object3D.getWorldQuaternion(q);
+      camObj.getWorldPosition(p);
+      camObj.getWorldQuaternion(q);
       d.applyQuaternion(q).normalize();
       viewerPos = [p.x, p.y, p.z];
       forwardDir = [d.x, d.y, d.z];

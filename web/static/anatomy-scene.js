@@ -68,14 +68,14 @@ export class AnatomyScene {
 
     // Desktop orbit camera state (spherical coords around target in meters).
     this.orbit = {
-      target: new this.THREE.Vector3(0, 0.92, 0),
-      goalTarget: new this.THREE.Vector3(0, 0.92, 0),
+      target: new this.THREE.Vector3(0, 0.88, 0),
+      goalTarget: new this.THREE.Vector3(0, 0.88, 0),
       yaw: 0.0,
       goalYaw: 0.0,
       pitch: 0.08,
       goalPitch: 0.08,
-      distance: 2.35,
-      goalDistance: 2.35,
+      distance: 2.45,
+      goalDistance: 2.45,
       dragging: false,
       panning: false,
       downX: 0,
@@ -88,6 +88,8 @@ export class AnatomyScene {
     this.raycaster = new this.THREE.Raycaster();
     this.pointerNdc = new this.THREE.Vector2();
     this._tempMatrix = new this.THREE.Matrix4();
+    this._lookMat = new this.THREE.Matrix4();
+    this._upVec = new this.THREE.Vector3(0, 1, 0);
     this._tempColor = new this.THREE.Color();
     this._lastHoverCheck = 0;
 
@@ -118,6 +120,7 @@ export class AnatomyScene {
     this._setupLightingAndStudio();
     this._setupClipHelper();
     this._setupPinMarker();
+    this._applyDesktopCamera();
     this._bindPointerControls();
     this._registerTickLoop();
   }
@@ -338,9 +341,27 @@ export class AnatomyScene {
     );
   }
 
+  _applyDesktopCamera() {
+    if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
+    const camEl = document.getElementById("cam");
+    if (!camEl?.object3D) return;
+
+    const cp = Math.cos(this.orbit.pitch);
+    const cx = this.orbit.target.x + this.orbit.distance * cp * Math.sin(this.orbit.yaw);
+    const cy = this.orbit.target.y + this.orbit.distance * Math.sin(this.orbit.pitch);
+    const cz = this.orbit.target.z + this.orbit.distance * cp * Math.cos(this.orbit.yaw);
+
+    // Note: camEl.object3D is a THREE.Group (not a THREE.Camera), so Object3D.lookAt()
+    // would point +Z toward the target and turn the child PerspectiveCamera (-Z) 180° away.
+    // Matrix4.lookAt(eye, target, up) produces the proper camera-facing (-Z) orientation.
+    camEl.object3D.position.set(cx, cy, cz);
+    this._lookMat.lookAt(camEl.object3D.position, this.orbit.target, this._upVec);
+    camEl.object3D.quaternion.setFromRotationMatrix(this._lookMat);
+    this.telemetry.scaleFactor = Number((2.45 / this.orbit.distance).toFixed(2));
+  }
+
   _registerTickLoop() {
     const self = this;
-    const camEl = document.getElementById("cam");
 
     const tick = () => {
       const now = performance.now();
@@ -348,21 +369,13 @@ export class AnatomyScene {
       self._lastFrameTime = now;
 
       // Smooth damped desktop camera orbit
-      if (!self.sceneEl.is("vr-mode") && camEl) {
+      if (!self.sceneEl.is("vr-mode") && !self.state.passthroughActive) {
         const k = 1 - Math.exp(-12 * dt);
         self.orbit.yaw += (self.orbit.goalYaw - self.orbit.yaw) * k;
         self.orbit.pitch += (self.orbit.goalPitch - self.orbit.pitch) * k;
         self.orbit.distance += (self.orbit.goalDistance - self.orbit.distance) * k;
         self.orbit.target.lerp(self.orbit.goalTarget, k);
-
-        const cp = Math.cos(self.orbit.pitch);
-        const cx = self.orbit.target.x + self.orbit.distance * cp * Math.sin(self.orbit.yaw);
-        const cy = self.orbit.target.y + self.orbit.distance * Math.sin(self.orbit.pitch);
-        const cz = self.orbit.target.z + self.orbit.distance * cp * Math.cos(self.orbit.yaw);
-
-        camEl.object3D.position.set(cx, cy, cz);
-        camEl.object3D.lookAt(self.orbit.target);
-        self.telemetry.scaleFactor = Number((2.35 / self.orbit.distance).toFixed(2));
+        self._applyDesktopCamera();
       }
 
       self.callbacks.onFrameTick?.(dt * 1000, dt);
@@ -476,6 +489,7 @@ export class AnatomyScene {
     batched.userData.systemId = systemId;
     batched.sortObjects = false; // Opaque anatomy does not need per-frame CPU sorting.
     batched.frustumCulled = false; // Expanded explosion envelope prevents false culling.
+    batched.perObjectFrustumCulled = false; // Avoid stale bounds culling & O(N) CPU work per frame.
 
     const white = new THREE.Color(COLOR_WHITE);
     const identity = new THREE.Matrix4();
@@ -750,10 +764,10 @@ export class AnatomyScene {
 
   focusRegion(preset) {
     if (!preset) {
-      this.orbit.goalTarget.set(0, 0.92, 0);
+      this.orbit.goalTarget.set(0, 0.88, 0);
       this.orbit.goalYaw = 0;
       this.orbit.goalPitch = 0.08;
-      this.orbit.goalDistance = 2.35;
+      this.orbit.goalDistance = 2.45;
       return;
     }
     this.orbit.goalTarget.set(preset.centroid[0], preset.centroid[1], preset.centroid[2]);
