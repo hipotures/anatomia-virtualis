@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "blender_version": "3.6.12-synthetic",
+  "source_blend": "SyntheticStartup.blend",
+  "filtered_counts": {
+    "labels_jg": 2,
+    "degenerate_markers": 1,
+    "non_mesh": 1
+  },
+  "objects": [
+    {
+      "node_name": "Sternum",
+      "za_name": "Sternum",
+      "za_collections": ["Skeletal system", "Thorax"],
+      "parent_za_name": null,
+      "polygon_count": 120,
+      "bbox_min": [-0.03, 1.18, 0.08],
+      "bbox_max": [0.03, 1.34, 0.11]
+    },
+    {
+      "node_name": "Femur_l",
+      "za_name": "Femur.l.001",
+      "za_collections": ["Skeletal system", "Lower limb"],
+      "parent_za_name": null,
+      "polygon_count": 240,
+      "bbox_min": [0.08, 0.45, -0.04],
+      "bbox_max": [0.16, 0.88, 0.04]
+    },
+    {
+      "node_name": "Femur_r",
+      "za_name": "Femur.r",
+      "za_collections": ["Skeletal system", "Lower limb"],
+      "parent_za_name": null,
+      "polygon_count": 240,
+      "bbox_min": [-0.16, 0.45, -0.04],
+      "bbox_max": [-0.08, 0.88, 0.04]
+    },
+    {
+      "node_name": "Heart",
+      "za_name": "Heart",
+      "za_collections": ["Visceral system", "Thorax"],
+      "parent_za_name": "Sternum",
+      "polygon_count": 320,
+      "bbox_min": [-0.04, 1.16, -0.02],
+      "bbox_max": [0.07, 1.28, 0.07]
+    },
+    {
+      "node_name": "Kidney_l",
+      "za_name": "Kidney.l",
+      "za_collections": ["Urinary system", "Abdomen"],
+      "parent_za_name": null,
+      "polygon_count": 180,
+      "bbox_min": [0.04, 1.00, -0.06],
+      "bbox_max": [0.10, 1.11, -0.01]
+    },
+    {
+      "node_name": "Cochlea_r",
+      "za_name": "Cochlea.r",
+      "za_collections": ["Inner ear", "Head"],
+      "parent_za_name": null,
+      "polygon_count": 96,
+      "bbox_min": [-0.06, 1.61, -0.01],
+      "bbox_max": [-0.04, 1.63, 0.01]
+    },
+    {
+      "node_name": "Arcuate_fasciculus_l",
+      "za_name": "Arcuate fasciculus.l",
+      "za_collections": ["White matter tracts", "Head"],
+      "parent_za_name": null,
+      "polygon_count": 150,
+      "bbox_min": [0.02, 1.64, -0.02],
+      "bbox_max": [0.05, 1.69, 0.03]
+    },
+    {
+      "node_name": "Unmatched_marker",
+      "za_name": "Mystery_ossicle.l",
+      "za_collections": ["Skeletal system", "Head"],
+      "parent_za_name": null,
+      "polygon_count": 24,
+      "bbox_min": [0.05, 1.61, 0.0],
+      "bbox_max": [0.06, 1.62, 0.01]
+    },
+    {
+      "node_name": "Sternum_label",
+      "za_name": "Sternum.j",
+      "za_collections": ["Labels"],
+      "parent_za_name": null,
+      "polygon_count": 4,
+      "bbox_min": [0.0, 1.25, 0.12],
+      "bbox_max": [0.01, 1.26, 0.13]
+    }
+  ]
+}

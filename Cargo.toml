@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/av-core",
+    "crates/av-bake",
+    "crates/av-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "CC0-1.0"
+
+[workspace.dependencies]
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+csv = "1.4"
+gltf = { version = "1.4", default-features = false, features = ["utils", "extras", "names", "extensions"] }
+gltf-json = { version = "1.4", features = ["extras", "names", "extensions"] }
+laravel = { package = "laravel-rust", version = "0.3", default-features = false }
+meshopt = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net", "sync"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

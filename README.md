@@ -1,0 +1,62 @@
+# Anatomia Virtualis
+
+**Open-source 3D human anatomy atlas for Desktop, VR, and Mixed Reality.**
+
+Anatomia Virtualis is a browser-based, self-hosted anatomical exploration and dissection instrument built for desktop browsers and standalone headsets such as Meta Quest 3 (both `immersive-vr` and `immersive-ar` color passthrough). It pairs an offline Rust asset-baking pipeline with a batched WebXR renderer so users can inspect, isolate, explode, cross-section, and quiz thousands of anatomical structures at 72+ Hz without proprietary apps, subscriptions, or PCVR lock-in.
+
+Anatomia Virtualis is an educational and visual exploration tool, not a certified clinical, diagnostic, or surgical navigation system.
+
+## Planned experience
+
+- Explore the full human body at room scale (`1:1`) in VR or Mixed Reality passthrough, or inspect it on a standard desktop browser.
+- Search structures across **Terminologia Anatomica 2 (TA2)** in **Latin, Polish, and English**.
+- Toggle anatomical systems independently (skeletal, muscular, vascular, nervous, visceral, connective, and regional groupings).
+- Dissect interactively using four core modes:
+  - **Radial Exploded View** (smooth continuous separation with controller gestures or slider).
+  - **System Spread** (fan out whole anatomical systems in an arc around the observer).
+  - **Focus Drill-down** (isolate and scale a chosen organ or region, then explode its sub-components).
+  - **Freehand Clipping Plane** (attach a real-time sectioning plane to a VR controller to slice at any angle).
+- Practice and run **3D Pin Quizzes** (identify pinned structures or locate named structures in 3D space), with optional live remote control from a desktop browser over SSE.
+
+## Target architecture
+
+```text
+Z-Anatomy (.blend) + TA2.csv (LA/PL/EN)
+                 |
+                 v
+   Minimal headless Blender dump (raw geometry + extras.za_name)
+                 |
+                 v
+   Rust offline baker (av-bake: TA2 join, license filter,
+   LOD simplification, Meshopt compression, explosion vectors)
+                 |
+                 v
+   Baked .glb shards + static manifest (outside Git)
+                 |
+                 v
+   Rust HTTP + SSE server (av-server: Laravel Rust / Axum / Tokio)
+                 |
+                 v
+   Browser WebXR client (A-Frame / Three.js BatchedMesh / The Mechanics)
+```
+
+No external database (such as ClickHouse or PostgreSQL) is required for the core atlas. The structured TA2 catalog and precomputed layout metadata fit comfortably in server memory.
+
+## Documentation
+
+- [Product vision and interaction model](docs/vision.md)
+- [Data pipeline and system architecture](docs/architecture.md)
+- [Technology stack and reference projects](docs/technology.md)
+- [Development roadmap and milestones (M0–M5)](docs/roadmap.md)
+- [Meta Quest 3 physical acceptance checklist](docs/quest3-acceptance-checklist.md)
+- [Agent contribution instructions](AGENTS.md)
+
+## Data sources and attribution
+
+The initial anatomical dataset is built from [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy) (derived from BodyParts3D and Wikipedia definitions, licensed under CC BY-SA 4.0) and its `TA2.csv` terminology export.
+
+Raw archives and generated 3D assets are kept external to Git. The baking pipeline tracks provenance and provides a `--publishable` filter to exclude third-party sub-models carrying Non-Commercial (NC) terms or missing explicit license statements.
+
+## License
+
+The source code and documentation in this repository are released under [CC0 1.0 Universal](LICENSE). Third-party anatomical models, terminology tables, and external dependencies retain their respective licenses and attribution requirements.

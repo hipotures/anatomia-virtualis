@@ -1,0 +1,8 @@
+ta2_code,name_la,name_en,name_pl,system_id,parent_ta2_code
+1129,Sternum,Sternum,Mostek,skeletal,
+1360,Femur,Femur,Kość udowa,skeletal,
+3955,Cor,Heart,Serce,visceral,
+5368,Ren,Kidney,Nerka,visceral,
+6692,Cochlea,Cochlea,Ślimak,nervous,
+5641,Fasciculus arcuatus,Arcuate fasciculus,Pęczek łukowaty,nervous,
+2415,Musculus pectoralis major,Pectoralis major,Mięsień piersiowy większy,muscular,

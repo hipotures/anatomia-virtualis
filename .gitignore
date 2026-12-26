@@ -1,0 +1,35 @@
+# Rust build artifacts
+/target
+Cargo.lock.bak
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local TLS certificates and keys for Quest 3 HTTPS proxy
+*.pem
+*.key
+*.crt
+certs/
+
+# Raw upstream anatomical archives and intermediate Blender exports (external to Git)
+data/
+assets/raw/
+assets/baked/
+web/assets/baked/
+*.blend
+*.blend1
+*.glb
+*.gltf
+*.zip
+*.7z
+
+# Reports, temporary benchmarks, and OS/editor clutter
+reports/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+__pycache__/
+*.pyc
