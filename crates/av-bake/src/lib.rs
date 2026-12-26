@@ -839,11 +839,16 @@ mod tests {
         assert!(used.iter().any(|v| v == "EXT_meshopt_compression"));
         assert!(used.iter().any(|v| v == "KHR_mesh_quantization"));
 
-        // Decode compressed position stream from buffer 0 and verify < 0.2mm quantization accuracy
+        // Decode compressed position stream from buffer 0 and verify strict EXT_meshopt_compression v0 header (`0xa0`)
+        // and < 0.2mm quantization accuracy.
         let bin = glb.bin.as_deref().expect("bin chunk");
         let ext = &json["bufferViews"][0]["extensions"]["EXT_meshopt_compression"];
         let off = ext["byteOffset"].as_u64().unwrap() as usize;
         let len = ext["byteLength"].as_u64().unwrap() as usize;
+        assert_eq!(
+            bin[off], 0xa0,
+            "vertex stream must use EXT_meshopt_compression v0 header"
+        );
         let decoded_q: Vec<[i16; 4]> =
             meshopt::decode_vertex_buffer(&bin[off..off + len], 3).expect("decode positions");
         for (q, orig) in decoded_q.iter().zip(&original.positions) {

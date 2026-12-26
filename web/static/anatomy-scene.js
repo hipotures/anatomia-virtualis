@@ -1,0 +1,655 @@
+// A-Frame 1.7.0 / Three.js r173 GPU-batched anatomy renderer (`THREE.BatchedMesh`),
+// desktop orbit/pan/zoom camera rig, clipping plane, ghosting, and `batchId` raycast picking.
+
+import {
+  computeClippingPlane,
+  computeStructureOffset,
+  computeSystemSpreadOffset,
+  isStructureVisible,
+} from "./dissection.js";
+
+const COLOR_WHITE = 0xffffff;
+const COLOR_HOVER = 0x5eead4; // Crisp retro-tech cyan/teal hover tint
+const COLOR_SELECT = 0xf59e0b; // High-contrast amber selection tint
+
+export class AnatomyScene {
+  constructor(sceneEl, callbacks = {}) {
+    this.sceneEl = sceneEl;
+    this.callbacks = callbacks;
+    this.THREE = window.AFRAME.THREE;
+
+    this.rootGroup = new this.THREE.Group();
+    this.rootGroup.name = "anatomy-root";
+
+    this.systems = new Map(); // systemId -> system runtime record
+    this.structuresById = new Map();
+    this.systemOrder = [];
+
+    this.state = {
+      mode: "assembled", // "assembled" | "radial" | "spread"
+      explodeFactor: 0,
+      systemVisible: new Map(),
+      hiddenIds: new Set(),
+      isolatedId: null,
+      ghostOthers: false,
+      selectedId: null,
+      hoveredId: null,
+      clipAxis: "off",
+      clipPos: 0.5,
+      clipFlip: false,
+    };
+
+    // Shared real-time sectioning plane across all anatomical materials.
+    this.clipPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 100);
+    this.clipHelper = null;
+
+    // Dedicated single-mesh highlight overlay used in Ghost Others mode so the
+    // selected structure stays crisp and solid while its owning system turns translucent.
+    this.focusOverlayMesh = null;
+    this.focusOverlayMat = new this.THREE.MeshStandardMaterial({
+      color: COLOR_SELECT,
+      roughness: 0.42,
+      metalness: 0.08,
+      side: this.THREE.DoubleSide,
+      clippingPlanes: [],
+    });
+
+    // Desktop orbit camera state (spherical coords around target in meters).
+    this.orbit = {
+      target: new this.THREE.Vector3(0, 0.92, 0),
+      goalTarget: new this.THREE.Vector3(0, 0.92, 0),
+      yaw: 0.0,
+      goalYaw: 0.0,
+      pitch: 0.08,
+      goalPitch: 0.08,
+      distance: 2.35,
+      goalDistance: 2.35,
+      dragging: false,
+      panning: false,
+      downX: 0,
+      downY: 0,
+      lastX: 0,
+      lastY: 0,
+      movedDist: 0,
+    };
+
+    this.raycaster = new this.THREE.Raycaster();
+    this.pointerNdc = new this.THREE.Vector2();
+    this._tempMatrix = new this.THREE.Matrix4();
+    this._tempColor = new this.THREE.Color();
+    this._lastHoverCheck = 0;
+
+    this.telemetry = {
+      fps: 0,
+      frameMs: 0,
+      drawCalls: 0,
+      triangles: 0,
+      multiDrawSupported: false,
+      scaleFactor: 1.0,
+    };
+    this._fpsFrames = 0;
+    this._fpsWindowStart = performance.now();
+    this._lastFrameTime = performance.now();
+  }
+
+  init() {
+    const THREE = this.THREE;
+    const renderer = this.sceneEl.renderer;
+    renderer.localClippingEnabled = true;
+
+    const gl = renderer.getContext();
+    this.telemetry.multiDrawSupported = Boolean(gl && gl.getExtension("WEBGL_multi_draw"));
+
+    const worldEl = document.getElementById("world");
+    worldEl.object3D.add(this.rootGroup);
+
+    this._setupLightingAndStudio();
+    this._setupClipHelper();
+    this._bindPointerControls();
+    this._registerTickLoop();
+  }
+
+  _setupLightingAndStudio() {
+    const THREE = this.THREE;
+    const lights = new THREE.Group();
+    lights.name = "studio-lights";
+
+    const hemi = new THREE.HemisphereLight(0xeef5ff, 0x1a2232, 0.85);
+    lights.add(hemi);
+
+    const key = new THREE.DirectionalLight(0xfff6e8, 1.35);
+    key.position.set(2.2, 3.2, 3.0);
+    lights.add(key);
+
+    const fill = new THREE.DirectionalLight(0x8bb8e8, 0.65);
+    fill.position.set(-2.6, 1.8, 1.5);
+    lights.add(fill);
+
+    const rim = new THREE.DirectionalLight(0xd8e8ff, 0.55);
+    rim.position.set(0.0, 2.4, -2.8);
+    lights.add(rim);
+
+    // Subtle technical reference floor grid at y = 0 (meters)
+    const grid = new THREE.GridHelper(3.2, 16, 0x2b4360, 0x132030);
+    grid.position.y = 0;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.55;
+    lights.add(grid);
+
+    const worldEl = document.getElementById("world");
+    worldEl.object3D.add(lights);
+  }
+
+  _setupClipHelper() {
+    const THREE = this.THREE;
+    const geo = new THREE.PlaneGeometry(1.1, 1.9);
+    const edges = new THREE.EdgesGeometry(geo);
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.75,
+    });
+    this.clipHelper = new THREE.LineSegments(edges, mat);
+    this.clipHelper.visible = false;
+    this.rootGroup.add(this.clipHelper);
+    geo.dispose();
+  }
+
+  _bindPointerControls() {
+    const canvas = this.sceneEl.canvas;
+    if (!canvas) return;
+
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    canvas.addEventListener("pointerdown", (e) => {
+      this.orbit.dragging = true;
+      this.orbit.panning = e.button === 2 || e.shiftKey;
+      this.orbit.downX = e.clientX;
+      this.orbit.downY = e.clientY;
+      this.orbit.lastX = e.clientX;
+      this.orbit.lastY = e.clientY;
+      this.orbit.movedDist = 0;
+      canvas.setPointerCapture?.(e.pointerId);
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (this.orbit.dragging) {
+        const dx = e.clientX - this.orbit.lastX;
+        const dy = e.clientY - this.orbit.lastY;
+        this.orbit.lastX = e.clientX;
+        this.orbit.lastY = e.clientY;
+        this.orbit.movedDist += Math.hypot(dx, dy);
+
+        if (this.orbit.panning) {
+          const panSpeed = this.orbit.distance * 0.0014;
+          const rightX = Math.cos(this.orbit.goalYaw);
+          const rightZ = -Math.sin(this.orbit.goalYaw);
+          this.orbit.goalTarget.x -= dx * panSpeed * rightX;
+          this.orbit.goalTarget.z -= dx * panSpeed * rightZ;
+          this.orbit.goalTarget.y += dy * panSpeed;
+        } else {
+          this.orbit.goalYaw -= dx * 0.0065;
+          this.orbit.goalPitch = Math.max(
+            -1.35,
+            Math.min(1.35, this.orbit.goalPitch + dy * 0.0065)
+          );
+        }
+        return;
+      }
+
+      const now = performance.now();
+      if (now - this._lastHoverCheck >= 32) {
+        this._lastHoverCheck = now;
+        const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+        if (hitId !== this.state.hoveredId) {
+          this.setHovered(hitId, { x: e.clientX, y: e.clientY });
+        } else if (hitId !== null) {
+          this.callbacks.onHoverMove?.(hitId, { x: e.clientX, y: e.clientY });
+        }
+      }
+    });
+
+    canvas.addEventListener("pointerup", (e) => {
+      const wasClick = this.orbit.dragging && this.orbit.movedDist < 5 && e.button === 0;
+      this.orbit.dragging = false;
+      this.orbit.panning = false;
+      if (wasClick) {
+        const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+        this.selectStructure(hitId);
+      }
+    });
+
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const scale = Math.exp(e.deltaY * 0.0011);
+        this.orbit.goalDistance = Math.max(0.25, Math.min(7.5, this.orbit.goalDistance * scale));
+      },
+      { passive: false }
+    );
+  }
+
+  _registerTickLoop() {
+    const self = this;
+    const camEl = document.getElementById("cam");
+
+    const tick = () => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - self._lastFrameTime) / 1000);
+      self._lastFrameTime = now;
+
+      // Smooth damped desktop camera orbit
+      if (!self.sceneEl.is("vr-mode") && camEl) {
+        const k = 1 - Math.exp(-12 * dt);
+        self.orbit.yaw += (self.orbit.goalYaw - self.orbit.yaw) * k;
+        self.orbit.pitch += (self.orbit.goalPitch - self.orbit.pitch) * k;
+        self.orbit.distance += (self.orbit.goalDistance - self.orbit.distance) * k;
+        self.orbit.target.lerp(self.orbit.goalTarget, k);
+
+        const cp = Math.cos(self.orbit.pitch);
+        const cx = self.orbit.target.x + self.orbit.distance * cp * Math.sin(self.orbit.yaw);
+        const cy = self.orbit.target.y + self.orbit.distance * Math.sin(self.orbit.pitch);
+        const cz = self.orbit.target.z + self.orbit.distance * cp * Math.cos(self.orbit.yaw);
+
+        camEl.object3D.position.set(cx, cy, cz);
+        camEl.object3D.lookAt(self.orbit.target);
+        self.telemetry.scaleFactor = Number((2.35 / self.orbit.distance).toFixed(2));
+      }
+
+      self._fpsFrames += 1;
+      const elapsed = now - self._fpsWindowStart;
+      if (elapsed >= 450) {
+        const info = self.sceneEl.renderer?.info?.render;
+        self.telemetry.fps = Math.round((self._fpsFrames * 1000) / elapsed);
+        self.telemetry.frameMs = Number((elapsed / self._fpsFrames).toFixed(1));
+        self.telemetry.drawCalls = info ? info.calls : 0;
+        self.telemetry.triangles = info ? info.triangles : 0;
+        self._fpsFrames = 0;
+        self._fpsWindowStart = now;
+        self.callbacks.onTelemetry?.(self.telemetry);
+      }
+
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  /**
+   * Register catalog manifest metadata before shards stream in from the Web Worker.
+   */
+  setManifest(manifest) {
+    this.structuresById.clear();
+    this.systemOrder = manifest.systems.map((s) => s.id);
+    for (const sys of manifest.systems) {
+      if (!this.state.systemVisible.has(sys.id)) {
+        this.state.systemVisible.set(sys.id, true);
+      }
+      this.systems.set(sys.id, {
+        def: sys,
+        batchedMesh: null,
+        solidMaterial: null,
+        ghostMaterial: null,
+        partsByBatchIndex: new Map(),
+        batchIndexByStructureId: new Map(),
+        partGeometries: new Map(),
+        loadedLod: null,
+      });
+    }
+    for (const s of manifest.structures) {
+      this.structuresById.set(s.id, s);
+    }
+  }
+
+  /**
+   * Mount a decoded shard payload from `ShardWorkerLoader` into a single `THREE.BatchedMesh`.
+   */
+  mountSystemShard(systemId, lod, decoded) {
+    const THREE = this.THREE;
+    const rec = this.systems.get(systemId);
+    if (!rec) return;
+
+    // Dispose previous LOD BatchedMesh cleanly if upgrading/downgrading LOD.
+    if (rec.batchedMesh) {
+      this.rootGroup.remove(rec.batchedMesh);
+      rec.batchedMesh.dispose();
+      rec.batchedMesh = null;
+      rec.partGeometries.clear();
+      rec.partsByBatchIndex.clear();
+      rec.batchIndexByStructureId.clear();
+    }
+
+    const baseColor = new THREE.Color(rec.def.default_color || "#cccccc");
+    const activeClips = this.state.clipAxis === "off" ? [] : [this.clipPlane];
+
+    if (!rec.solidMaterial) {
+      rec.solidMaterial = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: systemId === "skeletal" ? 0.58 : 0.46,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+        clippingPlanes: activeClips,
+      });
+    } else {
+      rec.solidMaterial.clippingPlanes = activeClips;
+    }
+
+    if (!rec.ghostMaterial) {
+      rec.ghostMaterial = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: 0.7,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.13,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        clippingPlanes: activeClips,
+      });
+    } else {
+      rec.ghostMaterial.clippingPlanes = activeClips;
+    }
+
+    const maxInstances = Math.max(1, decoded.parts.length);
+    const maxVertices = Math.max(3, decoded.totalVertices);
+    const maxIndices = Math.max(3, decoded.totalIndices);
+
+    const batched = new THREE.BatchedMesh(
+      maxInstances,
+      maxVertices,
+      maxIndices,
+      rec.solidMaterial
+    );
+    batched.name = `batch-${systemId}-${lod}`;
+    batched.userData.systemId = systemId;
+    batched.sortObjects = false; // Opaque anatomy does not need per-frame CPU sorting.
+    batched.frustumCulled = false; // Expanded explosion envelope prevents false culling.
+
+    const white = new THREE.Color(COLOR_WHITE);
+    const identity = new THREE.Matrix4();
+
+    for (const part of decoded.parts) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(part.positions, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(part.normals, 3));
+      geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+
+      const geomId = batched.addGeometry(geo);
+      const instanceId = batched.addInstance(geomId);
+      batched.setMatrixAt(instanceId, identity);
+      // Pre-initialize every instance color immediately to avoid lazy `_colorsTexture` recompile hitch.
+      batched.setColorAt(instanceId, white);
+
+      rec.partsByBatchIndex.set(instanceId, part.structureId);
+      rec.batchIndexByStructureId.set(part.structureId, instanceId);
+      rec.partGeometries.set(part.structureId, geo);
+    }
+
+    batched.computeBoundingBox();
+    batched.computeBoundingSphere();
+
+    rec.batchedMesh = batched;
+    rec.loadedLod = lod;
+    this.rootGroup.add(batched);
+
+    this.applyDissectionState();
+    this.applyVisibilityAndHighlights();
+  }
+
+  setSystemVisible(systemId, visible) {
+    this.state.systemVisible.set(systemId, visible);
+    this.applyVisibilityAndHighlights();
+  }
+
+  setDissection(mode, explodeFactor) {
+    this.state.mode = mode;
+    this.state.explodeFactor = explodeFactor;
+    this.applyDissectionState();
+  }
+
+  setClipping(axis, pos, flip) {
+    this.state.clipAxis = axis;
+    this.state.clipPos = pos;
+    this.state.clipFlip = flip;
+    const cfg = computeClippingPlane(axis, pos, flip);
+    this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], cfg.constant);
+
+    const planes = cfg.enabled ? [this.clipPlane] : [];
+    for (const rec of this.systems.values()) {
+      if (rec.solidMaterial) rec.solidMaterial.clippingPlanes = planes;
+      if (rec.ghostMaterial) rec.ghostMaterial.clippingPlanes = planes;
+    }
+    this.focusOverlayMat.clippingPlanes = planes;
+
+    if (this.clipHelper) {
+      this.clipHelper.visible = cfg.enabled;
+      if (cfg.enabled) {
+        this.clipHelper.position.set(cfg.center[0], cfg.center[1], cfg.center[2]);
+        this.clipHelper.rotation.set(0, 0, 0);
+        if (axis === "x") this.clipHelper.rotation.y = Math.PI / 2;
+        else if (axis === "y") this.clipHelper.rotation.x = Math.PI / 2;
+      }
+    }
+  }
+
+  setHovered(structureId, pointerPos) {
+    const prev = this.state.hoveredId;
+    this.state.hoveredId = structureId;
+    if (prev !== null) this._updateStructureColor(prev);
+    if (structureId !== null) this._updateStructureColor(structureId);
+    this.callbacks.onHover?.(structureId, pointerPos);
+  }
+
+  selectStructure(structureId, { focusCamera = false } = {}) {
+    const prev = this.state.selectedId;
+    this.state.selectedId = structureId;
+    if (prev !== null) this._updateStructureColor(prev);
+    if (structureId !== null) this._updateStructureColor(structureId);
+    this._syncFocusOverlay();
+    if (focusCamera && structureId !== null) {
+      this.focusStructure(structureId);
+    }
+    this.callbacks.onSelect?.(structureId);
+  }
+
+  isolateSelected() {
+    if (this.state.selectedId === null) return;
+    this.state.isolatedId =
+      this.state.isolatedId === this.state.selectedId ? null : this.state.selectedId;
+    if (this.state.isolatedId !== null) {
+      this.state.ghostOthers = false;
+    }
+    this.applyVisibilityAndHighlights();
+  }
+
+  hideSelected() {
+    if (this.state.selectedId === null) return;
+    this.state.hiddenIds.add(this.state.selectedId);
+    this.state.isolatedId = null;
+    this.selectStructure(null);
+    this.applyVisibilityAndHighlights();
+  }
+
+  toggleGhostOthers() {
+    this.state.ghostOthers = !this.state.ghostOthers;
+    if (this.state.ghostOthers) {
+      this.state.isolatedId = null;
+    }
+    this.applyVisibilityAndHighlights();
+  }
+
+  resetVisibility() {
+    this.state.isolatedId = null;
+    this.state.ghostOthers = false;
+    this.state.hiddenIds.clear();
+    for (const id of this.systemOrder) {
+      this.state.systemVisible.set(id, true);
+    }
+    this.applyVisibilityAndHighlights();
+  }
+
+  focusStructure(structureId) {
+    const s = this.structuresById.get(structureId);
+    if (!s) return;
+    const rec = this.systems.get(s.system_id);
+    const sysOff = rec
+      ? computeSystemSpreadOffset(rec.def.spread_slot, this.systemOrder.length, this.state.explodeFactor)
+      : [0, 0, 0];
+    const off = computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+    this.orbit.goalTarget.set(
+      s.centroid[0] + off[0],
+      s.centroid[1] + off[1],
+      s.centroid[2] + off[2]
+    );
+    const diag = Math.hypot(
+      s.bbox_max[0] - s.bbox_min[0],
+      s.bbox_max[1] - s.bbox_min[1],
+      s.bbox_max[2] - s.bbox_min[2]
+    );
+    this.orbit.goalDistance = Math.max(0.32, Math.min(2.2, diag * 2.6 + 0.25));
+  }
+
+  focusRegion(preset) {
+    if (!preset) {
+      this.orbit.goalTarget.set(0, 0.92, 0);
+      this.orbit.goalYaw = 0;
+      this.orbit.goalPitch = 0.08;
+      this.orbit.goalDistance = 2.35;
+      return;
+    }
+    this.orbit.goalTarget.set(preset.centroid[0], preset.centroid[1], preset.centroid[2]);
+    const diag = Math.hypot(
+      preset.bbox_max[0] - preset.bbox_min[0],
+      preset.bbox_max[1] - preset.bbox_min[1],
+      preset.bbox_max[2] - preset.bbox_min[2]
+    );
+    this.orbit.goalDistance = Math.max(0.45, Math.min(2.4, diag * 1.65));
+  }
+
+  applyDissectionState() {
+    const totalSystems = this.systemOrder.length;
+    for (const rec of this.systems.values()) {
+      const batched = rec.batchedMesh;
+      if (!batched) continue;
+      const sysOff = computeSystemSpreadOffset(
+        rec.def.spread_slot,
+        totalSystems,
+        this.state.explodeFactor
+      );
+      for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
+        const s = this.structuresById.get(structId);
+        if (!s) continue;
+        const off = computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+        this._tempMatrix.makeTranslation(off[0], off[1], off[2]);
+        batched.setMatrixAt(instanceId, this._tempMatrix);
+      }
+    }
+    this._syncFocusOverlay();
+  }
+
+  applyVisibilityAndHighlights() {
+    const ghostActive = this.state.ghostOthers && this.state.selectedId !== null;
+
+    for (const [systemId, rec] of this.systems.entries()) {
+      const batched = rec.batchedMesh;
+      if (!batched) continue;
+
+      const sysShown =
+        this.state.isolatedId !== null || Boolean(this.state.systemVisible.get(systemId));
+      batched.visible = sysShown;
+      batched.material = ghostActive ? rec.ghostMaterial : rec.solidMaterial;
+
+      for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
+        const s = this.structuresById.get(structId);
+        if (!s) continue;
+        const vis = isStructureVisible(s, this.state);
+        batched.setVisibleAt(instanceId, vis);
+        this._setInstanceColor(batched, instanceId, structId);
+      }
+    }
+
+    this._syncFocusOverlay();
+  }
+
+  _updateStructureColor(structId) {
+    const s = this.structuresById.get(structId);
+    if (!s) return;
+    const rec = this.systems.get(s.system_id);
+    if (!rec?.batchedMesh) return;
+    const instanceId = rec.batchIndexByStructureId.get(structId);
+    if (instanceId === undefined) return;
+    this._setInstanceColor(rec.batchedMesh, instanceId, structId);
+  }
+
+  _setInstanceColor(batched, instanceId, structId) {
+    if (structId === this.state.selectedId) {
+      this._tempColor.setHex(COLOR_SELECT);
+    } else if (structId === this.state.hoveredId) {
+      this._tempColor.setHex(COLOR_HOVER);
+    } else {
+      this._tempColor.setHex(COLOR_WHITE);
+    }
+    batched.setColorAt(instanceId, this._tempColor);
+  }
+
+  _syncFocusOverlay() {
+    if (this.focusOverlayMesh) {
+      this.rootGroup.remove(this.focusOverlayMesh);
+      this.focusOverlayMesh = null;
+    }
+    if (!this.state.ghostOthers || this.state.selectedId === null) {
+      return;
+    }
+    const s = this.structuresById.get(this.state.selectedId);
+    if (!s) return;
+    const rec = this.systems.get(s.system_id);
+    const geo = rec?.partGeometries.get(s.id);
+    if (!geo) return;
+
+    const sysOff = computeSystemSpreadOffset(
+      rec.def.spread_slot,
+      this.systemOrder.length,
+      this.state.explodeFactor
+    );
+    const off = computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+    const mesh = new this.THREE.Mesh(geo, this.focusOverlayMat);
+    mesh.position.set(off[0], off[1], off[2]);
+    mesh.renderOrder = 2;
+    this.focusOverlayMesh = mesh;
+    this.rootGroup.add(mesh);
+  }
+
+  _pickAtClientPos(clientX, clientY) {
+    const canvas = this.sceneEl.canvas;
+    const camera = this.sceneEl.camera;
+    if (!canvas || !camera) return null;
+
+    const rect = canvas.getBoundingClientRect();
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.pointerNdc, camera);
+    const targets = [];
+    for (const rec of this.systems.values()) {
+      if (rec.batchedMesh && rec.batchedMesh.visible) {
+        targets.push(rec.batchedMesh);
+      }
+    }
+    if (targets.length === 0) return null;
+
+    const hits = this.raycaster.intersectObjects(targets, false);
+    const clipActive = this.state.clipAxis !== "off";
+    for (const hit of hits) {
+      if (clipActive && this.clipPlane.distanceToPoint(hit.point) < 0) {
+        continue; // Ignore parts sliced away by active clipping plane.
+      }
+      const sysId = hit.object?.userData?.systemId;
+      const rec = this.systems.get(sysId);
+      if (!rec || hit.batchId === undefined) continue;
+      const structId = rec.partsByBatchIndex.get(hit.batchId);
+      if (structId !== undefined) return structId;
+    }
+    return null;
+  }
+}

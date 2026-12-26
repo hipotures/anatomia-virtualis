@@ -55,8 +55,9 @@ Compression format: `EXT_meshopt_compression` (`meshopt 0.7.0`) + `KHR_mesh_quan
 | Raw triangles (included structures) | `5,568,377` | `5,932,933` | — |
 | `LOD0` triangles (high detail) | `2,514,027` | `2,678,028` | — |
 | `LOD1` triangles (Quest 3 full body) | **`636,178`** | **`676,259`** | **`<= 800,000`** (PASS) |
-| `LOD0` compressed shard total | `13.50 MiB` (`14,155,304 B`) | `14.18 MiB` (`14,866,012 B`) | — |
-| `LOD1` compressed shard total | **`6.11 MiB`** (`6,403,240 B`) | **`6.30 MiB`** (`6,607,004 B`) | **`<< 100 MB`** (PASS) |
+| `LOD0` compressed shard total | `13.97 MiB` (`EXT_meshopt` v0) | — | — |
+| `LOD1` compressed shard total | **`6.32 MiB`** (`EXT_meshopt` v0) | — | **`<< 100 MB`** (PASS) |
+| Full-body WASM decode time (`MeshoptDecoder 0.22`, `LOD1` / `LOD0`) | **`74.0 ms`** / **`103.9 ms`** | — | Off main thread (Web Worker) |
 | `manifest.json` size | `2.7 MiB` | `2.7 MiB` | Fits in server RAM |
 
 ### Per-System Breakdown (`--publishable`)

@@ -178,9 +178,11 @@ pub fn build_system_shard_glb(
             })
             .collect();
 
-        let enc_pos = meshopt::encode_vertex_buffer(&q_positions)
+        // Use vertex format version 0 (`0xa0`) for strict Khronos EXT_meshopt_compression
+        // compatibility across all browser MeshoptDecoder WASM builds.
+        let enc_pos = meshopt::encode_vertex_buffer_level(&q_positions, 2, Some(0))
             .context("meshopt encode quantized positions failed")?;
-        let enc_nrm = meshopt::encode_vertex_buffer(&q_normals)
+        let enc_nrm = meshopt::encode_vertex_buffer_level(&q_normals, 2, Some(0))
             .context("meshopt encode quantized normals failed")?;
         let enc_idx = meshopt::encode_index_buffer(&simp.indices, v_count)
             .context("meshopt encode indices failed")?;

@@ -3,13 +3,151 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Anatomia Virtualis — Bootstrap</title>
+  <title>Anatomia Virtualis — 3D &amp; WebXR Human Anatomy Atlas</title>
+  <link rel="stylesheet" href="/vendor/the-mechanics/fonts.css">
+  <link rel="stylesheet" href="/vendor/the-mechanics/the-mechanics.css">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/vendor/aframe.min.js"></script>
+  <script type="module" src="/vendor/the-mechanics/the-mechanics.js"></script>
 </head>
-<body>
-  <main id="app">
-    <h1>Anatomia Virtualis</h1>
-    <p id="status">M0 bootstrap shell. Desktop &amp; WebXR viewer will be built in M2–M3.</p>
-  </main>
+<body class="tm-root av-body">
+  <a-scene
+    id="av-scene"
+    background="color: #060910"
+    renderer="antialias: true; alpha: true; colorManagement: true; foveationLevel: 1"
+    loading-screen="enabled: false"
+    webxr="optionalFeatures: local-floor, bounded-floor, hand-tracking"
+    vr-mode-ui="enabled: true"
+    keyboard-shortcuts="enterVR: false"
+  >
+    <a-entity id="world"></a-entity>
+    <a-entity id="panels"></a-entity>
+    <a-entity id="rig" position="0 0 0">
+      <a-entity id="cam" camera="near: 0.05; far: 60; fov: 46" position="0 0.92 2.35"></a-entity>
+      <a-entity id="lc" laser-controls="hand: left" raycaster="showLine: false; enabled: false" line="visible: false"></a-entity>
+      <a-entity id="rc" laser-controls="hand: right" raycaster="showLine: false; enabled: false" line="visible: false"></a-entity>
+    </a-entity>
+  </a-scene>
+
+  <div id="ui-layer" class="av-ui">
+    <!-- Left Control Deck (The Mechanics) -->
+    <aside id="control-panel" class="tm-panel av-panel av-panel--left">
+      <header class="av-panel__head">
+        <div>
+          <h1 class="tm-panel__title av-brand">ANATOMIA VIRTUALIS</h1>
+          <div id="dataset-subtitle" class="av-subtitle av-mono">Connecting…</div>
+        </div>
+        <button id="btn-toggle-panel" type="button" class="tm-btn tm-btn--sm">Hide</button>
+      </header>
+
+      <div id="panel-body" class="av-stack">
+        <!-- Live GPU & Scale Telemetry -->
+        <div class="av-telemetry av-mono">
+          <div class="av-telemetry__cell">
+            <span class="av-telemetry__k">DC</span>
+            <span id="tel-dc" class="av-telemetry__v">—</span>
+          </div>
+          <div class="av-telemetry__cell">
+            <span class="av-telemetry__k">TRIS</span>
+            <span id="tel-tris" class="av-telemetry__v">—</span>
+          </div>
+          <div class="av-telemetry__cell">
+            <span class="av-telemetry__k">FPS</span>
+            <span id="tel-fps" class="av-telemetry__v">—</span>
+          </div>
+          <div class="av-telemetry__cell">
+            <span class="av-telemetry__k">SCALE</span>
+            <span id="tel-scale" class="av-telemetry__v">1.0×</span>
+          </div>
+        </div>
+        <div id="loading-status" class="av-loading-bar av-mono" hidden></div>
+
+        <!-- Multilingual Search & Language Toggle -->
+        <section class="av-section">
+          <div class="av-label-row">
+            <label class="av-label" for="search-input">TA2 Search (LA / PL / EN)</label>
+            <div class="av-btn-row">
+              <button type="button" class="tm-btn tm-btn--sm" data-lang="la">LA</button>
+              <button type="button" class="tm-btn tm-btn--sm" data-lang="pl">PL</button>
+              <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-lang="en">EN</button>
+            </div>
+          </div>
+          <div class="av-btn-row">
+            <input
+              id="search-input"
+              class="tm-input av-input"
+              type="search"
+              placeholder="e.g. sternum, kość udowa, aorta…"
+              autocomplete="off"
+              style="flex: 1"
+            >
+            <button id="btn-search-clear" type="button" class="tm-btn tm-btn--sm" hidden>×</button>
+          </div>
+          <div id="search-results" class="av-search-results" hidden></div>
+        </section>
+
+        <!-- Dissection Modes & Continuous Explosion -->
+        <section class="av-section">
+          <div class="av-label-row">
+            <span class="av-label">Dissection Mode</span>
+            <span id="explode-value" class="av-mono av-subtitle">0%</span>
+          </div>
+          <div class="av-btn-row av-btn-row--fill">
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-mode="assembled">Assembled</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-mode="radial">Explode</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-mode="spread">Spread</button>
+          </div>
+          <input id="explode-slider" class="av-range" type="range" min="0" max="100" value="0" aria-label="Explosion factor">
+          <div class="av-label-row">
+            <span class="av-label">Geometry Detail</span>
+            <div class="av-btn-row">
+              <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-lod="lod1">LOD1 (Quest)</button>
+              <button type="button" class="tm-btn tm-btn--sm" data-lod="lod0">LOD0 (High)</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Anatomical Systems -->
+        <section class="av-section">
+          <span class="av-label">Anatomical Systems</span>
+          <div id="systems-list" class="av-systems-list"></div>
+        </section>
+
+        <!-- Regional Presets -->
+        <section class="av-section">
+          <span class="av-label">Regional Presets</span>
+          <div id="regions-list" class="av-btn-row"></div>
+        </section>
+
+        <!-- Axis-Aligned Clipping Plane -->
+        <section class="av-section">
+          <div class="av-label-row">
+            <span class="av-label">Clipping Plane</span>
+            <span id="clip-value" class="av-mono av-subtitle">50%</span>
+          </div>
+          <div class="av-btn-row av-btn-row--fill">
+            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-clip="off">Off</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-clip="x">X</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-clip="y">Y</button>
+            <button type="button" class="tm-btn tm-btn--sm" data-clip="z">Z</button>
+            <button id="btn-clip-flip" type="button" class="tm-btn tm-btn--sm">Flip</button>
+          </div>
+          <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
+        </section>
+      </div>
+    </aside>
+
+    <!-- Right Structure Inspector (The Mechanics) -->
+    <aside id="inspector-panel" class="tm-panel av-panel av-panel--right">
+      <header class="av-panel__head">
+        <span class="tm-panel__title av-brand">INSPECTOR</span>
+        <span class="av-subtitle av-mono">TA2 · LA/PL/EN</span>
+      </header>
+      <div id="inspector-body" class="av-stack"></div>
+    </aside>
+  </div>
+
+  <div id="hover-pill" class="av-hover-pill av-mono" hidden></div>
   <script type="module" src="/static/app.js"></script>
 </body>
 </html>
