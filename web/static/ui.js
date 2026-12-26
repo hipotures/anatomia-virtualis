@@ -33,6 +33,7 @@ export class AtlasUI {
       explodeValue: document.getElementById("explode-value"),
       lodButtons: document.querySelectorAll("[data-lod]"),
       paletteButtons: document.querySelectorAll("[data-palette]"),
+      btnToggleFascia: document.getElementById("btn-toggle-fascia"),
       systemsList: document.getElementById("systems-list"),
       regionsList: document.getElementById("regions-list"),
       clipButtons: document.querySelectorAll("[data-clip]"),
@@ -136,6 +137,9 @@ export class AtlasUI {
         this.handlers.onPaletteChange?.(btn.dataset.palette);
       });
     }
+    this.els.btnToggleFascia?.addEventListener("click", () => {
+      this.handlers.onToggleFascia?.();
+    });
     this.els.btnPrefsReset?.addEventListener("click", () => {
       this.handlers.onResetPrefs?.();
     });
@@ -291,6 +295,13 @@ export class AtlasUI {
     }
   }
 
+  setFasciaState(show) {
+    this._showFascia = Boolean(show);
+    if (!this.els.btnToggleFascia) return;
+    this.els.btnToggleFascia.classList.toggle("tm-btn--primary", this._showFascia);
+    this.els.btnToggleFascia.textContent = this.t(this._showFascia ? "btnFasciaOn" : "btnFasciaOff");
+  }
+
   applyUiTranslations() {
     for (const el of document.querySelectorAll("[data-i18n]")) {
       const key = el.getAttribute("data-i18n");
@@ -305,6 +316,9 @@ export class AtlasUI {
     if (this.els.btnTogglePanel) {
       const collapsed = this.els.controlPanel?.classList.contains("is-collapsed");
       this.els.btnTogglePanel.textContent = collapsed ? this.t("btnShow") : this.t("btnHide");
+    }
+    if (this.els.btnToggleFascia) {
+      this.els.btnToggleFascia.textContent = this.t(this._showFascia ? "btnFasciaOn" : "btnFasciaOff");
     }
     if (this.els.quizSystemSelect?.options?.[0]) {
       this.els.quizSystemSelect.options[0].textContent = this.t("quizAllSystems");

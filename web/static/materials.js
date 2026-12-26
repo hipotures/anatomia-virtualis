@@ -42,7 +42,7 @@ export const TISSUE_TABLE = Object.freeze([
   ["#5E466E", "#4A80C8", 0.30], // 13: PulmonaryArtery (deoxygenated blood)
   ["#B33835", "#E8544E", 0.28], // 14: PulmonaryVein (oxygenated blood)
   ["#7EA37E", "#62C472", 0.42], // 15: Lymph
-  ["#D8B66C", "#FFD65A", 0.40], // 16: Nerve
+  ["#D8B66C", "#FFD65A", 0.68], // 16: Nerve (matte to prevent sub-pixel specular sparkle)
   ["#D7B9A5", "#E8C4AE", 0.44], // 17: BrainCortex
   ["#E5D8C8", "#F2E7D8", 0.46], // 18: BrainInner
   ["#C9A48F", "#DDA994", 0.46], // 19: Cerebellum
@@ -146,6 +146,29 @@ varying vec4 vAvTissue;`
         `#include <begin_vertex>
 vAvLocalPos = transformed;
 vAvTissue = avTissue;`
+      )
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+{
+  // Distance-adaptive minimum strand thickness stabilizer for sub-millimeter peripheral
+  // nerves (tid=16) and thin capillaries (tid=11..14): prevents sub-pixel rasterization
+  // shimmer ("drżenie") at mid/far zoom while smoothly fading to 0.0 mm up close (< 0.65 m).
+  float avVtid = floor(avTissue.r * 255.0 + 0.5);
+  float avViewDist = max(0.0, -mvPosition.z);
+  float avFarRamp = smoothstep(0.65, 2.4, avViewDist);
+  float avInflate = 0.0;
+  if (abs(avVtid - 16.0) < 0.5) {
+    avInflate = clamp(avViewDist * 0.00058 * avFarRamp, 0.0, 0.0019);
+  } else if (avVtid >= 10.5 && avVtid <= 14.5) {
+    avInflate = clamp(avViewDist * 0.00024 * avFarRamp, 0.0, 0.00085);
+  }
+  if (avInflate > 0.0) {
+    vec3 avViewN = normalize(transformedNormal);
+    mvPosition.xyz += avViewN * avInflate;
+    gl_Position = projectionMatrix * mvPosition;
+  }
+}`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -282,7 +305,9 @@ float avSelectFlag = 0.0;
     totalEmissiveRadiance += vec3(0.10, 0.52, 0.48) * (0.08 + 0.55 * avFresnel);
   } else {
     float avRim = avFresnel * avRimAA;
-    if (avTissueId >= 0.5 && avTissueId <= 1.5 || (avTissueId >= 10.5 && avTissueId <= 14.5) || (avTissueId >= 19.5 && avTissueId <= 22.5)) {
+    if (abs(avTissueId - 16.0) < 0.5) {
+      // Keep thin peripheral nerves non-sparkling at distance
+    } else if ((avTissueId >= 0.5 && avTissueId <= 1.5) || (avTissueId >= 10.5 && avTissueId <= 14.5) || (avTissueId >= 19.5 && avTissueId <= 22.5)) {
       totalEmissiveRadiance += diffuseColor.rgb * vec3(0.24, 0.11, 0.08) * avRim;
     } else {
       totalEmissiveRadiance += diffuseColor.rgb * vec3(0.10, 0.10, 0.11) * avRim;

@@ -575,6 +575,12 @@ async function boot() {
       persistPrefs({ palette });
       panelRig?.markDirty("ctrl");
     },
+    onToggleFascia: () => {
+      const next = !scene.state.showFascia;
+      scene.setShowFascia(next);
+      ui.setFasciaState(next);
+      panelRig?.markDirty("nav");
+    },
     onSystemToggle: (systemId, visible) => {
       scene.setSystemVisible(systemId, visible);
       panelRig?.markDirty("nav");
@@ -960,6 +966,7 @@ async function boot() {
   ui.setLodState(prefs.lod);
   scene.setPaletteMode(prefs.palette);
   ui.setPaletteState(prefs.palette);
+  ui.setFasciaState(scene.state.showFascia);
   scene.setEnvironment(prefs.environment);
   ui.setEnvironmentState(prefs.environment);
   applyQualitySettings(quality.currentSettings());

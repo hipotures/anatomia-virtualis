@@ -55,6 +55,7 @@ export class AnatomyScene {
       passthroughActive: false,
       environment: "studio", // "studio" | "theatrum"
       palette: "realistic", // "realistic" | "atlas" | "system"
+      showFascia: false, // Hide deep fascia envelopes by default to reveal red muscles + cream tendons
     };
 
     // Shared real-time sectioning plane across all anatomical materials.
@@ -822,6 +823,11 @@ export class AnatomyScene {
     this._tissueUniforms.paletteMode.value = paletteModeIndex(clean);
   }
 
+  setShowFascia(show) {
+    this.state.showFascia = Boolean(show);
+    this.applyVisibilityAndHighlights();
+  }
+
   setSystemVisible(systemId, visible) {
     this.state.systemVisible.set(systemId, visible);
     this.applyVisibilityAndHighlights();
@@ -1248,8 +1254,17 @@ float avNoise3(vec3 x) {
   selectStructure(structureId, { focusCamera = false } = {}) {
     const prev = this.state.selectedId;
     this.state.selectedId = structureId;
-    if (prev !== null) this._updateStructureColor(prev);
-    if (structureId !== null) this._updateStructureColor(structureId);
+    const prevRec = prev !== null ? this.structuresById.get(prev) : null;
+    const nextRec = structureId !== null ? this.structuresById.get(structureId) : null;
+    if (
+      this.state.showFascia === false &&
+      (prevRec?.primary_tissue === 4 || nextRec?.primary_tissue === 4)
+    ) {
+      this.applyVisibilityAndHighlights();
+    } else {
+      if (prev !== null) this._updateStructureColor(prev);
+      if (structureId !== null) this._updateStructureColor(structureId);
+    }
     this._syncFocusOverlay();
     if (focusCamera && structureId !== null) {
       this.focusStructure(structureId);

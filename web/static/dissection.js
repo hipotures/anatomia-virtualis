@@ -230,6 +230,15 @@ export function isStructureVisible(structure, state) {
   if (state.hiddenIds.has(structure.id)) {
     return false;
   }
+  // Hide superficial/deep fascia body envelopes (TissueKind::Fascia == 4) by default
+  // so muscles and tendons remain clearly visible unless the user enables Fascia or selects one.
+  if (
+    state.showFascia === false &&
+    structure.primary_tissue === 4 &&
+    state.selectedId !== structure.id
+  ) {
+    return false;
+  }
   return true;
 }
 
