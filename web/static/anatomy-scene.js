@@ -729,71 +729,85 @@ float avNoise3(vec3 x) {
           `#include <color_fragment>
 {
   vec3 avP = vAvLocalPos;
-  float avDetail = 0.0;
+  // Screen-space footprint (meters per pixel): smoothly mip-fades high-frequency
+  // procedural detail as you zoom out so thin nerves, vessels, and muscles never shimmer.
+  float avPxSize = length(fwidth(avP));
+  float avDetailFade = 1.0 - smoothstep(0.0014, 0.0065, avPxSize);
   vec3 avTint = vec3(1.0);
-  ${
-    mode === 1
-      ? `
-  // Striated muscle fibers (anisotropic fine bundles along longitudinal axis)
-  float fiberA = avNoise3(vec3(avP.x * 165.0, avP.y * 28.0, avP.z * 165.0));
-  float fiberB = avNoise3(vec3(avP.x * 65.0, avP.y * 14.0, avP.z * 65.0));
-  float striation = sin(avP.x * 240.0 + avP.z * 210.0 + fiberB * 5.0) * 0.5 + 0.5;
-  avDetail = (fiberA * 0.55 + striation * 0.45) - 0.5;
-  avTint = mix(vec3(0.84, 0.72, 0.72), vec3(1.12, 0.98, 0.94), avDetail + 0.5);
-  `
-      : mode === 2
+  if (avDetailFade > 0.001) {
+    float avDetail = 0.0;
+    ${
+      mode === 1
         ? `
-  // Cortical bone mineral micro-grain & subtle aged ivory tonal warmth
-  float boneFine = avNoise3(avP * 110.0);
-  float boneMacro = avNoise3(avP * 22.0);
-  avDetail = (boneFine * 0.5 + boneMacro * 0.5) - 0.5;
-  avTint = mix(vec3(0.90, 0.87, 0.80), vec3(1.07, 1.05, 1.01), avDetail + 0.5);
-  `
-        : mode === 3
+    // Striated muscle fibers (anisotropic fine bundles along longitudinal axis)
+    float fiberA = avNoise3(vec3(avP.x * 165.0, avP.y * 28.0, avP.z * 165.0));
+    float fiberB = avNoise3(vec3(avP.x * 65.0, avP.y * 14.0, avP.z * 65.0));
+    float striation = sin(avP.x * 240.0 + avP.z * 210.0 + fiberB * 5.0) * 0.5 + 0.5;
+    avDetail = (fiberA * 0.55 + striation * 0.45) - 0.5;
+    avTint = mix(vec3(0.84, 0.72, 0.72), vec3(1.12, 0.98, 0.94), avDetail + 0.5);
+    `
+        : mode === 2
           ? `
-  // Vascular smooth glossy tissue with subtle depth tone
-  float vN = avNoise3(avP * 55.0) - 0.5;
-  avDetail = vN * 0.6;
-  avTint = mix(vec3(0.88, 0.78, 0.78), vec3(1.08, 0.98, 0.96), vN + 0.5);
-  `
-          : mode === 4
+    // Cortical bone mineral micro-grain & subtle aged ivory tonal warmth
+    float boneFine = avNoise3(avP * 110.0);
+    float boneMacro = avNoise3(avP * 22.0);
+    avDetail = (boneFine * 0.5 + boneMacro * 0.5) - 0.5;
+    avTint = mix(vec3(0.90, 0.87, 0.80), vec3(1.07, 1.05, 1.01), avDetail + 0.5);
+    `
+          : mode === 3
             ? `
-  // Visceral organic lobular mottling (liver, lungs, GI tract)
-  float orgA = avNoise3(avP * 48.0);
-  float orgB = avNoise3(avP * 135.0);
-  avDetail = (orgA * 0.65 + orgB * 0.35) - 0.5;
-  avTint = mix(vec3(0.86, 0.79, 0.76), vec3(1.10, 1.03, 0.99), avDetail + 0.5);
-  `
-            : `
-  // Fibrous connective / nervous sheen
-  float nFib = avNoise3(vec3(avP.x * 95.0, avP.y * 32.0, avP.z * 95.0)) - 0.5;
-  avDetail = nFib * 0.6;
-  avTint = mix(vec3(0.91, 0.91, 0.89), vec3(1.08, 1.07, 1.04), nFib + 0.5);
-  `
+    // Vascular smooth glossy tissue with subtle depth tone
+    float vN = avNoise3(avP * 55.0) - 0.5;
+    avTint = mix(vec3(0.90, 0.82, 0.82), vec3(1.06, 0.98, 0.96), vN + 0.5);
+    `
+            : mode === 4
+              ? `
+    // Visceral organic lobular mottling (liver, lungs, GI tract)
+    float orgA = avNoise3(avP * 48.0);
+    float orgB = avNoise3(avP * 135.0);
+    avDetail = (orgA * 0.65 + orgB * 0.35) - 0.5;
+    avTint = mix(vec3(0.86, 0.79, 0.76), vec3(1.10, 1.03, 0.99), avDetail + 0.5);
+    `
+              : `
+    // Fibrous connective / nervous sheen (kept gentle to avoid thin-strand aliasing)
+    float nFib = avNoise3(vec3(avP.x * 75.0, avP.y * 28.0, avP.z * 75.0)) - 0.5;
+    avTint = mix(vec3(0.94, 0.94, 0.92), vec3(1.05, 1.05, 1.02), nFib + 0.5);
+    `
+    }
+    diffuseColor.rgb *= mix(vec3(1.0), avTint, avDetailFade);
   }
-  diffuseColor.rgb *= avTint;
 }`
         )
         .replace(
           "#include <roughnessmap_fragment>",
           `#include <roughnessmap_fragment>
 {
-  float avRVar = avNoise3(vAvLocalPos * 90.0) - 0.5;
-  roughnessFactor = clamp(roughnessFactor + avRVar * 0.14, 0.18, 0.92);
+  float avPxR = length(fwidth(vAvLocalPos));
+  float avRFade = 1.0 - smoothstep(0.0014, 0.0065, avPxR);
+  float avRVar = (avNoise3(vAvLocalPos * 90.0) - 0.5) * avRFade;
+  // Geometric specular anti-aliasing: dampens sub-pixel normal shimmering on thin
+  // nerves and capillaries at mid/far zoom while preserving full gloss up close.
+  vec3 avDNx = dFdx(vNormal);
+  vec3 avDNy = dFdy(vNormal);
+  float avSpecAA = clamp((dot(avDNx, avDNx) + dot(avDNy, avDNy)) * 0.55, 0.0, 0.48);
+  roughnessFactor = clamp(roughnessFactor + avRVar * 0.14 + avSpecAA, 0.22, 0.94);
 }`
         )
         .replace(
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
 {
-  // Subtle warm subsurface-like Fresnel edge glow for organic sculptural separation
+  // Subtle warm subsurface-like Fresnel edge glow, attenuated on sub-pixel thin strands
   vec3 avN = normalize(vNormal);
   vec3 avV = normalize(vViewPosition);
-  float avRim = pow(1.0 - clamp(abs(dot(avN, avV)), 0.0, 1.0), 2.8);
+  vec3 avRNx = dFdx(vNormal);
+  vec3 avRNy = dFdy(vNormal);
+  float avRimAA = 1.0 - clamp((dot(avRNx, avRNx) + dot(avRNy, avRNy)) * 1.4, 0.0, 0.85);
+  float avRim = pow(1.0 - clamp(abs(dot(avN, avV)), 0.0, 1.0), 2.8) * avRimAA;
   ${
     mode === 1 || mode === 3 || mode === 4
-      ? "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.32, 0.14, 0.10) * avRim;"
-      : "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.14, 0.14, 0.15) * avRim;"
+      ? "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.28, 0.12, 0.09) * avRim;"
+      : "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.11, 0.11, 0.12) * avRim;"
   }
 }`
         );
