@@ -1,4 +1,4 @@
-// A-Frame 1.7.0 / Three.js r173 GPU-batched anatomy renderer (`THREE.BatchedMesh`),
+// A-Frame 1.8.0 / Three.js r184 GPU-batched anatomy renderer (`THREE.BatchedMesh`),
 // desktop orbit/pan/zoom camera rig, clipping plane, ghosting, and `batchId` raycast picking.
 
 import {
@@ -741,8 +741,20 @@ export class AnatomyScene {
       for (const [structId, anim] of [...this._returnAnims.entries()]) {
         const rawT = Math.min(1, (now - anim.startMs) / Math.max(1, anim.durationMs));
         const eased = 1 - Math.pow(1 - rawT, 3);
-        const off = this.getStructureWorldOffset(structId);
-        targetPos.set(off[0], off[1], off[2]);
+        const s = this.structuresById.get(structId);
+        const sysOff = s ? this._liveSpreadOffsets.get(s.system_id) || [0, 0, 0] : [0, 0, 0];
+        const baseOff = s
+          ? computeStructureOffset(
+              s,
+              this.state.mode,
+              this.state.explodeFactor,
+              sysOff,
+              this.state.drilldownIds,
+              this.state.localExplode
+            )
+          : [0, 0, 0];
+        const radialLiftY = this.state.mode === "radial" ? 0.68 * this.state.explodeFactor : 0;
+        targetPos.set(baseOff[0], baseOff[1] + radialLiftY, baseOff[2]);
         targetQuat.identity();
         if (rawT >= 1) {
           this._returnAnims.delete(structId);
@@ -797,7 +809,8 @@ export class AnatomyScene {
       if (rawDtMs > 25) this.telemetry.longFrameCount += 1;
     }
 
-    this.callbacks.onFrameTick?.(rawDtMs, dt);
+    const xrFrame = this.sceneEl.renderer?.xr?.getFrame?.() || null;
+    this.callbacks.onFrameTick?.(rawDtMs, dt, xrFrame);
   }
 
   _capturePostRenderTelemetry() {

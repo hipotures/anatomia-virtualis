@@ -10,8 +10,8 @@ Status: selected project direction; exact crate versions, LOD thresholds, and sh
 | Asset baker & domain logic | Rust, edition 2024 (`av-core`, `av-bake`: glTF/Meshopt processing, TA2 parsing, vector precomputation) |
 | Backend HTTP + SSE server | Rust, edition 2024 — Laravel Rust (`0.3`), Axum (`0.8`), Tokio (`1`), `tower-http` |
 | Data storage | In-memory baked manifest + static `.glb` shards (no ClickHouse / external DB; optional SQLite only in M5+ if needed) |
-| Desktop, VR & MR client | Browser-based A-Frame (`1.7.0`), Three.js (`r173`), WebGL2, WebXR (`immersive-vr` + `immersive-ar`) |
-| Mesh compression | `EXT_meshopt_compression` + `KHR_mesh_quantization` (Meshopt WASM decoder in Web Worker; preferred over Draco for faster decode and lower GC pressure on Quest 3) |
+| Desktop, VR & MR client | Browser-based A-Frame (`1.8.0`), Three.js (`r184`), WebGL2, WebXR (`immersive-vr`, `immersive-ar`, `hand-tracking`) |
+| Mesh compression | `EXT_meshopt_compression` + `KHR_mesh_quantization` (Meshopt `1.3.0` SIMD WASM decoder in Web Worker; preferred over Draco for faster decode and lower GC pressure on Quest 3) |
 | UI design system | [The Mechanics](https://github.com/hipotures/the-mechanics) (Sharp Retro-Tech / Structured Technical Minimalism) |
 | Frontend delivery | Native HTML, CSS, and ES modules; locally vendored assets preferred; no mandatory frontend bundler |
 | Local headset TLS | Caddy reverse proxy + `mkcert` / local CA (`scripts/run-https-proxy.sh`) |

@@ -279,6 +279,7 @@ export class VrControllerManager {
     const showBeams = this.inVr && this.uiVisibility !== "clean";
     this.panelRig.setLabelAllowed(showBeams);
     this.panelRig.setVisible(showPanels);
+    this.actions.onUiVisibilityChange?.(this.uiVisibility);
     if (!showBeams) {
       this.beams.left.line.visible = false;
       this.beams.left.reticle.visible = false;
@@ -576,7 +577,7 @@ export class VrControllerManager {
     }
   }
 
-  update(dtSec) {
+  update(dtSec, activeHands = null) {
     if (!this.inVr) return;
 
     if (this.toastSprite.visible && performance.now() > this._toastUntil) {
@@ -698,9 +699,11 @@ export class VrControllerManager {
     }
 
     // 3b. Freehand oblique clipping plane bound to left Touch Plus controller pose
+    // (yields automatically when WebXR Hand Tracking owns the left hand)
     if (
       this.anatomyScene.state.clipAxis === "freehand" &&
       !this.anatomyScene.state.clipFrozen &&
+      !activeHands?.left &&
       this.lcEl?.object3D
     ) {
       this.lcEl.object3D.getWorldPosition(this._tmpHandL);
@@ -714,7 +717,7 @@ export class VrControllerManager {
     let hoverWidgetId = null;
     for (const hand of ["left", "right"]) {
       const beam = this.beams[hand];
-      if (!showBeams || !this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
+      if (!showBeams || activeHands?.[hand] || !this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
         beam.line.visible = false;
         beam.reticle.visible = false;
         continue;

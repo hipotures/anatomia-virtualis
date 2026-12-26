@@ -18,6 +18,7 @@ import { PinQuizController } from "./quiz.js";
 import { RemoteSessionClient } from "./remote-sse.js";
 import { AtlasUI } from "./ui.js";
 import { VrControllerManager } from "./vr-controls.js";
+import { VrHandManager } from "./vr-hands.js";
 import {
   LodQueueCoordinator,
   QualityController,
@@ -53,6 +54,7 @@ async function boot() {
   let countsBySystem = new Map();
   let panelRig = null;
   let vrControls = null;
+  let vrHands = null;
   let activeArSession = null;
   let vrInfoTab = "inspector";
   let sseStatus = "disconnected";
@@ -77,6 +79,7 @@ async function boot() {
     ui.setHistoryState(scene.history.summary(), scene.detachedTransforms.size);
     renderCurrentInspector();
     panelRig?.markDirty();
+    vrHands?.markWristDirty();
   }
 
   function syncQuizViews() {
@@ -369,6 +372,7 @@ async function boot() {
     ui.renderQuizHud(quiz.summary());
     syncVrSelectionLabel();
     panelRig?.markDirty();
+    vrHands?.markWristDirty();
   }
 
   function cycleAnatLang() {
@@ -525,6 +529,7 @@ async function boot() {
     });
     scene.resetTelemetryWindow();
     vrControls?.onEnterVr();
+    vrHands?.onEnterVr();
     applyQualitySettings(nextSettings);
     syncVrSelectionLabel();
   }
@@ -532,6 +537,7 @@ async function boot() {
   function onXrSessionExited() {
     scene.setPassthroughVisuals(false);
     vrControls?.onExitVr();
+    vrHands?.onExitVr();
     if (uiLayer) uiLayer.hidden = false;
     lodQueue.exitDrilldown();
     const nextSettings = quality.setSessionMode("desktop", {
@@ -816,14 +822,16 @@ async function boot() {
     onHistoryChange: (summary) => {
       ui.setHistoryState(summary, scene.detachedTransforms.size);
       panelRig?.markDirty("ctrl");
+      vrHands?.markWristDirty();
     },
-    onFrameTick: (dtMs, dtSec) => {
+    onFrameTick: (dtMs, dtSec, xrFrame) => {
       const inVr = Boolean(vrControls?.inVr);
       const step = quality.recordFrame(dtMs, { inVr });
       if (step.changed) {
         applyQualitySettings(step.settings);
       }
-      vrControls?.update(dtSec);
+      vrHands?.update(dtSec, xrFrame);
+      vrControls?.update(dtSec, vrHands?.activeHands || null);
     },
     onTelemetry: (tel) => {
       ui.updateTelemetry(tel);
@@ -1140,6 +1148,84 @@ async function boot() {
         return next;
       },
       onCycleAnatLang: () => cycleAnatLang(),
+      onUiVisibilityChange: (mode) => vrHands?.setUiVisibility(mode),
+    }
+  );
+
+  vrHands = new VrHandManager(
+    window.AFRAME.THREE,
+    sceneEl,
+    rigEl,
+    camEl,
+    scene,
+    panelRig,
+    {
+      getAnatLang: () => ui.lang,
+      onToast: (msg) => vrControls?.showToast(msg),
+      onSelectStructure: (id) => {
+        if (quiz.isActive() && quiz.summary().mode === "find_structure") {
+          handleQuizAnswer(id, quiz.index);
+          return;
+        }
+        scene.selectStructure(id, { focusCamera: false });
+      },
+      onPeelStructure: (id) => {
+        if (scene.peelStructure(id)) {
+          syncDissectionControls();
+          vrControls?.showToast("Peeled layer (Undo available)");
+        }
+      },
+      onTogglePeeling: () => {
+        const next = !scene.state.peelingMode;
+        scene.setPeelingMode(next);
+        ui.setPeelingState(next);
+        vrControls?.showToast(next ? "Peeling Mode: ON" : "Peeling Mode: OFF");
+        panelRig?.markDirty("ctrl");
+      },
+      onTogglePalmClip: () => {
+        const nextAxis = scene.state.clipAxis === "freehand" ? "off" : "freehand";
+        scene.setClipping(nextAxis, scene.state.clipPos, scene.state.clipFlip);
+        vrControls?.showToast(
+          nextAxis === "freehand" ? "Palm Clip: ON (Fist = Freeze)" : "Palm Clip: OFF"
+        );
+        panelRig?.markDirty("ctrl");
+      },
+      onToggleFreezeClip: () => {
+        const next = !scene.state.clipFrozen;
+        scene.setFreehandClipFrozen(next);
+        vrControls?.showToast(next ? "Clip Frozen (Fist)" : "Clip Live");
+        panelRig?.markDirty("ctrl");
+      },
+      onToggleExplode: () => {
+        const closing = scene.state.explodeFactor > 0.05;
+        scene.animateDissection(closing ? "assembled" : "radial", closing ? 0 : 0.75, {
+          durationMs: 3200,
+          frameDesktop: false,
+        });
+      },
+      onSetExplodeFactor: (val) => {
+        scene.setDissection(val > 0 ? "radial" : "assembled", val);
+        syncVrSelectionLabel();
+        panelRig?.markDirty("ctrl");
+      },
+      onUndo: () => {
+        const entry = scene.undo();
+        if (entry) {
+          syncDissectionControls();
+          vrControls?.showToast(`Undo: ${entry.label}`);
+        }
+      },
+      onReturnAllOrgans: () => {
+        if (scene.returnAllOrgans()) {
+          syncDissectionControls();
+          vrControls?.showToast("Returned all organs");
+        }
+      },
+      onCycleAnatLang: () => {
+        const next = cycleAnatLang();
+        vrControls?.showToast(`Nomenclature: ${next.toUpperCase()}`);
+        return next;
+      },
     }
   );
 
@@ -1197,7 +1283,7 @@ async function boot() {
     quiz,
     remoteSse,
     lodQueue,
-    vr: { panelRig, vrControls, quality, vrKeyboard },
+    vr: { panelRig, vrControls, vrHands, quality, vrKeyboard },
   };
 
   // Optional `?session=CODE` query param auto-connects Quest 3 to a live instructor SSE room.
