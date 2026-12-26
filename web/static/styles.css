@@ -315,3 +315,50 @@ a-scene {
   font-size: 0.68rem;
   color: #38bdf8;
 }
+
+.av-debug-panel {
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.av-debug-panel__summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 7px 12px;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  user-select: none;
+}
+
+.av-debug-panel__summary::before {
+  content: "▸ ";
+  color: #38bdf8;
+}
+
+.av-debug-panel[open] .av-debug-panel__summary::before {
+  content: "▾ ";
+}
+
+.av-debug-panel__summary:hover {
+  color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.av-debug-panel__body {
+  padding-top: 4px;
+}
+
+.av-debug-shards {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.66rem;
+  color: #94a3b8;
+}
+
+.av-debug-shard-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}

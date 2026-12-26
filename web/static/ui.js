@@ -33,6 +33,7 @@ export class AtlasUI {
       btnClipFlip: document.getElementById("btn-clip-flip"),
       inspector: document.getElementById("inspector-panel"),
       inspectorBody: document.getElementById("inspector-body"),
+      debugShards: document.getElementById("debug-shards"),
       quizHud: document.getElementById("quiz-hud"),
       btnQuizIdentify: document.getElementById("btn-quiz-identify"),
       btnQuizFind: document.getElementById("btn-quiz-find"),
@@ -47,6 +48,7 @@ export class AtlasUI {
     };
 
     this._systemRows = new Map();
+    this._debugShardRows = new Map();
     this._bindEvents();
   }
 
@@ -219,6 +221,8 @@ export class AtlasUI {
   renderSystems(systems, countsBySystem) {
     this.els.systemsList.innerHTML = "";
     this._systemRows.clear();
+    if (this.els.debugShards) this.els.debugShards.innerHTML = "";
+    this._debugShardRows.clear();
 
     for (const sys of systems) {
       const label = document.createElement("label");
@@ -246,11 +250,23 @@ export class AtlasUI {
 
       const meta = document.createElement("span");
       meta.className = "av-sys-meta av-mono";
-      meta.textContent = `${countsBySystem.get(sys.id) ?? 0} · …`;
+      meta.textContent = String(countsBySystem.get(sys.id) ?? 0);
 
       label.append(left, meta);
       this.els.systemsList.appendChild(label);
       this._systemRows.set(sys.id, { sys, cb, nameEl, meta });
+
+      if (this.els.debugShards) {
+        const dRow = document.createElement("div");
+        dRow.className = "av-debug-shard-row";
+        const dName = document.createElement("span");
+        dName.textContent = sys.id;
+        const dVal = document.createElement("span");
+        dVal.textContent = `${countsBySystem.get(sys.id) ?? 0} · pending`;
+        dRow.append(dName, dVal);
+        this.els.debugShards.appendChild(dRow);
+        this._debugShardRows.set(sys.id, dVal);
+      }
     }
 
     if (this.els.quizSystemSelect) {
@@ -364,7 +380,13 @@ export class AtlasUI {
   setSystemLoadState(systemId, count, statusText) {
     const row = this._systemRows.get(systemId);
     if (row) {
-      row.meta.textContent = `${count} · ${statusText}`;
+      // Keep the left anatomical systems list clean (structure count only; show error/loading transiently).
+      const isTransient = statusText === "loading…" || statusText === "ERR";
+      row.meta.textContent = isTransient ? statusText : String(count);
+    }
+    const dbg = this._debugShardRows.get(systemId);
+    if (dbg) {
+      dbg.textContent = `${count} · ${statusText}`;
     }
   }
 

@@ -834,7 +834,7 @@ async function boot() {
         ui.setSystemLoadState(
           sys.id,
           countsBySystem.get(sys.id) ?? 0,
-          `${res.decodeMs.toFixed(0)}ms`
+          `${lod.toUpperCase()} ${res.decodeMs.toFixed(0)}ms`
         );
         ui.setLoadingStatus(
           loaded < total

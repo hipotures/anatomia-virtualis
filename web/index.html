@@ -45,25 +45,6 @@
       </header>
 
       <div id="panel-body" class="av-stack">
-        <!-- Live GPU & Scale Telemetry -->
-        <div class="av-telemetry av-mono">
-          <div class="av-telemetry__cell">
-            <span class="av-telemetry__k">DC</span>
-            <span id="tel-dc" class="av-telemetry__v">—</span>
-          </div>
-          <div class="av-telemetry__cell">
-            <span class="av-telemetry__k">TRIS</span>
-            <span id="tel-tris" class="av-telemetry__v">—</span>
-          </div>
-          <div class="av-telemetry__cell">
-            <span class="av-telemetry__k">FPS</span>
-            <span id="tel-fps" class="av-telemetry__v">—</span>
-          </div>
-          <div class="av-telemetry__cell">
-            <span class="av-telemetry__k">SCALE</span>
-            <span id="tel-scale" class="av-telemetry__v">1.0×</span>
-          </div>
-        </div>
         <div id="loading-status" class="av-loading-bar av-mono" hidden></div>
 
         <!-- Multilingual Search & Language Toggle -->
@@ -170,7 +151,7 @@
       </div>
     </aside>
 
-    <!-- Right Structure Inspector & Quiz HUD (The Mechanics) -->
+    <!-- Right Structure Inspector, Telemetry & Quiz HUD (The Mechanics) -->
     <aside id="inspector-panel" class="tm-panel av-panel av-panel--right">
       <header class="av-panel__head">
         <span class="tm-panel__title av-brand">INSPECTOR</span>
@@ -178,6 +159,30 @@
       </header>
       <div id="quiz-hud" class="av-stack" hidden></div>
       <div id="inspector-body" class="av-stack"></div>
+      <details class="av-debug-panel">
+        <summary class="av-debug-panel__summary av-mono">Telemetry &amp; Debug</summary>
+        <div class="av-stack av-debug-panel__body">
+          <div class="av-telemetry av-mono">
+            <div class="av-telemetry__cell">
+              <span class="av-telemetry__k">DC</span>
+              <span id="tel-dc" class="av-telemetry__v">—</span>
+            </div>
+            <div class="av-telemetry__cell">
+              <span class="av-telemetry__k">TRIS</span>
+              <span id="tel-tris" class="av-telemetry__v">—</span>
+            </div>
+            <div class="av-telemetry__cell">
+              <span class="av-telemetry__k">FPS</span>
+              <span id="tel-fps" class="av-telemetry__v">—</span>
+            </div>
+            <div class="av-telemetry__cell">
+              <span class="av-telemetry__k">SCALE</span>
+              <span id="tel-scale" class="av-telemetry__v">1.0×</span>
+            </div>
+          </div>
+          <div id="debug-shards" class="av-debug-shards av-mono"></div>
+        </div>
+      </details>
     </aside>
   </div>
 
