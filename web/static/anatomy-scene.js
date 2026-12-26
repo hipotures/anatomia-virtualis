@@ -104,6 +104,9 @@ export class AnatomyScene {
     this._fpsFrames = 0;
     this._fpsWindowStart = performance.now();
     this._lastFrameTime = performance.now();
+
+    // Smooth animated dissection transition state
+    this._dissectionAnim = null; // { startMs, durationMs, fromFactor, toFactor, activeMode, endMode }
   }
 
   init() {
@@ -368,9 +371,25 @@ export class AnatomyScene {
       const dt = Math.min(0.1, (now - self._lastFrameTime) / 1000);
       self._lastFrameTime = now;
 
+      // Step smooth animated dissection transition (ease-in-out cubic)
+      if (self._dissectionAnim) {
+        const anim = self._dissectionAnim;
+        const rawT = Math.min(1, (now - anim.startMs) / Math.max(1, anim.durationMs));
+        const eased =
+          rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+        const curFactor = anim.fromFactor + (anim.toFactor - anim.fromFactor) * eased;
+        self.state.mode = rawT >= 1 ? anim.endMode : anim.activeMode;
+        self.state.explodeFactor = rawT >= 1 ? anim.toFactor : curFactor;
+        self.applyDissectionState();
+        self.callbacks.onDissectionProgress?.(self.state.mode, self.state.explodeFactor);
+        if (rawT >= 1) {
+          self._dissectionAnim = null;
+        }
+      }
+
       // Smooth damped desktop camera orbit
       if (!self.sceneEl.is("vr-mode") && !self.state.passthroughActive) {
-        const k = 1 - Math.exp(-12 * dt);
+        const k = 1 - Math.exp(-5.5 * dt);
         self.orbit.yaw += (self.orbit.goalYaw - self.orbit.yaw) * k;
         self.orbit.pitch += (self.orbit.goalPitch - self.orbit.pitch) * k;
         self.orbit.distance += (self.orbit.goalDistance - self.orbit.distance) * k;
@@ -529,10 +548,81 @@ export class AnatomyScene {
     this.applyVisibilityAndHighlights();
   }
 
-  setDissection(mode, explodeFactor) {
+  setDissection(mode, explodeFactor, { frameDesktop = false } = {}) {
+    this._dissectionAnim = null;
     this.state.mode = mode;
     this.state.explodeFactor = explodeFactor;
     this.applyDissectionState();
+    if (frameDesktop) {
+      this._frameDesktopForDissection(mode, explodeFactor);
+    }
+  }
+
+  /**
+   * Smoothly animate dissection separation/reassembly with cubic ease-in-out
+   * and gently pull back / return the desktop camera so the full exploded envelope stays framed.
+   */
+  animateDissection(targetMode, targetFactor, { durationMs = 4000, frameDesktop = true } = {}) {
+    const isReassembling = targetMode === "assembled" || targetFactor <= 0.001;
+    const activeMode = isReassembling
+      ? this.state.mode === "assembled"
+        ? "radial"
+        : this.state.mode
+      : targetMode;
+
+    // When switching directly between radial and spread while already exploded, start cleanly from 0.
+    const switchingOpenModes =
+      !isReassembling &&
+      this.state.mode !== "assembled" &&
+      this.state.mode !== targetMode &&
+      this.state.explodeFactor > 0.02;
+
+    const fromFactor = switchingOpenModes ? 0 : this.state.explodeFactor;
+    const toFactor = isReassembling ? 0 : Math.max(0, Math.min(1, targetFactor));
+    const delta = Math.abs(toFactor - fromFactor);
+
+    if (frameDesktop) {
+      this._frameDesktopForDissection(targetMode, toFactor);
+    }
+
+    if (delta < 0.005) {
+      this._dissectionAnim = null;
+      this.state.mode = targetMode;
+      this.state.explodeFactor = toFactor;
+      this.applyDissectionState();
+      this.callbacks.onDissectionProgress?.(this.state.mode, this.state.explodeFactor);
+      return;
+    }
+
+    const scaledDuration = Math.max(1200, Math.round(durationMs * Math.max(0.45, delta)));
+    this._dissectionAnim = {
+      startMs: performance.now(),
+      durationMs: scaledDuration,
+      fromFactor,
+      toFactor,
+      activeMode,
+      endMode: isReassembling ? "assembled" : targetMode,
+    };
+  }
+
+  _frameDesktopForDissection(mode, factor) {
+    if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
+    if (mode === "assembled" || factor <= 0.01) {
+      this.orbit.goalTarget.set(0, 0.88, 0);
+      this.orbit.goalDistance = 2.45;
+      return;
+    }
+    if (mode === "spread") {
+      this.orbit.goalTarget.set(0, 0.9, 0);
+      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.95);
+      return;
+    }
+    if (mode === "radial") {
+      // Exploded envelope grows vertically to ~2.93 m and anteriorly to +1.10 m;
+      // pull back smoothly so head, feet, and anterior tissues stay cleanly framed.
+      this.orbit.goalTarget.set(0, 0.9, 0);
+      this.orbit.goalDistance = Math.max(this.orbit.goalDistance, 2.45 + factor * 2.15);
+    }
   }
 
   setPassthroughVisuals(enabled) {

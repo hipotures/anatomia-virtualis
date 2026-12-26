@@ -147,9 +147,10 @@ async function boot() {
         vrControls?.showToast(`Instructor highlighted #${cmd.structure_id}`);
         break;
       case "explode":
-        scene.setDissection(cmd.mode || "radial", Number(cmd.factor ?? 0));
-        syncVrSelectionLabel();
-        panelRig?.markDirty("ctrl");
+        scene.animateDissection(cmd.mode || "radial", Number(cmd.factor ?? 0), {
+          durationMs: 2800,
+          frameDesktop: true,
+        });
         vrControls?.showToast(`Instructor explode: ${Math.round((cmd.factor ?? 0) * 100)}%`);
         break;
       case "toggle_system":
@@ -354,8 +355,17 @@ async function boot() {
     onSelectResult: (id) => {
       scene.selectStructure(id, { focusCamera: true });
     },
+    onDissectionModeClick: (mode) => {
+      if (mode === "assembled") {
+        scene.animateDissection("assembled", 0, { durationMs: 3000, frameDesktop: true });
+      } else if (mode === "spread") {
+        scene.animateDissection("spread", 1.0, { durationMs: 4200, frameDesktop: true });
+      } else {
+        scene.animateDissection("radial", 0.85, { durationMs: 4200, frameDesktop: true });
+      }
+    },
     onDissectionChange: (mode, factor) => {
-      scene.setDissection(mode, factor);
+      scene.setDissection(mode, factor, { frameDesktop: true });
       syncVrSelectionLabel();
       panelRig?.markDirty("ctrl");
     },
@@ -464,6 +474,11 @@ async function boot() {
   });
 
   const scene = new AnatomyScene(sceneEl, {
+    onDissectionProgress: (mode, factor) => {
+      ui.setDissectionReadout(mode, factor);
+      syncVrSelectionLabel();
+      panelRig?.markDirty("ctrl");
+    },
     onFrameTick: (dtMs, dtSec) => {
       const step = quality.recordFrame(dtMs);
       if (step.changed) {
@@ -578,11 +593,13 @@ async function boot() {
     },
     getSceneState: () => scene.state,
     setDissectionMode: (mode) => {
-      const factor =
-        mode === "assembled" ? 0 : scene.state.explodeFactor > 0 ? scene.state.explodeFactor : 0.45;
-      scene.setDissection(mode, factor);
-      syncVrSelectionLabel();
-      panelRig.markDirty("ctrl");
+      if (mode === "assembled") {
+        scene.animateDissection("assembled", 0, { durationMs: 2800, frameDesktop: false });
+      } else if (mode === "spread") {
+        scene.animateDissection("spread", 1.0, { durationMs: 3800, frameDesktop: false });
+      } else {
+        scene.animateDissection("radial", 0.85, { durationMs: 3800, frameDesktop: false });
+      }
     },
     setExplodeFactor: (val) => {
       const mode = val > 0 && scene.state.mode === "assembled" ? "radial" : scene.state.mode;
@@ -695,10 +712,11 @@ async function boot() {
         scene.selectStructure(id, { focusCamera: false });
       },
       onToggleExplode: () => {
-        const next = scene.state.explodeFactor > 0.05 ? 0 : 0.55;
-        scene.setDissection(next > 0 ? "radial" : "assembled", next);
-        syncVrSelectionLabel();
-        panelRig.markDirty("ctrl");
+        const closing = scene.state.explodeFactor > 0.05;
+        scene.animateDissection(closing ? "assembled" : "radial", closing ? 0 : 0.75, {
+          durationMs: 3200,
+          frameDesktop: false,
+        });
       },
       onSetExplodeFactor: (val) => {
         scene.setDissection(val > 0 ? "radial" : "assembled", val);

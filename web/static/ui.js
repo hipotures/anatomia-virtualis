@@ -95,15 +95,7 @@ export class AtlasUI {
         for (const b of this.els.modeButtons) {
           b.classList.toggle("tm-btn--primary", b === btn);
         }
-        if (mode !== "assembled" && Number(this.els.explodeSlider.value) === 0) {
-          this.els.explodeSlider.value = "45";
-          this.els.explodeValue.textContent = "45%";
-        }
-        if (mode === "assembled") {
-          this.els.explodeSlider.value = "0";
-          this.els.explodeValue.textContent = "0%";
-        }
-        this.handlers.onDissectionChange?.(mode, Number(this.els.explodeSlider.value) / 100);
+        this.handlers.onDissectionModeClick?.(mode);
       });
     }
 
@@ -185,6 +177,17 @@ export class AtlasUI {
   setBuildHeader(build) {
     const profile = build.provenance?.license_profile?.toUpperCase() || "UNKNOWN";
     this.els.subtitle.textContent = `Z-Anatomy · ${profile} · ${build.structure_count.toLocaleString()} parts`;
+  }
+
+  setDissectionReadout(mode, factor) {
+    const pct = Math.round(Math.max(0, Math.min(1, factor)) * 100);
+    if (this.els.explodeSlider) this.els.explodeSlider.value = String(pct);
+    if (this.els.explodeValue) this.els.explodeValue.textContent = `${pct}%`;
+    if (mode) {
+      for (const b of this.els.modeButtons) {
+        b.classList.toggle("tm-btn--primary", b.dataset.mode === mode);
+      }
+    }
   }
 
   setLoadingStatus(text) {
