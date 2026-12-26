@@ -32,6 +32,7 @@ export class AnatomyScene {
       hiddenIds: new Set(),
       isolatedId: null,
       ghostOthers: false,
+      visualMode: "normal", // "normal" | "ghost_skeleton" | "xray"
       selectedId: null,
       hoveredId: null,
       clipAxis: "off",
@@ -256,6 +257,8 @@ export class AnatomyScene {
         camEl.object3D.lookAt(self.orbit.target);
         self.telemetry.scaleFactor = Number((2.35 / self.orbit.distance).toFixed(2));
       }
+
+      self.callbacks.onFrameTick?.(dt * 1000, dt);
 
       self._fpsFrames += 1;
       const elapsed = now - self._fpsWindowStart;
@@ -548,8 +551,56 @@ export class AnatomyScene {
     this._syncFocusOverlay();
   }
 
+  setVisualMode(mode) {
+    this.state.visualMode = mode;
+    this.applyVisibilityAndHighlights();
+  }
+
+  getWorldScale() {
+    return this.rootGroup.scale.x;
+  }
+
+  setWorldPose(pos, scale) {
+    this.rootGroup.position.set(pos[0], pos[1], pos[2]);
+    this.rootGroup.scale.setScalar(scale);
+  }
+
+  getStructureWorldOffset(structureId) {
+    const s = this.structuresById.get(structureId);
+    if (!s) return [0, 0, 0];
+    const rec = this.systems.get(s.system_id);
+    const sysOff = rec
+      ? computeSystemSpreadOffset(rec.def.spread_slot, this.systemOrder.length, this.state.explodeFactor)
+      : [0, 0, 0];
+    return computeStructureOffset(s, this.state.mode, this.state.explodeFactor, sysOff);
+  }
+
+  pickWithRay(raycaster) {
+    const targets = [];
+    for (const rec of this.systems.values()) {
+      if (rec.batchedMesh && rec.batchedMesh.visible) {
+        targets.push(rec.batchedMesh);
+      }
+    }
+    if (targets.length === 0) return null;
+    const hits = raycaster.intersectObjects(targets, false);
+    const clipActive = this.state.clipAxis !== "off";
+    for (const hit of hits) {
+      if (clipActive && this.clipPlane.distanceToPoint(hit.point) < 0) continue;
+      const sysId = hit.object?.userData?.systemId;
+      const rec = this.systems.get(sysId);
+      if (!rec || hit.batchId === undefined) continue;
+      const structureId = rec.partsByBatchIndex.get(hit.batchId);
+      if (structureId !== undefined) {
+        return { structureId, point: hit.point.clone(), distance: hit.distance };
+      }
+    }
+    return null;
+  }
+
   applyVisibilityAndHighlights() {
     const ghostActive = this.state.ghostOthers && this.state.selectedId !== null;
+    const visMode = this.state.visualMode;
 
     for (const [systemId, rec] of this.systems.entries()) {
       const batched = rec.batchedMesh;
@@ -558,7 +609,12 @@ export class AnatomyScene {
       const sysShown =
         this.state.isolatedId !== null || Boolean(this.state.systemVisible.get(systemId));
       batched.visible = sysShown;
-      batched.material = ghostActive ? rec.ghostMaterial : rec.solidMaterial;
+
+      const useGhost =
+        ghostActive ||
+        visMode === "xray" ||
+        (visMode === "ghost_skeleton" && systemId !== "skeletal");
+      batched.material = useGhost ? rec.ghostMaterial : rec.solidMaterial;
 
       for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
         const s = this.structuresById.get(structId);

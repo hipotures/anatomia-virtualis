@@ -1,5 +1,6 @@
-// Main desktop bootstrap wiring av-server API, Meshopt Web Worker loader,
-// THREE.BatchedMesh anatomy scene, and The Mechanics UI.
+// Main desktop + Meta Quest 3 WebXR bootstrap wiring av-server API,
+// Meshopt Web Worker loader, THREE.BatchedMesh anatomy scene, The Mechanics UI,
+// 3-panel spatial VR cockpit, Touch Plus controllers, and Auto 72Hz quality controller.
 
 import {
   fetchBuildInfo,
@@ -10,6 +11,9 @@ import {
 } from "./api.js";
 import { AnatomyScene } from "./anatomy-scene.js";
 import { AtlasUI } from "./ui.js";
+import { VrControllerManager } from "./vr-controls.js";
+import { QualityController, VrKeyboardState, cycleVisualMode } from "./vr-logic.js";
+import { VrPanelRig } from "./vr-panels.js";
 import { ShardWorkerLoader } from "./worker-loader.js";
 
 async function boot() {
@@ -19,17 +23,39 @@ async function boot() {
   }
 
   const workerLoader = new ShardWorkerLoader();
+  const quality = new QualityController("auto");
+  const vrKeyboard = new VrKeyboardState();
+
   let systemsMeta = [];
   let regionsMeta = [];
   let activeLod = "lod1";
   let currentDetail = null;
+  let vrSearchResults = [];
   let countsBySystem = new Map();
+  let panelRig = null;
+  let vrControls = null;
+
+  const uiLayer = document.getElementById("ui-layer");
+
+  function applyQualitySettings(settings) {
+    const renderer = sceneEl.renderer;
+    if (renderer) {
+      const targetDpr = Math.min(window.devicePixelRatio || 1, settings.dpr);
+      renderer.setPixelRatio(targetDpr);
+    }
+    if (settings.lod !== activeLod) {
+      activeLod = settings.lod;
+      loadAllShards(activeLod);
+    }
+    panelRig?.markDirty();
+  }
 
   const ui = new AtlasUI({
     onLanguageChange: () => {
       ui.refreshSystemLabels();
       ui.renderRegions(regionsMeta);
       ui.renderInspector(currentDetail, scene.state);
+      panelRig?.markDirty();
     },
     onSearch: async (q) => {
       try {
@@ -44,6 +70,8 @@ async function boot() {
     },
     onDissectionChange: (mode, factor) => {
       scene.setDissection(mode, factor);
+      syncVrSelectionLabel();
+      panelRig?.markDirty("ctrl");
     },
     onLodChange: (lod) => {
       if (lod === activeLod) return;
@@ -52,23 +80,28 @@ async function boot() {
     },
     onSystemToggle: (systemId, visible) => {
       scene.setSystemVisible(systemId, visible);
+      panelRig?.markDirty("nav");
     },
     onRegionSelect: (preset) => {
       scene.focusRegion(preset);
     },
     onClipChange: (axis, pos, flip) => {
       scene.setClipping(axis, pos, flip);
+      panelRig?.markDirty("ctrl");
     },
     onIsolate: () => {
       scene.isolateSelected();
       ui.renderInspector(currentDetail, scene.state);
+      panelRig?.markDirty("info");
     },
     onHide: () => {
       scene.hideSelected();
+      panelRig?.markDirty("info");
     },
     onGhostOthers: () => {
       scene.toggleGhostOthers();
       ui.renderInspector(currentDetail, scene.state);
+      panelRig?.markDirty("info");
     },
     onFocus: (id) => {
       scene.focusStructure(id);
@@ -76,13 +109,25 @@ async function boot() {
     onResetAll: () => {
       scene.resetVisibility();
       scene.focusRegion(null);
+      scene.setVisualMode("normal");
       ui.setAllSystemCheckboxes(true);
       ui.renderInspector(currentDetail, scene.state);
+      panelRig?.markDirty();
     },
   });
 
   const scene = new AnatomyScene(sceneEl, {
-    onTelemetry: (tel) => ui.updateTelemetry(tel),
+    onFrameTick: (dtMs, dtSec) => {
+      const step = quality.recordFrame(dtMs);
+      if (step.changed) {
+        applyQualitySettings(step.settings);
+      }
+      vrControls?.update(dtSec);
+    },
+    onTelemetry: (tel) => {
+      ui.updateTelemetry(tel);
+      panelRig?.markDirty("info");
+    },
     onHover: (id, pos) => {
       const rec = id !== null ? scene.structuresById.get(id) : null;
       ui.renderHover(rec, pos);
@@ -95,18 +140,217 @@ async function boot() {
       if (id === null) {
         currentDetail = null;
         ui.renderInspector(null, scene.state);
+        syncVrSelectionLabel();
+        panelRig?.markDirty("info");
         return;
       }
       try {
         currentDetail = await fetchStructureDetail(id);
         ui.renderInspector(currentDetail, scene.state);
+        syncVrSelectionLabel();
+        panelRig?.markDirty("info");
       } catch (err) {
         console.error("Detail fetch failed:", err);
       }
     },
   });
 
+  function syncVrSelectionLabel() {
+    if (!panelRig || !vrControls?.inVr) return;
+    const s = currentDetail?.structure || null;
+    if (!s) {
+      panelRig.updateSelectionLabel(null);
+      return;
+    }
+    const off = scene.getStructureWorldOffset(s.id);
+    const rp = scene.rootGroup.position;
+    panelRig.updateSelectionLabel(s, off, scene.getWorldScale(), [rp.x, rp.y, rp.z]);
+  }
+
   scene.init();
+
+  // Setup 3-panel spatial VR cockpit & Touch Plus controller manager
+  const panelsEl = document.getElementById("panels");
+  const rigEl = document.getElementById("rig");
+  const camEl = document.getElementById("cam");
+
+  panelRig = new VrPanelRig(window.AFRAME.THREE, panelsEl.object3D, {
+    formatName: (rec) => ui.formatName(rec),
+    getLang: () => ui.lang,
+    setLang: (lang) => {
+      ui.lang = lang;
+      ui.refreshSystemLabels();
+      ui.renderRegions(regionsMeta);
+      ui.renderInspector(currentDetail, scene.state);
+      syncVrSelectionLabel();
+      panelRig.markDirty();
+    },
+    getSearchQuery: () => vrKeyboard.query,
+    getSearchResults: () => vrSearchResults,
+    pressVrKey: async (key) => {
+      const q = vrKeyboard.press(key);
+      panelRig.markDirty("nav");
+      if (!q.trim()) {
+        vrSearchResults = [];
+        panelRig.markDirty("nav");
+        return;
+      }
+      try {
+        const res = await searchStructures({ q: q.trim(), limit: 8 });
+        vrSearchResults = res.results || [];
+        panelRig.markDirty("nav");
+      } catch (err) {
+        console.error("VR search failed:", err);
+      }
+    },
+    getSystems: () => systemsMeta,
+    isSystemVisible: (id) => Boolean(scene.state.systemVisible.get(id)),
+    toggleSystem: (id) => {
+      const next = !scene.state.systemVisible.get(id);
+      scene.setSystemVisible(id, next);
+      panelRig.markDirty("nav");
+    },
+    getRegions: () => regionsMeta,
+    focusRegion: (preset) => {
+      if (!preset) {
+        scene.setWorldPose([0, 0, -1.55], 1.0);
+      } else {
+        // Bring region centroid cleanly to comfortable ~1.15 m in front of eye height
+        const s = 1.35;
+        scene.setWorldPose(
+          [-preset.centroid[0] * s, 1.38 - preset.centroid[1] * s, -1.25 - preset.centroid[2] * s],
+          s
+        );
+      }
+      syncVrSelectionLabel();
+      panelRig.markDirty("info");
+    },
+    getSceneState: () => scene.state,
+    setDissectionMode: (mode) => {
+      const factor =
+        mode === "assembled" ? 0 : scene.state.explodeFactor > 0 ? scene.state.explodeFactor : 0.45;
+      scene.setDissection(mode, factor);
+      syncVrSelectionLabel();
+      panelRig.markDirty("ctrl");
+    },
+    setExplodeFactor: (val) => {
+      const mode = val > 0 && scene.state.mode === "assembled" ? "radial" : scene.state.mode;
+      scene.setDissection(mode, val);
+      syncVrSelectionLabel();
+      panelRig.markDirty("ctrl");
+    },
+    setClipAxis: (axis) => {
+      scene.setClipping(axis, scene.state.clipPos, scene.state.clipFlip);
+      panelRig.markDirty("ctrl");
+    },
+    getVisualMode: () => scene.state.visualMode,
+    cycleVisualMode: () => {
+      const next = cycleVisualMode(scene.state.visualMode);
+      scene.setVisualMode(next);
+      panelRig.markDirty("ctrl");
+    },
+    toggleMrPlaceholder: () => {
+      vrControls.showToast("MR Passthrough activates in M4");
+    },
+    getQualityProfile: () => quality.profile,
+    setQualityProfile: (profileId) => {
+      const settings = quality.setProfile(profileId);
+      applyQualitySettings(settings);
+    },
+    recenterPanels: () => vrControls.recenterPanels(),
+    resetAll: () => {
+      scene.resetVisibility();
+      scene.setVisualMode("normal");
+      scene.setDissection("assembled", 0);
+      scene.setWorldPose([0, 0, -1.55], 1.0);
+      syncVrSelectionLabel();
+      panelRig.markDirty();
+    },
+    exitVr: () => {
+      sceneEl.exitVR?.();
+    },
+    getTelemetry: () => scene.telemetry,
+    getQualityState: () => ({
+      avgFrameMs: quality.avgFrameMs,
+      p90FrameMs: quality.p90FrameMs,
+      settings: quality.currentSettings(),
+    }),
+    getWorldScale: () => scene.getWorldScale(),
+    getSelectedDetail: () => currentDetail,
+    selectStructure: (id) => {
+      scene.selectStructure(id, { focusCamera: false });
+    },
+    isolateSelected: () => {
+      scene.isolateSelected();
+      panelRig.markDirty("info");
+    },
+    hideSelected: () => {
+      scene.hideSelected();
+      panelRig.markDirty("info");
+    },
+    toggleGhostOthers: () => {
+      scene.toggleGhostOthers();
+      panelRig.markDirty("info");
+    },
+    focusSelectedInVr: () => {
+      if (!currentDetail) return;
+      const s = currentDetail.structure;
+      const diag = Math.hypot(
+        s.bbox_max[0] - s.bbox_min[0],
+        s.bbox_max[1] - s.bbox_min[1],
+        s.bbox_max[2] - s.bbox_min[2]
+      );
+      const scale = Math.max(1.2, Math.min(4.5, 0.75 / Math.max(0.12, diag)));
+      scene.setWorldPose(
+        [-s.centroid[0] * scale, 1.38 - s.centroid[1] * scale, -1.1 - s.centroid[2] * scale],
+        scale
+      );
+      syncVrSelectionLabel();
+      panelRig.markDirty("info");
+    },
+  });
+
+  vrControls = new VrControllerManager(
+    window.AFRAME.THREE,
+    sceneEl,
+    rigEl,
+    camEl,
+    scene,
+    panelRig,
+    {
+      onSelectStructure: (id) => scene.selectStructure(id, { focusCamera: false }),
+      onToggleExplode: () => {
+        const next = scene.state.explodeFactor > 0.05 ? 0 : 0.55;
+        scene.setDissection(next > 0 ? "radial" : "assembled", next);
+        syncVrSelectionLabel();
+        panelRig.markDirty("ctrl");
+      },
+      onSetExplodeFactor: (val) => {
+        scene.setDissection(val > 0 ? "radial" : "assembled", val);
+        syncVrSelectionLabel();
+        panelRig.markDirty("ctrl");
+      },
+      onCycleVisualMode: () => {
+        const next = cycleVisualMode(scene.state.visualMode);
+        scene.setVisualMode(next);
+        panelRig.markDirty("ctrl");
+        return next;
+      },
+    }
+  );
+
+  // Seamless Desktop <-> VR lifecycle
+  sceneEl.addEventListener("enter-vr", () => {
+    if (uiLayer) uiLayer.hidden = true;
+    vrControls.onEnterVr();
+    syncVrSelectionLabel();
+  });
+
+  sceneEl.addEventListener("exit-vr", () => {
+    vrControls.onExitVr();
+    if (uiLayer) uiLayer.hidden = false;
+  });
+
   ui.setLoadingStatus("Loading catalog manifest…");
 
   const [build, systemsResp, manifest] = await Promise.all([
@@ -129,9 +373,15 @@ async function boot() {
   ui.renderSystems(systemsMeta, countsBySystem);
   ui.renderRegions(regionsMeta);
   ui.renderInspector(null, scene.state);
+  panelRig.markDirty();
 
-  // Expose debug handle for automated browser validation scripts (M2/M3).
-  window.__AV__ = { scene, ui, manifest, build };
+  window.__AV__ = {
+    scene,
+    ui,
+    manifest,
+    build,
+    vr: { panelRig, vrControls, quality, vrKeyboard },
+  };
 
   async function loadAllShards(lod) {
     const t0 = performance.now();
@@ -139,7 +389,6 @@ async function boot() {
     const total = systemsMeta.length;
     ui.setLoadingStatus(`Decoding ${lod.toUpperCase()} shards in Web Worker (0/${total})…`);
 
-    // Load skeletal first for immediate visual silhouette, then stream remaining systems.
     const ordered = [...systemsMeta].sort((a, b) => {
       if (a.id === "skeletal") return -1;
       if (b.id === "skeletal") return 1;
@@ -149,7 +398,7 @@ async function boot() {
     for (const sys of ordered) {
       const shard = sys.shards?.[lod];
       if (!shard) continue;
-      if (lod !== activeLod) return; // Cancelled by newer LOD switch.
+      if (lod !== activeLod) return;
 
       ui.setSystemLoadState(sys.id, countsBySystem.get(sys.id) ?? 0, "loading…");
       try {

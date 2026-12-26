@@ -1,0 +1,646 @@
+// Three curved opaque canvas-backed spatial UI panels (`nav`, `ctrl`, `info`) for Meta Quest 3.
+// Follows FlightShadow's verified Quest 3 cockpit rules:
+// - 100% opaque materials (`transparent: false, depthTest: true, depthWrite: true`) for crisp AR/VR
+//   legibility and true hardware depth occlusion of world-space labels behind nearer panels.
+// - Roll-free observer-facing orientation helper.
+// - On-panel A-Z VR search keyboard (LA/PL/EN) with zero desktop keyboard required.
+
+import {
+  FRAME_BUDGET_72HZ_MS,
+  QUALITY_PROFILES,
+  VR_KEYBOARD_ROWS,
+  computePanelArcLayout,
+} from "./vr-logic.js";
+
+const SANS = '"IBM Plex Sans", system-ui, sans-serif';
+const MONO = '"IBM Plex Mono", ui-monospace, monospace';
+const PANEL_RENDER_ORDER = 20;
+
+export function computeObserverFacingLocalQuat(
+  THREE,
+  panelWorldPos,
+  headWorldPos,
+  parentWorldQuat,
+  maxPitchRad = 0.56
+) {
+  const dx = headWorldPos.x - panelWorldPos.x;
+  const dy = headWorldPos.y - panelWorldPos.y;
+  const dz = headWorldPos.z - panelWorldPos.z;
+  const horizDist = Math.hypot(dx, dz);
+
+  const yaw = horizDist > 1e-4 ? Math.atan2(dx, dz) : 0;
+  const rawPitch = horizDist > 1e-4 ? -Math.atan2(dy, horizDist) : 0;
+  const pitch = Math.max(-maxPitchRad, Math.min(maxPitchRad, rawPitch));
+
+  const worldQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ"));
+  if (!parentWorldQuat) return worldQuat;
+  return parentWorldQuat.clone().invert().multiply(worldQuat);
+}
+
+function drawText(ctx, str, x, y, opts = {}) {
+  ctx.font = `${opts.weight || 500} ${opts.size || 22}px ${opts.font || SANS}`;
+  ctx.fillStyle = opts.color || "#e2e8f0";
+  ctx.textAlign = opts.align || "left";
+  ctx.textBaseline = opts.base || "alphabetic";
+  ctx.fillText(str, x, y);
+}
+
+function clipText(ctx, str, maxWidth) {
+  let s = String(str ?? "");
+  if (ctx.measureText(s).width <= maxWidth) return s;
+  while (s.length > 2 && ctx.measureText(`${s}…`).width > maxWidth) {
+    s = s.slice(0, -1);
+  }
+  return `${s}…`;
+}
+
+class SpatialPanel {
+  constructor(THREE, name, wM, hM, pw, ph, title, paintFn) {
+    this.name = name;
+    this.wM = wM;
+    this.hM = hM;
+    this.pw = pw;
+    this.ph = ph;
+    this.title = title;
+    this.paintFn = paintFn;
+    this.widgets = [];
+    this.dirty = true;
+    this.isGrabbed = false;
+
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = pw;
+    this.canvas.height = ph;
+    this.ctx = this.canvas.getContext("2d");
+
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 8;
+
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.tex,
+      transparent: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      depthTest: true,
+      depthWrite: true,
+    });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(wM, hM), mat);
+    this.mesh.name = `vr-panel-${name}`;
+    this.mesh.renderOrder = PANEL_RENDER_ORDER;
+    this.mesh.userData.avPanel = this;
+  }
+
+  addButton(id, x, y, w, h, label, opts = {}) {
+    this.widgets.push({
+      id,
+      type: "button",
+      x,
+      y,
+      w,
+      h,
+      label,
+      active: Boolean(opts.active),
+      accent: opts.accent || null,
+      onClick: opts.onClick,
+    });
+  }
+
+  addSlider(id, x, y, w, h, value, onChange) {
+    this.widgets.push({
+      id,
+      type: "slider",
+      x,
+      y,
+      w,
+      h,
+      value,
+      onChange,
+    });
+  }
+
+  hitTestUv(uv) {
+    const px = uv.x * this.pw;
+    const py = (1 - uv.y) * this.ph;
+    for (let i = this.widgets.length - 1; i >= 0; i--) {
+      const w = this.widgets[i];
+      if (px >= w.x && px <= w.x + w.w && py >= w.y && py <= w.y + w.h) {
+        return { widget: w, px, py };
+      }
+    }
+    return null;
+  }
+
+  redraw(hoverId) {
+    this.dirty = false;
+    this.widgets = [];
+    const c = this.ctx;
+
+    // 100% opaque Sharp Retro-Tech dark canvas backing
+    c.fillStyle = "#070b13";
+    c.fillRect(0, 0, this.pw, this.ph);
+    c.strokeStyle = this.isGrabbed ? "#fbbf24" : "#3b587a";
+    c.lineWidth = this.isGrabbed ? 6 : 4;
+    c.strokeRect(2, 2, this.pw - 4, this.ph - 4);
+
+    // Draggable header bar
+    const dragId = `${this.name}:drag`;
+    const dragHover = hoverId === dragId || this.isGrabbed;
+    c.fillStyle = this.isGrabbed
+      ? "#3d2e0b"
+      : dragHover
+        ? "#102840"
+        : "#0f172a";
+    c.fillRect(4, 4, this.pw - 8, 52);
+    c.fillStyle = this.isGrabbed ? "#fbbf24" : "#38bdf8";
+    c.fillRect(4, 4, this.pw - 8, 3);
+
+    drawText(c, "⠿", 18, 39, { size: 22, weight: 700, color: dragHover ? "#fbbf24" : "#64748b" });
+    drawText(c, this.title, 48, 38, { size: 21, weight: 700, color: "#f8fafc" });
+    drawText(c, this.isGrabbed ? "MOVING" : "GRAB TO MOVE", this.pw - 18, 36, {
+      size: 14,
+      font: MONO,
+      align: "right",
+      color: this.isGrabbed ? "#fbbf24" : "#64748b",
+    });
+
+    this.widgets.push({
+      id: dragId,
+      type: "drag_handle",
+      x: 4,
+      y: 4,
+      w: this.pw - 8,
+      h: 52,
+      panel: this,
+    });
+
+    this.paintFn(c, this, hoverId);
+
+    // Draw registered buttons & sliders with The Mechanics crisp rectangular geometry
+    for (const w of this.widgets) {
+      if (w.type === "button") {
+        const isHover = hoverId === w.id;
+        c.fillStyle = w.active
+          ? "#0c3554"
+          : isHover
+            ? "#17253a"
+            : "#0d1422";
+        c.fillRect(w.x, w.y, w.w, w.h);
+        c.strokeStyle = w.active
+          ? "#38bdf8"
+          : isHover
+            ? "#5eead4"
+            : "#334155";
+        c.lineWidth = w.active || isHover ? 2.5 : 1.5;
+        c.strokeRect(w.x, w.y, w.w, w.h);
+
+        if (w.accent) {
+          c.fillStyle = w.accent;
+          c.fillRect(w.x + 6, w.y + 8, 8, w.h - 16);
+        }
+
+        const tx = w.accent ? w.x + 22 : w.x + w.w / 2;
+        const align = w.accent ? "left" : "center";
+        const maxW = w.accent ? w.w - 30 : w.w - 12;
+        c.font = `600 ${w.h < 42 ? 16 : 18}px ${SANS}`;
+        drawText(c, clipText(c, w.label, maxW), tx, w.y + w.h / 2 + 6, {
+          size: w.h < 42 ? 16 : 18,
+          weight: 600,
+          align,
+          color: w.active ? "#f0f9ff" : "#e2e8f0",
+        });
+      } else if (w.type === "slider") {
+        const isHover = hoverId === w.id;
+        c.fillStyle = "#0f172a";
+        c.fillRect(w.x, w.y + w.h / 2 - 8, w.w, 16);
+        c.strokeStyle = isHover ? "#5eead4" : "#334155";
+        c.lineWidth = 2;
+        c.strokeRect(w.x, w.y + w.h / 2 - 8, w.w, 16);
+
+        const fillW = Math.max(0, Math.min(w.w, w.w * w.value));
+        c.fillStyle = "#38bdf8";
+        c.fillRect(w.x, w.y + w.h / 2 - 8, fillW, 16);
+
+        const knobX = w.x + fillW;
+        c.fillStyle = isHover ? "#fbbf24" : "#f8fafc";
+        c.fillRect(knobX - 7, w.y + 4, 14, w.h - 8);
+      }
+    }
+
+    this.tex.needsUpdate = true;
+  }
+}
+
+export class VrPanelRig {
+  constructor(THREE, panelsParentObj, model) {
+    this.THREE = THREE;
+    this.parentObj = panelsParentObj;
+    this.model = model; // live callbacks & reactive getters from app.js
+
+    this.group = new THREE.Group();
+    this.group.name = "vr-cockpit-panels";
+    this.group.visible = false;
+    this.parentObj.add(this.group);
+
+    this.hoverWidgetId = null;
+    this.panels = {
+      nav: new SpatialPanel(THREE, "nav", 0.72, 0.86, 760, 900, "NAVIGATION & TA2 SEARCH", (c, p) =>
+        this._paintNav(c, p)
+      ),
+      ctrl: new SpatialPanel(THREE, "ctrl", 0.74, 0.44, 780, 460, "DISSECTION & VR DECK", (c, p) =>
+        this._paintCtrl(c, p)
+      ),
+      info: new SpatialPanel(THREE, "info", 0.72, 0.86, 760, 900, "TELEMETRY & INSPECTOR", (c, p) =>
+        this._paintInfo(c, p)
+      ),
+    };
+
+    for (const panel of Object.values(this.panels)) {
+      this.group.add(panel.mesh);
+    }
+
+    // World-space selected-structure 3D label with hardware depthTest so nearer panels occlude it.
+    this.labelCanvas = document.createElement("canvas");
+    this.labelCanvas.width = 512;
+    this.labelCanvas.height = 96;
+    this.labelTex = new THREE.CanvasTexture(this.labelCanvas);
+    this.labelTex.colorSpace = THREE.SRGBColorSpace;
+    this.labelSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.labelTex,
+        transparent: false,
+        depthTest: true,
+        depthWrite: true,
+        toneMapped: false,
+      })
+    );
+    this.labelSprite.scale.set(0.36, 0.068, 1);
+    this.labelSprite.visible = false;
+    this.labelSprite.renderOrder = 15;
+    this.parentObj.add(this.labelSprite);
+  }
+
+  getMeshes() {
+    return Object.values(this.panels).map((p) => p.mesh);
+  }
+
+  setVisible(visible) {
+    this.group.visible = visible;
+    if (visible) this.markDirty();
+  }
+
+  markDirty(panelName = null) {
+    if (panelName && this.panels[panelName]) {
+      this.panels[panelName].dirty = true;
+      return;
+    }
+    for (const p of Object.values(this.panels)) {
+      p.dirty = true;
+    }
+  }
+
+  setHoverWidget(widgetId) {
+    if (widgetId === this.hoverWidgetId) return;
+    this.hoverWidgetId = widgetId;
+    this.markDirty();
+  }
+
+  recenter(headWorldPos, headYawRad) {
+    const layout = computePanelArcLayout(
+      [headWorldPos.x, headWorldPos.y, headWorldPos.z],
+      headYawRad
+    );
+    for (const [key, cfg] of Object.entries(layout)) {
+      const panel = this.panels[key];
+      panel.mesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+      panel.mesh.quaternion.setFromEuler(
+        new this.THREE.Euler(cfg.pitch, cfg.yaw, 0, "YXZ")
+      );
+    }
+    this.markDirty();
+  }
+
+  updateSelectionLabel(structure, worldOffset = [0, 0, 0], worldScale = 1, rootPos = [0, 0, 0]) {
+    if (!structure) {
+      this.labelSprite.visible = false;
+      return;
+    }
+    const c = this.labelCanvas.getContext("2d");
+    c.fillStyle = "#070b13";
+    c.fillRect(0, 0, 512, 96);
+    c.strokeStyle = "#f59e0b";
+    c.lineWidth = 4;
+    c.strokeRect(2, 2, 508, 92);
+
+    const name = this.model.formatName(structure);
+    c.font = `700 26px ${SANS}`;
+    drawText(c, clipText(c, name, 480), 18, 42, { size: 26, weight: 700, color: "#fef3c7" });
+    const sub = `${structure.name_la} · ${structure.ta2_code ? `TA2 ${structure.ta2_code}` : structure.system_id}`;
+    c.font = `500 18px ${MONO}`;
+    drawText(c, clipText(c, sub, 480), 18, 76, { size: 18, font: MONO, color: "#94a3b8" });
+    this.labelTex.needsUpdate = true;
+
+    this.labelSprite.position.set(
+      rootPos[0] + (structure.centroid[0] + worldOffset[0]) * worldScale,
+      rootPos[1] + (structure.bbox_max[1] + worldOffset[1] + 0.06) * worldScale,
+      rootPos[2] + (structure.centroid[2] + worldOffset[2]) * worldScale
+    );
+    this.labelSprite.visible = true;
+  }
+
+  redrawIfDirty() {
+    if (!this.group.visible) return;
+    for (const p of Object.values(this.panels)) {
+      if (p.dirty) p.redraw(this.hoverWidgetId);
+    }
+  }
+
+  _paintNav(c, p) {
+    const m = this.model;
+    // Language switcher row
+    drawText(c, "LANGUAGE", 20, 92, { size: 15, font: MONO, color: "#94a3b8" });
+    const langs = ["la", "pl", "en"];
+    langs.forEach((lang, i) => {
+      p.addButton(`nav:lang:${lang}`, 140 + i * 92, 68, 84, 34, lang.toUpperCase(), {
+        active: m.getLang() === lang,
+        onClick: () => m.setLang(lang),
+      });
+    });
+
+    // Search input display box
+    c.fillStyle = "#0d1626";
+    c.fillRect(20, 112, p.pw - 40, 48);
+    c.strokeStyle = "#38bdf8";
+    c.lineWidth = 2;
+    c.strokeRect(20, 112, p.pw - 40, 48);
+    const q = m.getSearchQuery();
+    drawText(c, q ? q : "Type with A-Z keys below…", 34, 144, {
+      size: 22,
+      font: MONO,
+      color: q ? "#f8fafc" : "#64748b",
+    });
+
+    // On-panel A-Z VR keyboard
+    let y = 172;
+    for (let r = 0; r < VR_KEYBOARD_ROWS.length; r++) {
+      const row = VR_KEYBOARD_ROWS[r];
+      const gap = 6;
+      const totalW = p.pw - 40;
+      const keyW = Math.floor((totalW - gap * (row.length - 1)) / row.length);
+      let x = 20;
+      for (const key of row) {
+        p.addButton(`nav:key:${key}`, x, y, keyW, 42, key, {
+          onClick: () => m.pressVrKey(key),
+        });
+        x += keyW + gap;
+      }
+      y += 48;
+    }
+
+    // Live Search Results (top 4)
+    const results = m.getSearchResults();
+    y += 8;
+    drawText(c, `RESULTS (${results.length})`, 20, y, { size: 15, font: MONO, color: "#94a3b8" });
+    y += 10;
+    if (results.length === 0) {
+      drawText(c, q ? "No matching TA2 structures." : "Search Latin, Polish, or English names.", 20, y + 26, {
+        size: 17,
+        color: "#64748b",
+      });
+      y += 176;
+    } else {
+      for (let i = 0; i < 4; i++) {
+        const hit = results[i];
+        if (hit) {
+          const tag = hit.ta2_code ? ` [${hit.ta2_code}]` : "";
+          p.addButton(`nav:res:${hit.id}`, 20, y, p.pw - 40, 38, `${m.formatName(hit)}${tag}`, {
+            onClick: () => m.selectStructure(hit.id),
+          });
+        }
+        y += 44;
+      }
+    }
+
+    // Systems toggles (2 columns)
+    drawText(c, "ANATOMICAL SYSTEMS", 20, y + 14, { size: 15, font: MONO, color: "#94a3b8" });
+    y += 24;
+    const systems = m.getSystems();
+    const colW = Math.floor((p.pw - 52) / 2);
+    systems.forEach((sys, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const bx = 20 + col * (colW + 12);
+      const by = y + row * 46;
+      p.addButton(`nav:sys:${sys.id}`, bx, by, colW, 40, m.formatName(sys), {
+        active: m.isSystemVisible(sys.id),
+        accent: sys.default_color,
+        onClick: () => m.toggleSystem(sys.id),
+      });
+    });
+
+    // Regional Presets strip at bottom
+    const ry = p.ph - 62;
+    const presets = [
+      { id: "body", label: "Body", preset: null },
+      ...m.getRegions().slice(0, 5).map((r) => ({ id: r.id, label: m.formatName(r), preset: r })),
+    ];
+    const pwBtn = Math.floor((p.pw - 40 - 6 * (presets.length - 1)) / presets.length);
+    presets.forEach((item, i) => {
+      p.addButton(`nav:reg:${item.id}`, 20 + i * (pwBtn + 6), ry, pwBtn, 42, item.label, {
+        onClick: () => m.focusRegion(item.preset),
+      });
+    });
+  }
+
+  _paintCtrl(c, p) {
+    const m = this.model;
+    const s = m.getSceneState();
+
+    // Row 1: Dissection modes
+    drawText(c, "DISSECTION MODE", 20, 86, { size: 15, font: MONO, color: "#94a3b8" });
+    const modes = [
+      ["assembled", "Assembled"],
+      ["radial", "Radial Explode"],
+      ["spread", "System Spread"],
+    ];
+    modes.forEach(([id, label], i) => {
+      p.addButton(`ctrl:mode:${id}`, 20 + i * 248, 96, 240, 44, label, {
+        active: s.mode === id,
+        onClick: () => m.setDissectionMode(id),
+      });
+    });
+
+    // Row 2: Draggable Explode slider
+    drawText(c, "EXPLOSION FACTOR", 20, 170, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, `${Math.round(s.explodeFactor * 100)}%`, p.pw - 20, 170, {
+      size: 18,
+      font: MONO,
+      align: "right",
+      color: "#38bdf8",
+    });
+    p.addSlider("ctrl:explode", 20, 180, p.pw - 40, 42, s.explodeFactor, (val) =>
+      m.setExplodeFactor(val)
+    );
+
+    // Row 3: Clip Plane + Visual Mode + VR/MR button
+    drawText(c, "CLIPPING & VISUAL", 20, 250, { size: 15, font: MONO, color: "#94a3b8" });
+    const clips = ["off", "x", "y", "z"];
+    clips.forEach((ax, i) => {
+      p.addButton(`ctrl:clip:${ax}`, 20 + i * 74, 260, 68, 42, ax.toUpperCase(), {
+        active: s.clipAxis === ax,
+        onClick: () => m.setClipAxis(ax),
+      });
+    });
+    p.addButton("ctrl:vis", 330, 260, 210, 42, `Vis: ${m.getVisualMode()}`, {
+      active: m.getVisualMode() !== "normal",
+      onClick: () => m.cycleVisualMode(),
+    });
+    p.addButton("ctrl:mr", 550, 260, 210, 42, "VR / MR (M4)", {
+      onClick: () => m.toggleMrPlaceholder(),
+    });
+
+    // Row 4: Quality Profile (Auto 72Hz / High / Balanced / Perf)
+    drawText(c, "QUALITY PROFILE", 20, 330, { size: 15, font: MONO, color: "#94a3b8" });
+    const profiles = Object.values(QUALITY_PROFILES);
+    profiles.forEach((prof, i) => {
+      p.addButton(`ctrl:q:${prof.id}`, 20 + i * 186, 340, 178, 42, prof.label, {
+        active: m.getQualityProfile() === prof.id,
+        onClick: () => m.setQualityProfile(prof.id),
+      });
+    });
+
+    // Row 5: Recenter / Reset / Exit VR
+    p.addButton("ctrl:recenter", 20, 396, 240, 46, "Recenter (A)", {
+      onClick: () => m.recenterPanels(),
+    });
+    p.addButton("ctrl:reset", 270, 396, 240, 46, "Reset Body", {
+      onClick: () => m.resetAll(),
+    });
+    p.addButton("ctrl:exit", 520, 396, 240, 46, "Exit VR", {
+      onClick: () => m.exitVr(),
+    });
+  }
+
+  _paintInfo(c, p) {
+    const m = this.model;
+    const tel = m.getTelemetry();
+    const q = m.getQualityState();
+
+    // 72 Hz (13.9 ms) Frame Budget Bar
+    drawText(c, "72 HZ FRAME BUDGET (13.9 MS)", 20, 90, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, `${q.avgFrameMs.toFixed(1)} ms (${tel.fps} FPS)`, p.pw - 20, 90, {
+      size: 18,
+      font: MONO,
+      align: "right",
+      color: q.avgFrameMs <= FRAME_BUDGET_72HZ_MS ? "#34d399" : "#fbbf24",
+    });
+
+    const barX = 20;
+    const barY = 102;
+    const barW = p.pw - 40;
+    const barH = 26;
+    c.fillStyle = "#0f172a";
+    c.fillRect(barX, barY, barW, barH);
+    const ratio = Math.min(1, q.avgFrameMs / 20.0);
+    c.fillStyle =
+      q.avgFrameMs <= 12.0 ? "#10b981" : q.avgFrameMs <= 14.5 ? "#f59e0b" : "#ef4444";
+    c.fillRect(barX, barY, barW * ratio, barH);
+    // 13.9 ms marker line
+    const targetX = barX + barW * (FRAME_BUDGET_72HZ_MS / 20.0);
+    c.fillStyle = "#f8fafc";
+    c.fillRect(targetX - 1, barY - 4, 3, barH + 8);
+
+    // Compact telemetry grid
+    const stats = [
+      `DC: ${tel.drawCalls}`,
+      `TRIS: ${(tel.triangles / 1000).toFixed(0)}k`,
+      `SCALE: ${m.getWorldScale().toFixed(2)}×`,
+      `LOD: ${q.settings.lod.toUpperCase()}`,
+      `DPR: ${q.settings.dpr.toFixed(2)}`,
+      `MDRAW: ${tel.multiDrawSupported ? "ON" : "FALLBACK"}`,
+    ];
+    stats.forEach((txt, i) => {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      drawText(c, txt, 20 + col * 245, 160 + row * 26, {
+        size: 16,
+        font: MONO,
+        color: "#cbd5e1",
+      });
+    });
+
+    // Divider
+    c.fillStyle = "#1e293b";
+    c.fillRect(20, 206, p.pw - 40, 2);
+
+    // Selected Structure Inspector
+    const detail = m.getSelectedDetail();
+    const sState = m.getSceneState();
+    drawText(c, "SELECTED STRUCTURE", 20, 236, { size: 15, font: MONO, color: "#94a3b8" });
+
+    if (!detail) {
+      drawText(c, "Point & pull Trigger on any organ", 20, 282, { size: 22, color: "#cbd5e1" });
+      drawText(c, "or use A-Z search on the left panel.", 20, 314, { size: 20, color: "#64748b" });
+
+      drawText(c, "TOUCH PLUS SHORTCUTS", 20, 410, { size: 15, font: MONO, color: "#38bdf8" });
+      const help = [
+        "L-Stick: Smooth Move     R-Stick: ±30° Snap / Elev",
+        "L-Grip: Grab Body        Both Grips: 2-Hand Scale",
+        "Both Triggers (open):    2-Hand Radial Explode",
+        "A: Recenter Panels       B: Toggle Explode",
+        "X: Visual Mode Cycle     Y: UI Visibility Cycle",
+      ];
+      help.forEach((line, i) => {
+        drawText(c, line, 20, 444 + i * 32, { size: 17, font: MONO, color: "#94a3b8" });
+      });
+      return;
+    }
+
+    const s = detail.structure;
+    c.font = `700 28px ${SANS}`;
+    drawText(c, clipText(c, m.formatName(s), p.pw - 40), 20, 276, {
+      size: 28,
+      weight: 700,
+      color: "#fef3c7",
+    });
+    drawText(c, `LA: ${clipText(c, s.name_la, p.pw - 90)}`, 20, 314, { size: 20, color: "#e2e8f0" });
+    drawText(c, `PL: ${clipText(c, s.name_pl, p.pw - 90)}`, 20, 344, { size: 20, color: "#cbd5e1" });
+    drawText(c, `EN: ${clipText(c, s.name_en, p.pw - 90)}`, 20, 374, { size: 20, color: "#cbd5e1" });
+
+    const metaLine = `${s.ta2_code ? `TA2 ${s.ta2_code}` : "No TA2"} · ${s.system_id} · ${s.region_id} · ${s.laterality}`;
+    drawText(c, clipText(c, metaLine, p.pw - 40), 20, 412, {
+      size: 16,
+      font: MONO,
+      color: "#38bdf8",
+    });
+
+    // Actions row
+    const btnW = 172;
+    p.addButton("info:isolate", 20, 434, btnW, 48, "Isolate", {
+      active: sState.isolatedId === s.id,
+      onClick: () => m.isolateSelected(),
+    });
+    p.addButton("info:hide", 202, 434, btnW, 48, "Hide", {
+      onClick: () => m.hideSelected(),
+    });
+    p.addButton("info:ghost", 384, 434, btnW, 48, "Ghost Others", {
+      active: sState.ghostOthers,
+      onClick: () => m.toggleGhostOthers(),
+    });
+    p.addButton("info:focus", 566, 434, btnW, 48, "Drill-down", {
+      onClick: () => m.focusSelectedInVr(),
+    });
+
+    // Provenance & License block
+    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 536, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, `License: ${s.license_tag}`, 20, 568, { size: 18, font: MONO, color: "#e2e8f0" });
+    drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 598, {
+      size: 17,
+      color: "#cbd5e1",
+    });
+    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 628, {
+      size: 15,
+      font: MONO,
+      color: "#64748b",
+    });
+  }
+}
