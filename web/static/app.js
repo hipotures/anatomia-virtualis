@@ -600,12 +600,14 @@ async function boot() {
       if (!preset) {
         scene.setWorldPose([0, 0, -1.55], 1.0);
       } else {
-        // Bring region centroid cleanly to comfortable ~1.15 m in front of eye height
+        // Bring region centroid (including active Spread offset if a system is selected)
+        // cleanly to comfortable ~1.15 m in front of eye height.
         const s = 1.35;
-        scene.setWorldPose(
-          [-preset.centroid[0] * s, 1.38 - preset.centroid[1] * s, -1.25 - preset.centroid[2] * s],
-          s
-        );
+        const off = scene.getActiveSpreadOffset();
+        const cx = preset.centroid[0] + off[0];
+        const cy = preset.centroid[1] + off[1];
+        const cz = preset.centroid[2] + off[2];
+        scene.setWorldPose([-cx * s, 1.38 - cy * s, -1.25 - cz * s], s);
       }
       syncVrSelectionLabel();
       panelRig.markDirty("info");

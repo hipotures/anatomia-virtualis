@@ -466,6 +466,7 @@ export class AtlasUI {
     if (!detail) {
       body.innerHTML = `
         <p class="av-subtitle">Click any structure on the 3D model or search above to inspect its TA2 nomenclature, anatomical hierarchy, and dissection actions.</p>
+        <div class="av-subtitle av-mono">Drag: Orbit · Right/Shift+Drag or ←/→: Pan · Wheel: Zoom · Dbl-click: Focus</div>
         <div class="av-btn-row">
           <button type="button" class="tm-btn tm-btn--sm" id="btn-reset-empty">Reset View &amp; Visibility</button>
         </div>

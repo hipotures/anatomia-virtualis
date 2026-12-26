@@ -228,7 +228,8 @@ export class TheatrumAnatomicum {
       }
     }
 
-    // Back solid outer apron behind top tier (matching horseshoe wings)
+    // Back solid outer apron behind top tier + solid oak end-cap cheek walls closing
+    // the front open ends (+/- frontGapRad) of the horseshoe gallery wings.
     const outerTierR = innerR + tierCount * tierDepth;
     for (const w of wings) {
       const outerWallDeck = this._trackGeo(
@@ -238,6 +239,18 @@ export class TheatrumAnatomicum {
       const outerDeckMesh = new THREE.Mesh(outerWallDeck, matWoodTrim);
       outerDeckMesh.position.y = tierCount * tierRise;
       this.group.add(outerDeckMesh);
+    }
+
+    const cheekDepth = tierCount * tierDepth + 0.06;
+    const cheekMidR = innerR + cheekDepth * 0.5;
+    const cheekH = tierCount * tierRise + 0.86;
+    const cheekGeo = this._trackGeo(new THREE.BoxGeometry(0.14, cheekH, cheekDepth));
+    for (const sign of [-1, 1]) {
+      const theta = sign * frontGapRad;
+      const cheek = new THREE.Mesh(cheekGeo, matWoodTrim);
+      cheek.position.set(Math.sin(theta) * cheekMidR, cheekH * 0.5, Math.cos(theta) * cheekMidR);
+      cheek.rotation.y = theta;
+      this.group.add(cheek);
     }
 
     // 4. Twin rear staircases flanking the central Archivum cabinet (at -Z)

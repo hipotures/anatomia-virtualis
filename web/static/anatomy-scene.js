@@ -109,6 +109,7 @@ export class AnatomyScene {
     this._fpsFrames = 0;
     this._fpsWindowStart = performance.now();
     this._lastFrameTime = performance.now();
+    this._keys = new Set();
 
     // Smooth animated dissection transition state
     this._dissectionAnim = null; // { startMs, durationMs, fromFactor, toFactor, activeMode, endMode }
@@ -351,6 +352,13 @@ export class AnatomyScene {
       }
     });
 
+    canvas.addEventListener("dblclick", (e) => {
+      const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+      if (hitId !== null) {
+        this.selectStructure(hitId, { focusCamera: true });
+      }
+    });
+
     canvas.addEventListener(
       "wheel",
       (e) => {
@@ -360,6 +368,17 @@ export class AnatomyScene {
       },
       { passive: false }
     );
+
+    window.addEventListener("keydown", (e) => {
+      if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+      this._keys.add(e.code);
+    });
+    window.addEventListener("keyup", (e) => {
+      this._keys.delete(e.code);
+    });
+    window.addEventListener("blur", () => {
+      this._keys.clear();
+    });
   }
 
   _applyDesktopCamera() {
@@ -405,8 +424,27 @@ export class AnatomyScene {
         }
       }
 
-      // Smooth damped desktop camera orbit
+      // Smooth damped desktop camera orbit & keyboard pan (WASD / Arrow keys)
       if (!self.sceneEl.is("vr-mode") && !self.state.passthroughActive) {
+        if (self._keys.size > 0) {
+          const panRate = Math.max(0.75, self.orbit.distance * 0.55) * dt;
+          const rightX = Math.cos(self.orbit.goalYaw);
+          const rightZ = -Math.sin(self.orbit.goalYaw);
+          if (self._keys.has("ArrowLeft") || self._keys.has("KeyA")) {
+            self.orbit.goalTarget.x -= panRate * rightX;
+            self.orbit.goalTarget.z -= panRate * rightZ;
+          }
+          if (self._keys.has("ArrowRight") || self._keys.has("KeyD")) {
+            self.orbit.goalTarget.x += panRate * rightX;
+            self.orbit.goalTarget.z += panRate * rightZ;
+          }
+          if (self._keys.has("ArrowUp") || self._keys.has("KeyW")) {
+            self.orbit.goalTarget.y += panRate * 0.7;
+          }
+          if (self._keys.has("ArrowDown") || self._keys.has("KeyS")) {
+            self.orbit.goalTarget.y = Math.max(0.05, self.orbit.goalTarget.y - panRate * 0.7);
+          }
+        }
         const k = 1 - Math.exp(-5.5 * dt);
         self.orbit.yaw += (self.orbit.goalYaw - self.orbit.yaw) * k;
         self.orbit.pitch += (self.orbit.goalPitch - self.orbit.pitch) * k;
@@ -1028,15 +1066,43 @@ float avNoise3(vec3 x) {
     this.orbit.goalDistance = Math.max(0.32, Math.min(2.2, diag * 2.6 + 0.25));
   }
 
+  getActiveSpreadOffset() {
+    if (this.state.mode !== "spread" || this.state.explodeFactor <= 0.001) {
+      return [0, 0, 0];
+    }
+    if (this.state.selectedId === null) {
+      return [0, 0, 0];
+    }
+    const s = this.structuresById.get(this.state.selectedId);
+    const rec = s ? this.systems.get(s.system_id) : null;
+    if (!rec) return [0, 0, 0];
+    return computeSystemSpreadOffset(
+      rec.def.spread_slot,
+      this.systemOrder.length,
+      this.state.explodeFactor
+    );
+  }
+
   focusRegion(preset) {
     if (!preset) {
       this.orbit.goalTarget.set(0, 0.88, 0);
       this.orbit.goalYaw = 0;
       this.orbit.goalPitch = 0.08;
-      this.orbit.goalDistance = 2.45;
+      this.orbit.goalDistance =
+        this.state.mode === "spread"
+          ? 2.45 + this.state.explodeFactor * 2.85
+          : this.state.mode === "radial"
+            ? 2.45 + this.state.explodeFactor * 2.05
+            : 2.45;
       return;
     }
-    this.orbit.goalTarget.set(preset.centroid[0], preset.centroid[1], preset.centroid[2]);
+    const spreadOff = this.getActiveSpreadOffset();
+    const liftY = this.state.mode === "radial" ? 0.68 * this.state.explodeFactor : 0;
+    this.orbit.goalTarget.set(
+      preset.centroid[0] + spreadOff[0],
+      preset.centroid[1] + spreadOff[1] + liftY,
+      preset.centroid[2] + spreadOff[2]
+    );
     const diag = Math.hypot(
       preset.bbox_max[0] - preset.bbox_min[0],
       preset.bbox_max[1] - preset.bbox_min[1],
@@ -1047,7 +1113,7 @@ float avNoise3(vec3 x) {
 
   applyDissectionState() {
     const totalSystems = this.systemOrder.length;
-    const radialLiftY = this.state.mode === "radial" ? 0.58 * this.state.explodeFactor : 0;
+    const radialLiftY = this.state.mode === "radial" ? 0.68 * this.state.explodeFactor : 0;
     for (const rec of this.systems.values()) {
       const batched = rec.batchedMesh;
       if (!batched) continue;
@@ -1103,7 +1169,7 @@ float avNoise3(vec3 x) {
       this.state.drilldownIds
     );
     if (this.state.mode === "radial") {
-      return [off[0], off[1] + 0.58 * this.state.explodeFactor, off[2]];
+      return [off[0], off[1] + 0.68 * this.state.explodeFactor, off[2]];
     }
     return off;
   }
