@@ -131,6 +131,9 @@ export class VrControllerManager {
   }
 
   showToast(message) {
+    // VR head-locked 3D toast sprite is strictly for active XR sessions;
+    // desktop uses its HTML HUD and never ticks VR expiry timers.
+    if (!this.inVr) return;
     const c = this.toastCanvas.getContext("2d");
     c.fillStyle = "#070b13";
     c.fillRect(0, 0, 512, 72);
