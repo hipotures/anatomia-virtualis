@@ -1,35 +1,120 @@
-// Pure framework-free VR logic for Meta Quest 3:
-// - Auto 72Hz (13.9 ms) rolling frame-budget quality controller
+// Pure framework-free VR & quality logic for Desktop and Meta Quest 3 WebXR:
+// - Decoupled Desktop vs VR/MR quality policies (prevents 60 Hz desktop DPR auto-degrade)
+// - Vsync-aware 72 Hz / 90 Hz rolling frame-budget hysteresis with anti-oscillation backoff
+// - Generational LOD queue coordinator (discards stale async shard loads & restores post-drilldown LOD)
 // - On-panel A-Z VR search keyboard state
 // - Touch Plus locomotion, snap-turn, 2-hand scale, 2-hand explosion, and shortcut cycling
 // - Curved 3-panel spatial cockpit layout math
 
 export const FRAME_BUDGET_72HZ_MS = 1000 / 72; // 13.888... ms
 
+export const DESKTOP_QUALITY_PROFILES = Object.freeze({
+  native: { id: "native", label: "Native", lod: null },
+  high: { id: "high", label: "High", lod: "lod0" },
+  balanced: { id: "balanced", label: "Balanced", lod: "lod1" },
+});
+
 export const QUALITY_PROFILES = Object.freeze({
-  auto: { id: "auto", label: "Auto 72Hz" },
-  high: { id: "high", label: "High", dpr: 1.25, lod: "lod0" },
-  balanced: { id: "balanced", label: "Balanced", dpr: 1.0, lod: "lod1" },
-  perf: { id: "perf", label: "Perf", dpr: 0.78, lod: "lod1" },
+  auto: { id: "auto", label: "Auto XR" },
+  high: { id: "high", label: "High", dpr: 1.25, lod: "lod0", foveation: 0.5, shaderQuality: 1 },
+  balanced: { id: "balanced", label: "Balanced", dpr: 1.0, lod: "lod1", foveation: 0.75, shaderQuality: 1 },
+  perf: { id: "perf", label: "Perf", dpr: 0.78, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
 });
 
 const AUTO_TIERS = [
-  { name: "perf-min", dpr: 0.72, lod: "lod1" },
-  { name: "perf", dpr: 0.85, lod: "lod1" },
-  { name: "balanced", dpr: 1.0, lod: "lod1" },
-  { name: "high", dpr: 1.15, lod: "lod0" },
+  { name: "perf-min", dpr: 0.72, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
+  { name: "perf", dpr: 0.85, lod: "lod1", foveation: 1.0, shaderQuality: 1 },
+  { name: "balanced", dpr: 1.0, lod: "lod1", foveation: 0.75, shaderQuality: 1 },
+  { name: "high", dpr: 1.15, lod: "lod0", foveation: 0.5, shaderQuality: 1 },
 ];
 
+function computePercentile(sorted, p) {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
+  return sorted[idx];
+}
+
 export class QualityController {
-  constructor(initialProfile = "auto") {
-    this.profile = initialProfile;
-    this.autoTierIndex = 2; // Start at balanced (DPR 1.0, LOD1) for steady 72Hz on Quest 3
+  constructor(initialProfile = "auto", options = {}) {
+    this.sessionMode = options.sessionMode || "vr"; // "desktop" | "vr" | "mr"
+    this.desktopProfile = options.desktopProfile || "native";
+    this.desktopUserLod = options.desktopUserLod || "lod1";
+    this.desktopDevicePixelRatio = Math.min(2.0, Math.max(0.5, options.devicePixelRatio || 1.0));
+
+    this.profile = QUALITY_PROFILES[initialProfile] ? initialProfile : "auto";
+    this.autoTierIndex = 2; // Start at balanced (LOD1, foveation 0.75) for steady 72Hz on Quest 3
+    this.targetRefreshHz = options.targetRefreshHz || 72;
+    this.refreshSource = options.refreshSource || "fallback-72hz";
+
     this.samples = [];
-    this.maxSamples = 45;
+    this.maxSamples = 60;
     this.overBudgetMs = 0;
     this.underBudgetMs = 0;
-    this.avgFrameMs = FRAME_BUDGET_72HZ_MS;
-    this.p90FrameMs = FRAME_BUDGET_72HZ_MS;
+    this.probeCooldownMs = 0;
+    this.probeActiveMs = 0;
+    this.lastProbeTier = -1;
+    this.startupSkipFrames = 0;
+
+    this.avgFrameMs = 1000 / this.targetRefreshHz;
+    this.p50FrameMs = this.avgFrameMs;
+    this.p90FrameMs = this.avgFrameMs;
+    this.p95FrameMs = this.avgFrameMs;
+    this.p99FrameMs = this.avgFrameMs;
+    this.longFrameCount = 0;
+    this.lateFrameRatio = 0;
+  }
+
+  get targetBudgetMs() {
+    return 1000 / Math.max(30, this.targetRefreshHz || 72);
+  }
+
+  resetWindow({ skipWarmupFrames = 0 } = {}) {
+    this.samples = [];
+    this.overBudgetMs = 0;
+    this.underBudgetMs = 0;
+    this.probeActiveMs = 0;
+    this.lateFrameRatio = 0;
+    this.startupSkipFrames = Math.max(0, skipWarmupFrames);
+  }
+
+  setSessionMode(mode, { refreshHz = null, userLod = null, devicePixelRatio = null } = {}) {
+    this.sessionMode = mode === "desktop" || mode === "mr" ? mode : "vr";
+    if (userLod === "lod0" || userLod === "lod1") {
+      this.desktopUserLod = userLod;
+    }
+    if (Number.isFinite(devicePixelRatio) && devicePixelRatio > 0) {
+      this.desktopDevicePixelRatio = Math.min(2.0, Math.max(0.5, devicePixelRatio));
+    }
+    if (this.sessionMode === "desktop") {
+      this.targetRefreshHz = Number.isFinite(refreshHz) && refreshHz >= 30 ? refreshHz : 60;
+      this.refreshSource = Number.isFinite(refreshHz) ? "display" : "desktop-default";
+    } else if (Number.isFinite(refreshHz) && refreshHz >= 45 && refreshHz <= 144) {
+      this.targetRefreshHz = refreshHz;
+      this.refreshSource = "xr-session";
+    } else {
+      this.targetRefreshHz = 72;
+      this.refreshSource = "fallback-72hz";
+    }
+    if (this.sessionMode !== "desktop" && this.profile === "auto") {
+      // XR sessions always enter safely at Balanced (LOD1) before probing upward.
+      this.autoTierIndex = 2;
+      this.probeCooldownMs = 0;
+    }
+    this.resetWindow({ skipWarmupFrames: 8 });
+    return this.currentSettings();
+  }
+
+  setDesktopProfile(profileId, { userLod = null, devicePixelRatio = null } = {}) {
+    if (DESKTOP_QUALITY_PROFILES[profileId]) {
+      this.desktopProfile = profileId;
+    }
+    if (userLod === "lod0" || userLod === "lod1") {
+      this.desktopUserLod = userLod;
+    }
+    if (Number.isFinite(devicePixelRatio) && devicePixelRatio > 0) {
+      this.desktopDevicePixelRatio = Math.min(2.0, Math.max(0.5, devicePixelRatio));
+    }
+    return this.currentSettings();
   }
 
   setProfile(profileId) {
@@ -37,6 +122,8 @@ export class QualityController {
     this.profile = profileId;
     this.overBudgetMs = 0;
     this.underBudgetMs = 0;
+    this.probeCooldownMs = 0;
+    this.probeActiveMs = 0;
     if (profileId === "auto") {
       this.autoTierIndex = 2;
     }
@@ -44,53 +131,149 @@ export class QualityController {
   }
 
   currentSettings() {
+    if (this.sessionMode === "desktop") {
+      const dp = DESKTOP_QUALITY_PROFILES[this.desktopProfile] || DESKTOP_QUALITY_PROFILES.native;
+      return {
+        sessionMode: "desktop",
+        profile: dp.id,
+        tier: dp.id,
+        dpr: this.desktopDevicePixelRatio,
+        lod: dp.lod || this.desktopUserLod,
+        foveation: 0,
+        shaderQuality: 1,
+        targetRefreshHz: this.targetRefreshHz,
+        refreshSource: this.refreshSource,
+      };
+    }
+
     if (this.profile === "auto") {
       const tier = AUTO_TIERS[this.autoTierIndex];
-      return { profile: "auto", tier: tier.name, dpr: tier.dpr, lod: tier.lod };
+      return {
+        sessionMode: this.sessionMode,
+        profile: "auto",
+        tier: tier.name,
+        dpr: tier.dpr,
+        lod: tier.lod,
+        foveation: tier.foveation,
+        shaderQuality: tier.shaderQuality,
+        targetRefreshHz: this.targetRefreshHz,
+        refreshSource: this.refreshSource,
+      };
     }
+
     const p = QUALITY_PROFILES[this.profile];
-    return { profile: p.id, tier: p.id, dpr: p.dpr, lod: p.lod };
+    return {
+      sessionMode: this.sessionMode,
+      profile: p.id,
+      tier: p.id,
+      dpr: p.dpr,
+      lod: p.lod,
+      foveation: p.foveation,
+      shaderQuality: p.shaderQuality,
+      targetRefreshHz: this.targetRefreshHz,
+      refreshSource: this.refreshSource,
+    };
   }
 
   /**
-   * Push one frame delta in ms. Returns `{ changed, settings }` when an Auto 72Hz step occurs.
+   * Push one raw frame interval in ms.
+   * - Always updates percentile telemetry (p50/p90/p95/p99) after optional warmup skip.
+   * - Never auto-downgrades quality in desktop mode (fixes 60 Hz monitor DPR degradation).
+   * - In XR `auto` mode, uses late-frame rate + vsync-safe upward probing with anti-oscillation backoff.
    */
-  recordFrame(dtMs) {
-    if (!Number.isFinite(dtMs) || dtMs <= 0 || dtMs > 250) {
+  recordFrame(dtMs, { inVr = null } = {}) {
+    if (!Number.isFinite(dtMs) || dtMs <= 0 || dtMs > 500) {
       return { changed: false, settings: this.currentSettings() };
     }
+
+    if (inVr === false && this.sessionMode !== "desktop") {
+      this.sessionMode = "desktop";
+    } else if (inVr === true && this.sessionMode === "desktop") {
+      this.sessionMode = "vr";
+    }
+
+    if (this.startupSkipFrames > 0) {
+      this.startupSkipFrames -= 1;
+      return { changed: false, settings: this.currentSettings() };
+    }
+
+    const budget = this.targetBudgetMs;
+    const lateThreshold = budget * 1.08;
+    if (dtMs > budget * 1.35) {
+      this.longFrameCount += 1;
+    }
+
     this.samples.push(dtMs);
     if (this.samples.length > this.maxSamples) {
       this.samples.shift();
     }
 
     let sum = 0;
-    for (const v of this.samples) sum += v;
+    let lateCount = 0;
+    for (const v of this.samples) {
+      sum += v;
+      if (v > lateThreshold) lateCount += 1;
+    }
     this.avgFrameMs = sum / this.samples.length;
+    this.lateFrameRatio = lateCount / this.samples.length;
 
     const sorted = [...this.samples].sort((a, b) => a - b);
-    this.p90FrameMs = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))];
+    this.p50FrameMs = computePercentile(sorted, 0.5);
+    this.p90FrameMs = computePercentile(sorted, 0.9);
+    this.p95FrameMs = computePercentile(sorted, 0.95);
+    this.p99FrameMs = computePercentile(sorted, 0.99);
+
+    // Desktop never auto-downgrades DPR or LOD based on 60 Hz display cadence.
+    if (this.sessionMode === "desktop") {
+      return { changed: false, settings: this.currentSettings() };
+    }
 
     if (this.profile !== "auto" || this.samples.length < 15) {
       return { changed: false, settings: this.currentSettings() };
     }
 
-    // Step down promptly if rolling frame time exceeds 14.5 ms for > 1.2 s
-    if (this.avgFrameMs > 14.5 || this.p90FrameMs > 16.5) {
+    if (this.probeCooldownMs > 0) {
+      this.probeCooldownMs = Math.max(0, this.probeCooldownMs - dtMs);
+    }
+    if (this.probeActiveMs > 0) {
+      this.probeActiveMs = Math.max(0, this.probeActiveMs - dtMs);
+    }
+
+    const isOverBudget =
+      this.avgFrameMs > budget * 1.045 ||
+      this.p90FrameMs > budget * 1.18 ||
+      this.lateFrameRatio > 0.25;
+
+    // Healthy steady-state at XR vsync (e.g., 13.89 ms at 72 Hz or 11.11 ms at 90 Hz)
+    // has ~0% late frames even though avgFrameMs ≈ budget; allow conservative upward probe.
+    const isCleanHeadroom =
+      this.lateFrameRatio <= 0.02 &&
+      this.avgFrameMs <= budget * 1.02 &&
+      this.p95FrameMs <= budget * 1.07;
+
+    if (isOverBudget) {
       this.overBudgetMs += dtMs;
       this.underBudgetMs = 0;
-      if (this.overBudgetMs >= 1200 && this.autoTierIndex > 0) {
+      const neededMs = this.probeActiveMs > 0 ? 550 : 1200;
+      if (this.overBudgetMs >= neededMs && this.autoTierIndex > 0) {
+        if (this.probeActiveMs > 0 && this.autoTierIndex === this.lastProbeTier) {
+          // Probing upward caused frame drops -> back off with anti-oscillation cooldown.
+          this.probeCooldownMs = 15000;
+          this.probeActiveMs = 0;
+        }
         this.autoTierIndex -= 1;
         this.overBudgetMs = 0;
         this.samples = [];
         return { changed: true, settings: this.currentSettings() };
       }
-    } else if (this.avgFrameMs < 10.5 && this.p90FrameMs < 12.0) {
-      // Step up conservatively with hysteresis (> 3.5 s comfortably under budget)
+    } else if (isCleanHeadroom && this.probeCooldownMs <= 0) {
       this.underBudgetMs += dtMs;
       this.overBudgetMs = 0;
-      if (this.underBudgetMs >= 3500 && this.autoTierIndex < AUTO_TIERS.length - 1) {
+      const neededMs = this.avgFrameMs < budget * 0.78 ? 3500 : 4500;
+      if (this.underBudgetMs >= neededMs && this.autoTierIndex < AUTO_TIERS.length - 1) {
         this.autoTierIndex += 1;
+        this.lastProbeTier = this.autoTierIndex;
+        this.probeActiveMs = 2500;
         this.underBudgetMs = 0;
         this.samples = [];
         return { changed: true, settings: this.currentSettings() };
@@ -101,6 +284,97 @@ export class QualityController {
     }
 
     return { changed: false, settings: this.currentSettings() };
+  }
+}
+
+/**
+ * Single generational LOD coordinator across desktop prefs, XR quality profiles,
+ * and temporary Focus Drill-down LOD0 boosts. Prevents race conditions where an
+ * older async shard decode overwrites a newer requested LOD.
+ */
+export class LodQueueCoordinator {
+  constructor(systemIds = []) {
+    this.systems = new Map();
+    this.baseLod = "lod1";
+    this.drilldownSystems = new Set();
+    this.generation = 0;
+    this.setSystems(systemIds);
+  }
+
+  setSystems(systemIds) {
+    const next = new Map();
+    for (const id of systemIds) {
+      const prev = this.systems.get(id);
+      next.set(id, prev || { desiredLod: this.baseLod, loadedLod: null, gen: 0, loading: false });
+    }
+    this.systems = next;
+  }
+
+  setBaseLod(lod) {
+    if (lod !== "lod0" && lod !== "lod1") return [];
+    this.baseLod = lod;
+    return this._recomputeAllDesired();
+  }
+
+  enterDrilldown(systemIds) {
+    this.drilldownSystems = new Set(systemIds);
+    return this._recomputeAllDesired();
+  }
+
+  exitDrilldown() {
+    this.drilldownSystems.clear();
+    return this._recomputeAllDesired();
+  }
+
+  _desiredFor(systemId) {
+    return this.drilldownSystems.has(systemId) ? "lod0" : this.baseLod;
+  }
+
+  _recomputeAllDesired() {
+    const work = [];
+    for (const [id, rec] of this.systems.entries()) {
+      const target = this._desiredFor(id);
+      if (rec.desiredLod !== target || rec.loadedLod !== target) {
+        rec.desiredLod = target;
+        if (rec.loadedLod !== target) {
+          this.generation += 1;
+          rec.gen = this.generation;
+          rec.loading = true;
+          work.push({ systemId: id, lod: target, gen: rec.gen });
+        }
+      }
+    }
+    return work;
+  }
+
+  /**
+   * Commit an async shard load only if its generation matches the latest request for `systemId`.
+   * Returns `true` if accepted, `false` if stale and must be discarded.
+   */
+  commitLoaded(systemId, lod, gen) {
+    const rec = this.systems.get(systemId);
+    if (!rec) return false;
+    if (rec.gen !== gen || rec.desiredLod !== lod) {
+      return false;
+    }
+    rec.loadedLod = lod;
+    rec.loading = false;
+    return true;
+  }
+
+  markFailed(systemId, gen) {
+    const rec = this.systems.get(systemId);
+    if (rec && rec.gen === gen) {
+      rec.loading = false;
+    }
+  }
+
+  snapshot() {
+    const out = {};
+    for (const [id, rec] of this.systems.entries()) {
+      out[id] = { desiredLod: rec.desiredLod, loadedLod: rec.loadedLod, loading: rec.loading };
+    }
+    return out;
   }
 }
 
@@ -213,9 +487,9 @@ export function computeTwoHandExplode(startFactor, startDist, currentDist, spanM
 
 /**
  * Compute observer-relative default positions & yaw angles for the 3-panel curved cockpit:
- * - `nav`: left wing (-38°, eye height)
- * - `ctrl`: lower center console (0°, angled gently up so central 1:1 anatomy stays unobstructed)
- * - `info`: right wing (+38°, eye height)
+ * - `nav`: left wing (-40°, eye height)
+ * - `ctrl`: lower angled console (0°, lowered below abdomen/pelvis sightline)
+ * - `info`: right wing (+40°, eye height)
  */
 export function computePanelArcLayout(headPos, headYawRad) {
   const fwdX = -Math.sin(headYawRad);
@@ -239,8 +513,8 @@ export function computePanelArcLayout(headPos, headYawRad) {
   };
 
   return {
-    nav: place(-38, 1.32, -0.04, 0),
-    ctrl: place(0, 1.05, -0.48, -0.42),
-    info: place(38, 1.32, -0.04, 0),
+    nav: place(-40, 1.36, -0.04, 0),
+    ctrl: place(0, 1.06, -0.58, -0.52),
+    info: place(40, 1.36, -0.04, 0),
   };
 }

@@ -17,7 +17,12 @@ import { PinQuizController } from "./quiz.js";
 import { RemoteSessionClient } from "./remote-sse.js";
 import { AtlasUI } from "./ui.js";
 import { VrControllerManager } from "./vr-controls.js";
-import { QualityController, VrKeyboardState, cycleVisualMode } from "./vr-logic.js";
+import {
+  LodQueueCoordinator,
+  QualityController,
+  VrKeyboardState,
+  cycleVisualMode,
+} from "./vr-logic.js";
 import { VrPanelRig } from "./vr-panels.js";
 import { ShardWorkerLoader } from "./worker-loader.js";
 
@@ -27,11 +32,17 @@ async function boot() {
     await new Promise((resolve) => sceneEl.addEventListener("loaded", resolve, { once: true }));
   }
 
+  let prefs = loadPrefs();
   const workerLoader = new ShardWorkerLoader();
-  const quality = new QualityController("auto");
+  const quality = new QualityController("auto", {
+    sessionMode: "desktop",
+    desktopProfile: "native",
+    desktopUserLod: prefs.lod,
+    devicePixelRatio: window.devicePixelRatio || 1,
+  });
+  const lodQueue = new LodQueueCoordinator([]);
   const vrKeyboard = new VrKeyboardState();
   const quiz = new PinQuizController();
-  let prefs = loadPrefs();
 
   let systemsMeta = [];
   let regionsMeta = [];
@@ -206,27 +217,90 @@ async function boot() {
     }
   );
 
-  async function upgradeSystemsToLod0(systemIds) {
-    for (const sysId of systemIds) {
-      const rec = scene.systems.get(sysId);
-      if (!rec || rec.loadedLod === "lod0") continue;
-      const sysMeta = systemsMeta.find((m) => m.id === sysId);
-      const shard = sysMeta?.shards?.lod0;
-      if (!shard) continue;
-      ui.setSystemLoadState(sysId, countsBySystem.get(sysId) ?? 0, "LOD0…");
+  async function runLodTasks(tasks, { showProgress = false } = {}) {
+    if (!tasks || tasks.length === 0) return;
+    const ordered = [...tasks].sort((a, b) => {
+      if (a.systemId === "skeletal") return -1;
+      if (b.systemId === "skeletal") return 1;
+      return a.systemId.localeCompare(b.systemId);
+    });
+    const t0 = performance.now();
+    let loaded = 0;
+    const total = ordered.length;
+    if (showProgress) {
+      ui.setLoadingStatus(`Decoding ${ordered[0].lod.toUpperCase()} shards in Web Worker (0/${total})…`);
+    }
+
+    for (const task of ordered) {
+      const { systemId, lod, gen } = task;
+      const sysMeta = systemsMeta.find((m) => m.id === systemId);
+      const shard = sysMeta?.shards?.[lod];
+      if (!shard) {
+        lodQueue.markFailed(systemId, gen);
+        continue;
+      }
+      ui.setSystemLoadState(systemId, countsBySystem.get(systemId) ?? 0, `${lod.toUpperCase()}…`);
       try {
-        const res = await workerLoader.loadShard(sysId, "lod0", shard.url);
-        scene.mountSystemShard(sysId, "lod0", res);
+        let res;
+        try {
+          res = await workerLoader.loadShard(systemId, lod, shard.url);
+        } catch (firstErr) {
+          // If server re-baked shards while tab stayed open, refresh /api/v1/systems once on 409.
+          if (String(firstErr?.message || "").includes("HTTP 409")) {
+            const fresh = await fetchSystems();
+            systemsMeta = fresh.systems || systemsMeta;
+            const freshShard = systemsMeta.find((m) => m.id === systemId)?.shards?.[lod];
+            if (!freshShard) throw firstErr;
+            res = await workerLoader.loadShard(systemId, lod, freshShard.url);
+          } else {
+            throw firstErr;
+          }
+        }
+        if (!lodQueue.commitLoaded(systemId, lod, gen)) {
+          // Newer LOD request superseded this async load; discard cleanly.
+          continue;
+        }
+        const tMount = performance.now();
+        scene.mountSystemShard(systemId, lod, res);
+        const mountMs = performance.now() - tMount;
+        loaded += 1;
         ui.setSystemLoadState(
-          sysId,
-          countsBySystem.get(sysId) ?? 0,
-          `LOD0 ${res.decodeMs.toFixed(0)}ms`
+          systemId,
+          countsBySystem.get(systemId) ?? 0,
+          `${lod.toUpperCase()} ${res.decodeMs.toFixed(0)}+${mountMs.toFixed(0)}ms`
         );
+        if (showProgress) {
+          ui.setLoadingStatus(
+            loaded < total
+              ? `Decoding ${lod.toUpperCase()} shards in Web Worker (${loaded}/${total})…`
+              : ""
+          );
+        }
         panelRig?.markDirty("info");
       } catch (err) {
-        console.warn(`Non-blocking LOD0 upgrade failed for ${sysId}:`, err);
+        lodQueue.markFailed(systemId, gen);
+        console.warn(`Shard load failed for ${systemId} (${lod}):`, err);
+        ui.setSystemLoadState(systemId, countsBySystem.get(systemId) ?? 0, "ERR");
       }
     }
+
+    if (showProgress && loaded > 0) {
+      const totalMs = (performance.now() - t0).toFixed(0);
+      console.info(
+        `[Anatomia Virtualis] Loaded ${loaded}/${total} shards in ${totalMs} ms`
+      );
+    }
+  }
+
+  async function syncBaseLod(lod, { showProgress = false } = {}) {
+    activeLod = lod;
+    const tasks = lodQueue.setBaseLod(lod);
+    await runLodTasks(tasks, { showProgress });
+  }
+
+  async function upgradeSystemsToLod0(systemIds) {
+    const tasks = lodQueue.enterDrilldown(systemIds);
+    await runLodTasks(tasks, { showProgress: false });
   }
 
   function persistPrefs(patch) {
@@ -288,14 +362,10 @@ async function boot() {
         });
         activeArSession = session;
         await sceneEl.renderer.xr.setSession(session);
-        if (uiLayer) uiLayer.hidden = true;
-        vrControls?.onEnterVr();
-        syncVrSelectionLabel();
+        onXrSessionEntered("mr", session);
         session.addEventListener("end", () => {
           activeArSession = null;
-          scene.setPassthroughVisuals(false);
-          vrControls?.onExitVr();
-          if (uiLayer) uiLayer.hidden = false;
+          onXrSessionExited();
         });
       }
       vrControls?.showToast("MR Passthrough · 1:1 Scale");
@@ -325,6 +395,9 @@ async function boot() {
   function toggleDrilldown() {
     if (scene.state.drilldownRootId !== null) {
       scene.exitDrilldown({ inVr: Boolean(vrControls?.inVr) });
+      // Restore base LOD for any system temporarily boosted to LOD0 during drill-down.
+      const restoreTasks = lodQueue.exitDrilldown();
+      runLodTasks(restoreTasks, { showProgress: false });
       ui.renderInspector(currentDetail, scene.state);
       syncVrSelectionLabel();
       panelRig?.markDirty();
@@ -363,15 +436,59 @@ async function boot() {
 
   function applyQualitySettings(settings) {
     const renderer = sceneEl.renderer;
+    const isXr = settings.sessionMode === "vr" || settings.sessionMode === "mr";
+
+    scene.setShaderQuality(settings.shaderQuality ?? 1);
+
     if (renderer) {
-      const targetDpr = Math.min(window.devicePixelRatio || 1, settings.dpr);
-      renderer.setPixelRatio(targetDpr);
+      if (!isXr) {
+        // Desktop honors native DPR (capped at 2.0) and never degrades on 60 Hz monitors.
+        const desktopDpr = Math.min(2.0, Math.max(0.5, window.devicePixelRatio || 1));
+        renderer.setPixelRatio(desktopDpr);
+      } else if (typeof renderer.xr?.setFoveation === "function" && Number.isFinite(settings.foveation)) {
+        // Active XR sessions adapt via WebXR foveation + shader detail + LOD (never runtime setPixelRatio).
+        try {
+          renderer.xr.setFoveation(settings.foveation);
+        } catch (_err) {
+          // Ignore unsupported foveation on desktop WebXR emulators.
+        }
+      }
     }
-    if (settings.lod !== activeLod) {
-      activeLod = settings.lod;
-      loadAllShards(activeLod);
+
+    if (settings.lod && settings.lod !== activeLod) {
+      syncBaseLod(settings.lod, { showProgress: false });
     }
     panelRig?.markDirty();
+  }
+
+  function onXrSessionEntered(mode, session = null) {
+    if (uiLayer) uiLayer.hidden = true;
+    const xrSession = session || sceneEl.renderer?.xr?.getSession?.() || null;
+    const refreshHz = Number.isFinite(xrSession?.frameRate) ? xrSession.frameRate : null;
+    const nextSettings = quality.setSessionMode(mode, {
+      refreshHz,
+      userLod: prefs.lod,
+      devicePixelRatio: window.devicePixelRatio || 1,
+    });
+    scene.resetTelemetryWindow();
+    vrControls?.onEnterVr();
+    applyQualitySettings(nextSettings);
+    syncVrSelectionLabel();
+  }
+
+  function onXrSessionExited() {
+    scene.setPassthroughVisuals(false);
+    vrControls?.onExitVr();
+    if (uiLayer) uiLayer.hidden = false;
+    lodQueue.exitDrilldown();
+    const nextSettings = quality.setSessionMode("desktop", {
+      userLod: prefs.lod,
+      devicePixelRatio: window.devicePixelRatio || 1,
+    });
+    scene.resetTelemetryWindow();
+    applyQualitySettings(nextSettings);
+    ui.setLodState(prefs.lod);
+    scene.setEnvironment(prefs.environment);
   }
 
   const ui = new AtlasUI({
@@ -405,9 +522,12 @@ async function boot() {
       scene.setEnvironment(prefs.environment);
       ui.setEnvironmentState(prefs.environment);
       ui.setLodState(prefs.lod);
+      quality.setDesktopProfile("native", {
+        userLod: prefs.lod,
+        devicePixelRatio: window.devicePixelRatio || 1,
+      });
       if (prefs.lod !== activeLod) {
-        activeLod = prefs.lod;
-        loadAllShards(activeLod);
+        syncBaseLod(prefs.lod, { showProgress: true });
       }
       panelRig?.markDirty();
     },
@@ -439,9 +559,12 @@ async function boot() {
     onLodChange: (lod) => {
       ui.setLodState(lod);
       persistPrefs({ lod });
+      quality.setDesktopProfile("native", {
+        userLod: lod,
+        devicePixelRatio: window.devicePixelRatio || 1,
+      });
       if (lod === activeLod) return;
-      activeLod = lod;
-      loadAllShards(lod);
+      syncBaseLod(lod, { showProgress: true });
     },
     onSystemToggle: (systemId, visible) => {
       scene.setSystemVisible(systemId, visible);
@@ -549,7 +672,8 @@ async function boot() {
       panelRig?.markDirty("ctrl");
     },
     onFrameTick: (dtMs, dtSec) => {
-      const step = quality.recordFrame(dtMs);
+      const inVr = Boolean(vrControls?.inVr);
+      const step = quality.recordFrame(dtMs, { inVr });
       if (step.changed) {
         applyQualitySettings(step.settings);
       }
@@ -722,6 +846,7 @@ async function boot() {
     getQualityState: () => ({
       avgFrameMs: quality.avgFrameMs,
       p90FrameMs: quality.p90FrameMs,
+      p95FrameMs: quality.p95FrameMs,
       settings: quality.currentSettings(),
     }),
     getWorldScale: () => scene.getWorldScale(),
@@ -804,15 +929,12 @@ async function boot() {
 
   // Seamless Desktop <-> VR lifecycle
   sceneEl.addEventListener("enter-vr", () => {
-    if (uiLayer) uiLayer.hidden = true;
-    vrControls.onEnterVr();
-    syncVrSelectionLabel();
+    const mode = scene.state.passthroughActive || sceneEl.is("ar-mode") ? "mr" : "vr";
+    onXrSessionEntered(mode);
   });
 
   sceneEl.addEventListener("exit-vr", () => {
-    scene.setPassthroughVisuals(false);
-    vrControls.onExitVr();
-    if (uiLayer) uiLayer.hidden = false;
+    onXrSessionExited();
   });
 
   // Apply persisted browser preferences (`localStorage`) immediately on startup.
@@ -821,6 +943,7 @@ async function boot() {
   ui.setLodState(prefs.lod);
   scene.setEnvironment(prefs.environment);
   ui.setEnvironmentState(prefs.environment);
+  applyQualitySettings(quality.currentSettings());
 
   ui.setLoadingStatus("Loading catalog manifest…");
 
@@ -835,6 +958,7 @@ async function boot() {
 
   systemsMeta = systemsResp.systems || [];
   regionsMeta = systemsResp.regions || [];
+  lodQueue.setSystems(systemsMeta.map((s) => s.id));
 
   countsBySystem = new Map();
   for (const s of manifest.structures) {
@@ -853,6 +977,7 @@ async function boot() {
     build,
     quiz,
     remoteSse,
+    lodQueue,
     vr: { panelRig, vrControls, quality, vrKeyboard },
   };
 
@@ -863,52 +988,7 @@ async function boot() {
     remoteSse.connect(urlSession);
   }
 
-  async function loadAllShards(lod) {
-    const t0 = performance.now();
-    let loaded = 0;
-    const total = systemsMeta.length;
-    ui.setLoadingStatus(`Decoding ${lod.toUpperCase()} shards in Web Worker (0/${total})…`);
-
-    const ordered = [...systemsMeta].sort((a, b) => {
-      if (a.id === "skeletal") return -1;
-      if (b.id === "skeletal") return 1;
-      return a.id.localeCompare(b.id);
-    });
-
-    for (const sys of ordered) {
-      const shard = sys.shards?.[lod];
-      if (!shard) continue;
-      if (lod !== activeLod) return;
-
-      ui.setSystemLoadState(sys.id, countsBySystem.get(sys.id) ?? 0, "loading…");
-      try {
-        const res = await workerLoader.loadShard(sys.id, lod, shard.url);
-        if (lod !== activeLod) return;
-        scene.mountSystemShard(sys.id, lod, res);
-        loaded += 1;
-        ui.setSystemLoadState(
-          sys.id,
-          countsBySystem.get(sys.id) ?? 0,
-          `${lod.toUpperCase()} ${res.decodeMs.toFixed(0)}ms`
-        );
-        ui.setLoadingStatus(
-          loaded < total
-            ? `Decoding ${lod.toUpperCase()} shards in Web Worker (${loaded}/${total})…`
-            : ""
-        );
-      } catch (err) {
-        console.error(`Failed loading shard ${sys.id} (${lod}):`, err);
-        ui.setSystemLoadState(sys.id, countsBySystem.get(sys.id) ?? 0, "ERR");
-      }
-    }
-
-    const totalMs = (performance.now() - t0).toFixed(0);
-    console.info(
-      `[Anatomia Virtualis] Loaded ${loaded}/${total} ${lod.toUpperCase()} shards in ${totalMs} ms`
-    );
-  }
-
-  await loadAllShards(activeLod);
+  await syncBaseLod(activeLod, { showProgress: true });
 }
 
 boot().catch((err) => {

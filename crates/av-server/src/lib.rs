@@ -27,6 +27,7 @@ use laravel::prelude::{Application, Router as LaravelRouter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use session::{RemoteCommand, SessionHub, normalize_session_code};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -47,9 +48,14 @@ pub struct AppState {
     pub baked_dir: PathBuf,
     pub catalog: Option<Arc<AtlasCatalog>>,
     pub manifest_json: Option<Bytes>,
+    pub shard_versions: Arc<HashMap<String, String>>,
     pub load_time_ms: f64,
     pub sessions: Arc<SessionHub>,
     pub heartbeat: Arc<HeartbeatTracker>,
+}
+
+fn short_shard_version(sha256: &str) -> String {
+    sha256.chars().take(12).collect()
 }
 
 impl AppState {
@@ -61,7 +67,18 @@ impl AppState {
         manifest: Option<AtlasManifest>,
     ) -> Result<Self> {
         let started = Instant::now();
+        let mut versions = HashMap::new();
         let (catalog, manifest_json) = if let Some(m) = manifest {
+            for sys in &m.systems {
+                for meta in sys.shards.values() {
+                    if !meta.sha256.is_empty() {
+                        versions.insert(
+                            meta.file.trim_start_matches('/').to_string(),
+                            short_shard_version(&meta.sha256),
+                        );
+                    }
+                }
+            }
             let bytes = Bytes::from(serde_json::to_vec(&m)?);
             let cat = Arc::new(AtlasCatalog::new(m));
             (Some(cat), Some(bytes))
@@ -73,6 +90,7 @@ impl AppState {
             baked_dir,
             catalog,
             manifest_json,
+            shard_versions: Arc::new(versions),
             load_time_ms: started.elapsed().as_secs_f64() * 1000.0,
             sessions: Arc::new(SessionHub::new()),
             heartbeat: Arc::new(HeartbeatTracker::from_env()),
@@ -114,7 +132,10 @@ pub async fn build_router(state: AppState) -> Result<Router> {
 
     let baked_service = Router::new()
         .fallback_service(ServeDir::new(baked_dir))
-        .layer(middleware::from_fn(baked_asset_cache_headers));
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            baked_asset_cache_headers,
+        ));
 
     let api = Router::new()
         .route_service("/", ServeFile::new(web_dir.join("index.html")))
@@ -149,11 +170,56 @@ pub async fn build_router(state: AppState) -> Result<Router> {
     Ok(application.into_router().merge(api))
 }
 
-async fn baked_asset_cache_headers(req: Request, next: Next) -> Response {
-    let is_glb = req.uri().path().ends_with(".glb");
+fn extract_query_param<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
+    let q = query?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+            && !v.is_empty()
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+async fn baked_asset_cache_headers(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let rel_path = req.uri().path().trim_start_matches('/').to_string();
+    let is_glb = rel_path.ends_with(".glb");
+    let requested_v = extract_query_param(req.uri().query(), "v").map(ToOwned::to_owned);
+
+    if is_glb
+        && let Some(req_v) = requested_v.as_deref()
+        && let Some(expected_v) = state.shard_versions.get(&rel_path)
+        && req_v != expected_v
+    {
+        let mut mismatch = (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "shard version mismatch; refresh /api/v1/systems",
+                "expected_version": expected_v,
+            })),
+        )
+            .into_response();
+        mismatch
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return mismatch;
+    }
+
     let mut resp = next.run(req).await;
     if resp.status().is_success() {
-        let value = if is_glb {
+        let value = if is_glb
+            && let Some(req_v) = requested_v.as_deref()
+            && state
+                .shard_versions
+                .get(&rel_path)
+                .is_some_and(|exp| exp == req_v)
+        {
             HeaderValue::from_static("public, max-age=31536000, immutable")
         } else {
             HeaderValue::from_static("public, max-age=60")
@@ -270,11 +336,20 @@ async fn get_systems(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
                     .ok()
                     .and_then(|v| v.as_str().map(ToOwned::to_owned))
                     .unwrap_or_else(|| format!("{lod:?}").to_ascii_lowercase());
+                let rel = meta.file.trim_start_matches('/');
+                let url = if meta.sha256.is_empty() {
+                    format!("/assets/baked/{rel}")
+                } else {
+                    format!(
+                        "/assets/baked/{rel}?v={}",
+                        short_shard_version(&meta.sha256)
+                    )
+                };
                 shards_with_urls.insert(
                     lod_key,
                     json!({
                         "file": meta.file,
-                        "url": format!("/assets/baked/{}", meta.file.trim_start_matches('/')),
+                        "url": url,
                         "byte_size": meta.byte_size,
                         "sha256": meta.sha256,
                         "triangle_count": meta.triangle_count,
@@ -644,7 +719,7 @@ mod tests {
         let sys_json = read_json(sys_resp).await;
         assert_eq!(
             sys_json["systems"][0]["shards"]["lod1"]["url"],
-            "/assets/baked/shards/skeletal_lod1.glb"
+            "/assets/baked/shards/skeletal_lod1.glb?v=000000000000"
         );
         assert_eq!(sys_json["regions"].as_array().unwrap().len(), 2);
 
@@ -695,11 +770,12 @@ mod tests {
             .unwrap();
         assert_eq!(not_found_resp.status(), StatusCode::NOT_FOUND);
 
-        // 4. Immutable Cache-Control on baked .glb shard
+        // 4. Versioned .glb gets immutable Cache-Control; unversioned revalidates; stale version gets 409
         let shard_resp = app
+            .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/assets/baked/shards/skeletal_lod1.glb")
+                    .uri("/assets/baked/shards/skeletal_lod1.glb?v=000000000000")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -716,6 +792,40 @@ mod tests {
                 .get(header::X_CONTENT_TYPE_OPTIONS)
                 .unwrap(),
             "nosniff"
+        );
+
+        let unversioned_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/baked/shards/skeletal_lod1.glb")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unversioned_resp.status(), StatusCode::OK);
+        assert_eq!(
+            unversioned_resp
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .unwrap(),
+            "public, max-age=60"
+        );
+
+        let stale_resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/baked/shards/skeletal_lod1.glb?v=deadbeef0000")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale_resp.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            stale_resp.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
         );
 
         let _ = std::fs::remove_dir_all(&tmp);

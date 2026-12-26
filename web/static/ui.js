@@ -344,10 +344,18 @@ export class AtlasUI {
 
     if (this.els.debugBackend) {
       const md = tel.multiDrawSupported ? "WEBGL_multi_draw ON" : "FALLBACK (no multi_draw)";
+      const buf = tel.bufferWidth ? `${tel.bufferWidth}×${tel.bufferHeight} @ ${tel.pixelRatio}×` : `${tel.pixelRatio}×`;
+      const cadence = tel.p95FrameMs ? `p50 ${tel.p50FrameMs} / p95 ${tel.p95FrameMs} / p99 ${tel.p99FrameMs} ms` : `${tel.frameMs} ms`;
+      const fov = tel.foveation !== null && tel.foveation !== undefined ? String(tel.foveation) : "n/a";
+      const pick = tel.pickMsP95 ? `<div class="av-debug-shard-row"><span>pick p95</span><span>${tel.pickMsP95.toFixed(2)} ms</span></div>` : "";
       const gpu = tel.gpuRenderer ? `<div class="av-debug-shard-row"><span>gpu</span><span>${escapeHtml(tel.gpuRenderer)}</span></div>` : "";
       this.els.debugBackend.innerHTML =
         `<div class="av-debug-shard-row"><span>renderer</span><span>${escapeHtml(tel.backend || "WebGL2")}</span></div>` +
         `<div class="av-debug-shard-row"><span>batching</span><span style="color:${tel.multiDrawSupported ? "#34d399" : "#fbbf24"}">${md}</span></div>` +
+        `<div class="av-debug-shard-row"><span>buffer</span><span>${escapeHtml(buf)}</span></div>` +
+        `<div class="av-debug-shard-row"><span>cadence</span><span>${escapeHtml(cadence)}</span></div>` +
+        `<div class="av-debug-shard-row"><span>foveation</span><span>${escapeHtml(fov)} · long:${tel.longFrameCount || 0}</span></div>` +
+        pick +
         gpu;
     }
   }

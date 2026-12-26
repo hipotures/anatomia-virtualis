@@ -49,17 +49,26 @@ export class VrControllerManager {
     this.oneHandGrab = null; // { hand, startHandPos, startRootPos }
     this.twoGripScale = null; // { startDist, startScale, pivotWorld, startRootPos }
     this.twoTrigExplode = null; // { startDist, startFactor }
+    this.pendingPick = null; // { hand, structureId, startDir }
+    this.activeHand = "right";
+    this.locomotionEnabled = true;
 
     this.raycaster = new THREE.Raycaster();
     this._tmpOrigin = new THREE.Vector3();
     this._tmpDir = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
     this._tmpHeadPos = new THREE.Vector3();
+    this._tmpHeadBefore = new THREE.Vector3();
+    this._tmpHeadAfter = new THREE.Vector3();
     this._tmpHeadEuler = new THREE.Euler(0, 0, 0, "YXZ");
     this._tmpHandL = new THREE.Vector3();
     this._tmpHandR = new THREE.Vector3();
     this._tmpMid = new THREE.Vector3();
     this._lastHoverHit = { left: null, right: null };
+    this._rayCache = {
+      left: { lastTime: 0, frameCount: 0, lastOrigin: new THREE.Vector3(), lastDir: new THREE.Vector3(0, 0, -1), pickerVersion: -1, anatHit: null },
+      right: { lastTime: 0, frameCount: 0, lastOrigin: new THREE.Vector3(), lastDir: new THREE.Vector3(0, 0, -1), pickerVersion: -1, anatHit: null },
+    };
 
     this._toastUntil = 0;
     this._initBeamsAndToast();
@@ -228,7 +237,25 @@ export class VrControllerManager {
     this.oneHandGrab = null;
     this.twoGripScale = null;
     this.twoTrigExplode = null;
+    this.pendingPick = null;
+    this._rayCache.left.anatHit = null;
+    this._rayCache.right.anatHit = null;
+    this.leftStick.x = 0;
+    this.leftStick.y = 0;
+    this.rightStick.x = 0;
+    this.rightStick.y = 0;
+    this.snapLatched = false;
+    this.leftGrip = false;
+    this.rightGrip = false;
+    this.leftTrigger = false;
+    this.rightTrigger = false;
+    this._toastUntil = 0;
 
+    // Reset XR locomotion/snap-turn rig so desktop camera is never offset after exiting VR.
+    this.rigEl.object3D.position.set(0, 0, 0);
+    this.rigEl.object3D.rotation.set(0, 0, 0);
+
+    this.panelRig.setLabelAllowed(false);
     this.panelRig.setVisible(false);
     this.beams.left.line.visible = false;
     this.beams.left.reticle.visible = false;
@@ -236,14 +263,16 @@ export class VrControllerManager {
     this.beams.right.reticle.visible = false;
     this.toastSprite.visible = false;
 
-    // Restore desktop origin pose
+    // Restore desktop origin pose & desktop orbit camera
     this.anatomyScene.setWorldPose([0, 0, 0], 1.0);
     this.anatomyScene.setTheatrumCenter(0, 0, 0);
+    this.anatomyScene._applyDesktopCamera();
   }
 
   _applyUiVisibility() {
     const showPanels = this.inVr && this.uiVisibility === "panels";
     const showBeams = this.inVr && this.uiVisibility !== "clean";
+    this.panelRig.setLabelAllowed(showBeams);
     this.panelRig.setVisible(showPanels);
     if (!showBeams) {
       this.beams.left.line.visible = false;
@@ -297,19 +326,73 @@ export class VrControllerManager {
     };
   }
 
-  _raycastAnatomy(hand) {
+  _raycastAnatomy(hand, maxDistance = Infinity) {
     if (!this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) return null;
     this.raycaster.set(this._tmpOrigin, this._tmpDir);
-    return this.anatomyScene.pickWithRay(this.raycaster);
+    return this.anatomyScene.pickWithRay(this.raycaster, { maxDistance });
+  }
+
+  /**
+   * Depth-compared raycast: checks both spatial panels and anatomy and returns
+   * whichever surface is physically closer to the controller. A panel positioned
+   * behind the body can never steal clicks aimed at foreground anatomy.
+   */
+  _raycastClosest(hand, { allowCache = false, nowMs = 0 } = {}) {
+    if (!this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) return null;
+    const panelHit = this._raycastPanel(hand);
+    const maxAnatDist = panelHit ? panelHit.distance : Infinity;
+
+    let anatHit = null;
+    if (allowCache) {
+      const cache = this._rayCache[hand];
+      const movedPos = cache.lastOrigin.distanceToSquared(this._tmpOrigin) > 1e-6;
+      const movedAng = cache.lastDir.dot(this._tmpDir) < 0.99996; // ~0.5 deg
+      const moved = movedPos || movedAng;
+      if (moved) {
+        this.activeHand = hand;
+      }
+      const isPrimary = hand === this.activeHand;
+      const versionChanged = cache.pickerVersion !== this.anatomyScene.picker.version;
+      cache.frameCount += 1;
+      const shouldRefresh =
+        versionChanged ||
+        (isPrimary ? moved || cache.frameCount % 2 === 0 : nowMs - cache.lastTime >= 66);
+
+      if (shouldRefresh) {
+        this.raycaster.set(this._tmpOrigin, this._tmpDir);
+        anatHit = this.anatomyScene.pickWithRay(this.raycaster, { maxDistance: maxAnatDist });
+        cache.lastTime = nowMs;
+        cache.lastOrigin.copy(this._tmpOrigin);
+        cache.lastDir.copy(this._tmpDir);
+        cache.pickerVersion = this.anatomyScene.picker.version;
+        cache.anatHit = anatHit;
+      } else {
+        anatHit = cache.anatHit && cache.anatHit.distance <= maxAnatDist ? cache.anatHit : null;
+      }
+    } else {
+      this.raycaster.set(this._tmpOrigin, this._tmpDir);
+      anatHit = this.anatomyScene.pickWithRay(this.raycaster, { maxDistance: maxAnatDist });
+    }
+
+    if (anatHit && (!panelHit || anatHit.distance < panelHit.distance)) {
+      return { kind: "anatomy", hit: anatHit };
+    }
+    if (panelHit) {
+      return { kind: "panel", hit: panelHit };
+    }
+    return null;
   }
 
   _onTriggerDown(hand) {
     if (!this.inVr) return;
+    this.activeHand = hand;
     if (hand === "left") this.leftTrigger = true;
     else this.rightTrigger = true;
 
-    const panelHit = this._raycastPanel(hand);
-    if (panelHit) {
+    const closest = this._raycastClosest(hand, { allowCache: false });
+    if (closest?.kind === "panel") {
+      this.pendingPick = null;
+      const panelHit = closest.hit;
       const w = panelHit.widget;
       if (w?.type === "drag_handle") {
         const offsetWorld = panelHit.panel.mesh.position.clone().sub(panelHit.point);
@@ -332,7 +415,9 @@ export class VrControllerManager {
     }
 
     // Both triggers held in open space (neither hand aiming at a panel) -> 2-hand explosion sculpting!
+    // Cancel any pending single-hand pick so starting 2-hand Explode never selects a structure.
     if (this.leftTrigger && this.rightTrigger && !this.draggingPanel && !this.draggingSlider) {
+      this.pendingPick = null;
       if (this._getHandPos("left", this._tmpHandL) && this._getHandPos("right", this._tmpHandR)) {
         this.twoTrigExplode = {
           startDist: this._tmpHandL.distanceTo(this._tmpHandR),
@@ -343,10 +428,15 @@ export class VrControllerManager {
       }
     }
 
-    // Single trigger in open space -> laser-pick anatomical structure
-    const hit = this._raycastAnatomy(hand);
-    if (hit) {
-      this.actions.onSelectStructure?.(hit.structureId);
+    // Defer single-hand anatomy selection to triggerup so 2-hand Explode can cancel cleanly.
+    if (closest?.kind === "anatomy" && this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
+      this.pendingPick = {
+        hand,
+        structureId: closest.hit.structureId,
+        startDir: this._tmpDir.clone(),
+      };
+    } else {
+      this.pendingPick = null;
     }
   }
 
@@ -362,8 +452,25 @@ export class VrControllerManager {
       this.draggingPanel.panel.dirty = true;
       this.draggingPanel = null;
     }
+
+    const wasTwoHandExplode = Boolean(this.twoTrigExplode);
     if (!this.leftTrigger || !this.rightTrigger) {
       this.twoTrigExplode = null;
+    }
+
+    // Commit deferred anatomy pick only if single-hand release stayed within 4° angular tolerance.
+    if (this.pendingPick?.hand === hand) {
+      const pending = this.pendingPick;
+      this.pendingPick = null;
+      if (!wasTwoHandExplode && this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
+        const cos4Deg = Math.cos((4 * Math.PI) / 180);
+        if (this._tmpDir.dot(pending.startDir) >= cos4Deg) {
+          const confirm = this._raycastClosest(hand, { allowCache: false });
+          const targetId =
+            confirm?.kind === "anatomy" ? confirm.hit.structureId : pending.structureId;
+          this.actions.onSelectStructure?.(targetId);
+        }
+      }
     }
   }
 
@@ -415,38 +522,49 @@ export class VrControllerManager {
       this.toastSprite.visible = false;
     }
 
-    // 1. Locomotion (Left Stick), Snap-Turn & Elevator (Right Stick)
+    // 1. Locomotion (Left Stick), Snap-Turn around head position & Elevator (Right Stick)
     this.camEl.object3D.getWorldQuaternion(this._tmpQuat);
     this._tmpHeadEuler.setFromQuaternion(this._tmpQuat, "YXZ");
-    const [dx, dz] = computeLocomotionDelta(
-      this.leftStick.x,
-      this.leftStick.y,
-      this._tmpHeadEuler.y,
-      dtSec
-    );
-    if (dx !== 0 || dz !== 0) {
-      this.rigEl.object3D.position.x += dx;
-      this.rigEl.object3D.position.z += dz;
-    }
-
-    const snap = computeSnapTurn(this.rightStick.x, this.snapLatched, 30);
-    this.snapLatched = snap.latched;
-    if (snap.deltaRad !== 0) {
-      this.rigEl.object3D.rotation.y += snap.deltaRad;
-    }
-
-    const dy = computeElevatorDelta(this.rightStick.y, dtSec);
-    if (dy !== 0) {
-      this.rigEl.object3D.position.y = Math.max(
-        -0.4,
-        Math.min(2.2, this.rigEl.object3D.position.y + dy)
+    if (this.locomotionEnabled) {
+      const [dx, dz] = computeLocomotionDelta(
+        this.leftStick.x,
+        this.leftStick.y,
+        this._tmpHeadEuler.y,
+        dtSec
       );
+      if (dx !== 0 || dz !== 0) {
+        this.rigEl.object3D.position.x += dx;
+        this.rigEl.object3D.position.z += dz;
+      }
+
+      const snap = computeSnapTurn(this.rightStick.x, this.snapLatched, 30);
+      this.snapLatched = snap.latched;
+      if (snap.deltaRad !== 0) {
+        // Preserve head world XZ during snap-turn (pivot around viewer instead of rig origin).
+        const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
+        camObj.getWorldPosition(this._tmpHeadBefore);
+        this.rigEl.object3D.rotation.y += snap.deltaRad;
+        this.rigEl.object3D.updateMatrixWorld(true);
+        camObj.getWorldPosition(this._tmpHeadAfter);
+        this.rigEl.object3D.position.x += this._tmpHeadBefore.x - this._tmpHeadAfter.x;
+        this.rigEl.object3D.position.z += this._tmpHeadBefore.z - this._tmpHeadAfter.z;
+      }
+
+      const dy = computeElevatorDelta(this.rightStick.y, dtSec);
+      if (dy !== 0) {
+        this.rigEl.object3D.position.y = Math.max(
+          -0.4,
+          Math.min(2.2, this.rigEl.object3D.position.y + dy)
+        );
+      }
     }
 
     // 2. 1-hand grab, 2-hand scaling, 2-hand explosion sculpting
     if (this.oneHandGrab && this._getHandPos("left", this._tmpHandL)) {
       const delta = this._tmpHandL.clone().sub(this.oneHandGrab.startHandPos);
       this.anatomyScene.rootGroup.position.copy(this.oneHandGrab.startRootPos).add(delta);
+      this.anatomyScene.rootGroup.updateMatrixWorld(true);
+      this.anatomyScene.refreshAxialClipPlane();
     }
 
     if (
@@ -522,8 +640,9 @@ export class VrControllerManager {
       this.anatomyScene.updateFreehandClipPose(this._tmpHandL, this._tmpQuat);
     }
 
-    // 4. Update both laser beams with exact termination at panel or anatomy hit
+    // 4. Update both laser beams with depth-compared termination & smart throttling
     const showBeams = this.uiVisibility !== "clean";
+    const nowMs = performance.now();
     let hoverWidgetId = null;
     for (const hand of ["left", "right"]) {
       const beam = this.beams[hand];
@@ -533,24 +652,22 @@ export class VrControllerManager {
         continue;
       }
 
-      const panelHit = this._raycastPanel(hand);
+      const closest = this._raycastClosest(hand, { allowCache: true, nowMs });
       let endPoint;
       let hitActive = false;
 
-      if (panelHit) {
-        endPoint = panelHit.point;
+      if (closest?.kind === "panel") {
+        endPoint = closest.hit.point;
         hitActive = true;
-        if (panelHit.widget) hoverWidgetId = panelHit.widget.id;
+        if (closest.hit.widget) hoverWidgetId = closest.hit.widget.id;
+        this._lastHoverHit[hand] = null;
+      } else if (closest?.kind === "anatomy") {
+        endPoint = closest.hit.point;
+        hitActive = true;
+        this._lastHoverHit[hand] = closest.hit.structureId;
       } else {
-        const anatHit = this._raycastAnatomy(hand);
-        if (anatHit) {
-          endPoint = anatHit.point;
-          hitActive = true;
-          this._lastHoverHit[hand] = anatHit.structureId;
-        } else {
-          endPoint = this._tmpOrigin.clone().addScaledVector(this._tmpDir, DEFAULT_RAY_LEN);
-          this._lastHoverHit[hand] = null;
-        }
+        endPoint = this._tmpOrigin.clone().addScaledVector(this._tmpDir, DEFAULT_RAY_LEN);
+        this._lastHoverHit[hand] = null;
       }
 
       beam.positions[0] = this._tmpOrigin.x;

@@ -278,6 +278,9 @@ export class VrPanelRig {
     this.labelSprite.visible = false;
     this.labelSprite.renderOrder = 15;
     this.parentObj.add(this.labelSprite);
+    this._labelAllowed = true;
+    this._lastLabelKey = null;
+    this._hasLabelTarget = false;
   }
 
   getMeshes() {
@@ -286,7 +289,19 @@ export class VrPanelRig {
 
   setVisible(visible) {
     this.group.visible = visible;
-    if (visible) this.markDirty();
+    if (!visible) {
+      this.labelSprite.visible = false;
+    } else {
+      if (this._labelAllowed && this._hasLabelTarget) {
+        this.labelSprite.visible = true;
+      }
+      this.markDirty();
+    }
+  }
+
+  setLabelAllowed(allowed) {
+    this._labelAllowed = Boolean(allowed);
+    this.labelSprite.visible = this._labelAllowed && this._hasLabelTarget;
   }
 
   markDirty(panelName = null) {
@@ -322,30 +337,37 @@ export class VrPanelRig {
 
   updateSelectionLabel(structure, worldOffset = [0, 0, 0], worldScale = 1, rootPos = [0, 0, 0]) {
     if (!structure) {
+      this._hasLabelTarget = false;
+      this._lastLabelKey = null;
       this.labelSprite.visible = false;
       return;
     }
-    const c = this.labelCanvas.getContext("2d");
-    c.fillStyle = "#070b13";
-    c.fillRect(0, 0, 512, 96);
-    c.strokeStyle = "#f59e0b";
-    c.lineWidth = 4;
-    c.strokeRect(2, 2, 508, 92);
-
     const name = this.model.formatName(structure);
-    c.font = `700 26px ${SANS}`;
-    drawText(c, clipText(c, name, 480), 18, 42, { size: 26, weight: 700, color: "#fef3c7" });
-    const sub = `${structure.name_la} · ${structure.ta2_code ? `TA2 ${structure.ta2_code}` : structure.system_id}`;
-    c.font = `500 18px ${MONO}`;
-    drawText(c, clipText(c, sub, 480), 18, 76, { size: 18, font: MONO, color: "#94a3b8" });
-    this.labelTex.needsUpdate = true;
+    const key = `${structure.id}|${this.model.getLang()}|${name}`;
+    if (key !== this._lastLabelKey) {
+      this._lastLabelKey = key;
+      const c = this.labelCanvas.getContext("2d");
+      c.fillStyle = "#070b13";
+      c.fillRect(0, 0, 512, 96);
+      c.strokeStyle = "#f59e0b";
+      c.lineWidth = 4;
+      c.strokeRect(2, 2, 508, 92);
 
+      c.font = `700 26px ${SANS}`;
+      drawText(c, clipText(c, name, 480), 18, 42, { size: 26, weight: 700, color: "#fef3c7" });
+      const sub = `${structure.name_la} · ${structure.ta2_code ? `TA2 ${structure.ta2_code}` : structure.system_id}`;
+      c.font = `500 18px ${MONO}`;
+      drawText(c, clipText(c, sub, 480), 18, 76, { size: 18, font: MONO, color: "#94a3b8" });
+      this.labelTex.needsUpdate = true;
+    }
+
+    this._hasLabelTarget = true;
     this.labelSprite.position.set(
       rootPos[0] + (structure.centroid[0] + worldOffset[0]) * worldScale,
       rootPos[1] + (structure.bbox_max[1] + worldOffset[1] + 0.06) * worldScale,
       rootPos[2] + (structure.centroid[2] + worldOffset[2]) * worldScale
     );
-    this.labelSprite.visible = true;
+    this.labelSprite.visible = this._labelAllowed;
   }
 
   redrawIfDirty() {
@@ -542,13 +564,19 @@ export class VrPanelRig {
     const tel = m.getTelemetry();
     const q = m.getQualityState();
 
-    // 72 Hz (13.9 ms) Frame Budget Bar
-    drawText(c, "72 HZ FRAME BUDGET (13.9 MS)", 20, 90, { size: 15, font: MONO, color: "#94a3b8" });
+    // Dynamic XR Frame Budget Bar (uses session refreshHz or explicit 72 Hz fallback)
+    const targetHz = q.settings.targetRefreshHz || 72;
+    const budgetMs = 1000 / targetHz;
+    drawText(c, `${targetHz} HZ BUDGET (${budgetMs.toFixed(1)} MS · ${q.settings.refreshSource || "72hz"})`, 20, 90, {
+      size: 14,
+      font: MONO,
+      color: "#94a3b8",
+    });
     drawText(c, `${q.avgFrameMs.toFixed(1)} ms (${tel.fps} FPS)`, p.pw - 20, 90, {
       size: 18,
       font: MONO,
       align: "right",
-      color: q.avgFrameMs <= FRAME_BUDGET_72HZ_MS ? "#34d399" : "#fbbf24",
+      color: q.avgFrameMs <= budgetMs ? "#34d399" : "#fbbf24",
     });
 
     const barX = 20;
@@ -559,20 +587,21 @@ export class VrPanelRig {
     c.fillRect(barX, barY, barW, barH);
     const ratio = Math.min(1, q.avgFrameMs / 20.0);
     c.fillStyle =
-      q.avgFrameMs <= 12.0 ? "#10b981" : q.avgFrameMs <= 14.5 ? "#f59e0b" : "#ef4444";
+      q.avgFrameMs <= budgetMs * 0.9 ? "#10b981" : q.avgFrameMs <= budgetMs * 1.05 ? "#f59e0b" : "#ef4444";
     c.fillRect(barX, barY, barW * ratio, barH);
-    // 13.9 ms marker line
-    const targetX = barX + barW * (FRAME_BUDGET_72HZ_MS / 20.0);
+    // Target budget marker line
+    const targetX = barX + barW * (budgetMs / 20.0);
     c.fillStyle = "#f8fafc";
     c.fillRect(targetX - 1, barY - 4, 3, barH + 8);
 
     // Compact telemetry grid
+    const fovText = tel.foveation !== null && tel.foveation !== undefined ? tel.foveation.toFixed(2) : "n/a";
     const stats = [
       `DC: ${tel.drawCalls}`,
       `TRIS: ${(tel.triangles / 1000).toFixed(0)}k`,
       `SCALE: ${m.getWorldScale().toFixed(2)}×`,
       `LOD: ${q.settings.lod.toUpperCase()}`,
-      `DPR: ${q.settings.dpr.toFixed(2)}`,
+      `FOV: ${fovText} · p95 ${(q.p95FrameMs || q.avgFrameMs).toFixed(1)}ms`,
       `MDRAW: ${tel.multiDrawSupported ? "ON" : "FALLBACK"}`,
     ];
     stats.forEach((txt, i) => {

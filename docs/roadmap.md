@@ -116,3 +116,51 @@ Follow a milestone-driven, measurement-first execution strategy. Every milestone
 
 ### Acceptance criteria
 - End-to-end automated tests for quiz generation/scoring and SSE command delivery; full physical Quest 3 acceptance pass completed across M3–M5.
+
+---
+
+## M6 — Rendering & WebXR Stabilization
+
+**Goal:** Synchronize the runtime frame loop with WebXR, decouple Desktop vs VR/MR quality policies, accelerate raycast picking, consolidate Theatrum draw calls, halve X-Ray geometry cost, and guarantee cache-safe shard URLs.
+
+### Deliverables
+- Single A-Frame `av-frame-driver` (`tick`/`tock`) replacing standalone `requestAnimationFrame`, with raw cadence telemetry (`p50`/`p95`/`p99`, long frames) and clean window resets on XR transitions.
+- Decoupled Desktop (`native` / `high` / `balanced`, zero 60 Hz auto-degrade) vs VR/MR (`auto` / `high` / `balanced` / `perf`, session refresh rate, foveation, `uShaderQuality`, vsync-aware upward probing with anti-oscillation backoff) + generational `LodQueueCoordinator`.
+- Two-level AABB `AnatomyPicker` (`web/static/picking.js`) + depth-compared VR panel vs anatomy raycasting, deferred `pendingPick` on `triggerup`, laser throttling, head-pivot snap-turn, full XR exit reset, and full-matrix axial clipping plane sync.
+- Static geometry merge by material in `theatrum.js` (`~92 -> ~15 DC`), radial contact shadow, single-pass FrontSide Fresnel X-Ray, and SHA-256 content-addressed shard URLs (`?v=<hash>`) with server-side `409 Conflict` mismatch protection.
+
+---
+
+## M7 — Tissue Material Pipeline, Clean Geometry & Surface Pin Anchors
+
+**Goal:** Recover all per-face Blender material assignments from `Startup.blend` into a zero-extra-draw-call GPU tissue pipeline with clean post-quantization geometry, 3 instant palettes, surface-hugging quiz pin anchors, and offline AO/curvature/PCA surface detail.
+
+### Deliverables
+- Raw contract v2 in `scripts/extract_z_anatomy.py` emitting per-triangle `u16` material slot indices in a binary `bufferView` + per-object slot names (keeping Python strictly a raw dumper).
+- Rust `av-core::tissue` (`TissueKind` 24 visual tissue classes), per-seam vertex splitting, boundary-preserving Meshopt simplification, `i64` post-quantization degenerate triangle removal, `_AV_TISSUE` (`u8x4`) Meshopt-compressed GPU attribute, and per-LOD surface `pin_anchors`.
+- `web/static/materials.js` shared `DataTexture` tissue shader supporting `Realistic`, `Educational Atlas`, and `System Colors` palettes at 8 anatomy draw calls plus high-contrast cyan Fresnel selection highlight.
+- Offline vertex AO, discrete mean curvature, and PCA longitudinal fiber basis staged cleanly with A/B switches.
+
+---
+
+## M8 — Interactive Dissection & Quiz Exam Hygiene
+
+**Goal:** Enable direct organ grabbing/inspection, layered peeling with Undo/Redo, regional local explosion, dynamic non-overlapping Spread, anatomical table poses, and spoiler-free exam mode.
+
+### Deliverables
+- Shared structure-ID dissection state (`dissection-history.js`) surviving LOD transitions with 100-step Undo/Redo, Peeling, and structure Locking.
+- Direct Organ Grab (`handToPart` world-space attachment onto `BatchedMesh` per-instance `Matrix4` overrides) with `Return Organ` / `Return All`.
+- Separate `dissection_layer` (preserving legacy `layer_depth` compatibility), Local Explode with guide lines, Gallery/Carousel dynamic Spread, and Standing / Supine / Prone poses anchored to the Theatrum dissection table.
+- Spoiler-free Quiz Exam Mode blocking hover tooltips, inspector names, and floating labels during active questions.
+
+---
+
+## M9 — Educational Atlas & Desktop Ergonomics
+
+**Goal:** Expand Polish TA2 coverage and structured educational cards (function, attachments, innervation, vascularization, verified citations), streamline desktop layout, add user preset export/import, section-anatomy prototyping, and L/R comparative views.
+
+---
+
+## M10 — Immersive Environments, Hand Tracking & Multi-User Sessions
+
+**Goal:** Deliver light-baked Theatrum / modern lab environments, wrist-docked VR controls and optional hand tracking, role-authorized / rate-limited Remote Instructor sessions, and separate dataset tracks (female anatomy, cardiac phases, CT/MRI registration).

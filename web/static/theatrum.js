@@ -17,6 +17,14 @@ export class TheatrumAnatomicum {
     this._textures = [];
     this._geometries = [];
     this._materials = [];
+    // Preserved anatomical dissection table anchor for M8 Supine/Prone posing even after static merge.
+    this.tableTopAnchor = {
+      position: [2.58, 0.85, -0.58],
+      yaw: -0.32,
+      width: 0.74,
+      length: 1.96,
+      normal: [0, 1, 0],
+    };
   }
 
   ensureBuilt() {
@@ -419,6 +427,155 @@ export class TheatrumAnatomicum {
     const warmBounce = new THREE.PointLight(0xffcb88, 0.9, 16, 1.4);
     warmBounce.position.set(0, 5.4, 0);
     this.group.add(warmBounce);
+
+    // 10. Consolidate all static geometry sharing a material into single merged meshes (~92 -> ~15 DC).
+    this._consolidateStaticGeometry();
+  }
+
+  /**
+   * Merge static meshes (and small static InstancedMeshes with <= 24 instances) that share
+   * an identical Three.js Material instance into one indexed BufferGeometry per material.
+   * Preserves exact world transforms, normals, UVs, and winding order while collapsing ~92 DC to ~15 DC.
+   */
+  _consolidateStaticGeometry() {
+    const THREE = this.THREE;
+    this.group.updateMatrixWorld(true);
+    const invRoot = this.group.matrixWorld.clone().invert();
+    const relMat = new THREE.Matrix4();
+    const instMat = new THREE.Matrix4();
+    const combinedMat = new THREE.Matrix4();
+
+    const buckets = new Map(); // Material -> Array<{ geo, matrix }>
+    const toRemove = [];
+
+    const pushGeo = (mat, geo, matrix) => {
+      let list = buckets.get(mat);
+      if (!list) {
+        list = [];
+        buckets.set(mat, list);
+      }
+      list.push({ geo, matrix: matrix.clone() });
+    };
+
+    this.group.traverse((obj) => {
+      if (obj === this.group) return;
+      if (obj.isInstancedMesh) {
+        if (obj.count <= 24 && !Array.isArray(obj.material)) {
+          relMat.multiplyMatrices(invRoot, obj.matrixWorld);
+          for (let i = 0; i < obj.count; i++) {
+            obj.getMatrixAt(i, instMat);
+            combinedMat.multiplyMatrices(relMat, instMat);
+            pushGeo(obj.material, obj.geometry, combinedMat);
+          }
+          toRemove.push(obj);
+        }
+        return;
+      }
+      if (obj.isMesh && !Array.isArray(obj.material) && obj.geometry) {
+        relMat.multiplyMatrices(invRoot, obj.matrixWorld);
+        pushGeo(obj.material, obj.geometry, relMat);
+        toRemove.push(obj);
+      }
+    });
+
+    // Only merge materials that appear >= 2 times (leaves singletons untouched? No, removing all
+    // and merging >=2 cleanly handles nested child groups like table/lectern/stool/cabinet).
+    const removableSet = new Set();
+    for (const [mat, entries] of buckets.entries()) {
+      if (entries.length < 2) continue;
+      const merged = this._mergeGeometryList(entries);
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(this._trackGeo(merged), mat);
+      mesh.name = `theatrum-merged-${mat.uuid.slice(0, 6)}`;
+      this.group.add(mesh);
+      removableSet.add(mat);
+    }
+
+    for (const obj of toRemove) {
+      if (removableSet.has(obj.material)) {
+        obj.parent?.remove(obj);
+      }
+    }
+  }
+
+  _mergeGeometryList(entries) {
+    const THREE = this.THREE;
+    let totalVerts = 0;
+    let totalIndices = 0;
+    let hasUv = true;
+    const prepared = [];
+
+    for (const { geo, matrix } of entries) {
+      const posAttr = geo.getAttribute("position");
+      if (!posAttr) continue;
+      const cloned = geo.clone();
+      cloned.applyMatrix4(matrix);
+      if (!cloned.getAttribute("normal")) {
+        cloned.computeVertexNormals();
+      }
+      if (!cloned.getAttribute("uv")) {
+        hasUv = false;
+      }
+      const vCount = cloned.getAttribute("position").count;
+      const idxAttr = cloned.getIndex();
+      const iCount = idxAttr ? idxAttr.count : vCount;
+      totalVerts += vCount;
+      totalIndices += iCount;
+      prepared.push({ geo: cloned, vCount, iCount });
+    }
+
+    if (totalVerts === 0 || totalIndices === 0) return null;
+
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const uvs = hasUv ? new Float32Array(totalVerts * 2) : null;
+    const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+
+    let vOff = 0;
+    let iOff = 0;
+    for (const { geo, vCount, iCount } of prepared) {
+      const p = geo.getAttribute("position");
+      const n = geo.getAttribute("normal");
+      const u = hasUv ? geo.getAttribute("uv") : null;
+      for (let i = 0; i < vCount; i++) {
+        const d3 = (vOff + i) * 3;
+        positions[d3] = p.getX(i);
+        positions[d3 + 1] = p.getY(i);
+        positions[d3 + 2] = p.getZ(i);
+        normals[d3] = n.getX(i);
+        normals[d3 + 1] = n.getY(i);
+        normals[d3 + 2] = n.getZ(i);
+        if (uvs && u) {
+          const d2 = (vOff + i) * 2;
+          uvs[d2] = u.getX(i);
+          uvs[d2 + 1] = u.getY(i);
+        }
+      }
+      const idxAttr = geo.getIndex();
+      if (idxAttr) {
+        for (let i = 0; i < iCount; i++) {
+          indices[iOff + i] = idxAttr.getX(i) + vOff;
+        }
+      } else {
+        for (let i = 0; i < vCount; i++) {
+          indices[iOff + i] = vOff + i;
+        }
+      }
+      vOff += vCount;
+      iOff += iCount;
+      geo.dispose();
+    }
+
+    const out = new THREE.BufferGeometry();
+    out.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    out.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    if (uvs) {
+      out.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    }
+    out.setIndex(new THREE.BufferAttribute(indices, 1));
+    out.computeBoundingBox();
+    out.computeBoundingSphere();
+    return out;
   }
 
   /**

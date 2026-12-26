@@ -10,6 +10,7 @@ import {
   computeSystemSpreadOffset,
   isStructureVisible,
 } from "./dissection.js";
+import { AnatomyPicker } from "./picking.js";
 import { TheatrumAnatomicum } from "./theatrum.js";
 
 const COLOR_WHITE = 0xffffff;
@@ -54,6 +55,7 @@ export class AnatomyScene {
     this.clipPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 100);
     this.clipHelper = null;
     this.studioGrid = null;
+    this.contactShadow = null;
     this.theatrum = null;
     this.pinMarker = null;
     this.pinnedStructureId = null;
@@ -89,6 +91,7 @@ export class AnatomyScene {
     };
 
     this.raycaster = new this.THREE.Raycaster();
+    this.picker = new AnatomyPicker(this.THREE);
     this.pointerNdc = new this.THREE.Vector2();
     this._tempMatrix = new this.THREE.Matrix4();
     this._lookMat = new this.THREE.Matrix4();
@@ -99,17 +102,33 @@ export class AnatomyScene {
     this.telemetry = {
       fps: 0,
       frameMs: 0,
+      p50FrameMs: 0,
+      p95FrameMs: 0,
+      p99FrameMs: 0,
+      longFrameCount: 0,
       drawCalls: 0,
       triangles: 0,
       backend: "WebGL2",
       multiDrawSupported: false,
       gpuRenderer: "",
+      pixelRatio: 1,
+      bufferWidth: 0,
+      bufferHeight: 0,
+      foveation: null,
+      shaderQuality: 1,
       scaleFactor: 1.0,
+      pickMsP95: 0,
     };
+    this._shaderQualityUniform = { value: 1.0 };
     this._fpsFrames = 0;
     this._fpsWindowStart = performance.now();
+    this._frameIntervals = [];
+    this._frameDriverBound = false;
     this._lastFrameTime = performance.now();
     this._keys = new Set();
+    this._tmpWorldMat = new this.THREE.Matrix4();
+    this._tmpInstMat = new this.THREE.Matrix4();
+    this._tmpVec3 = new this.THREE.Vector3();
 
     // Smooth animated dissection transition state
     this._dissectionAnim = null; // { startMs, durationMs, fromFactor, toFactor, activeMode, endMode }
@@ -175,8 +194,53 @@ export class AnatomyScene {
     this.studioGrid = grid;
     lights.add(grid);
 
+    // Subtle radial contact shadow under feet (grounds 1:1 standing figure in Studio & Theatrum;
+    // automatically hidden in MR passthrough, Explode/Spread, or when lifted off the floor).
+    const shCanvas = document.createElement("canvas");
+    shCanvas.width = 128;
+    shCanvas.height = 128;
+    const sCtx = shCanvas.getContext("2d");
+    const grad = sCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
+    grad.addColorStop(0, "rgba(0, 0, 0, 0.52)");
+    grad.addColorStop(0.55, "rgba(0, 0, 0, 0.22)");
+    grad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
+    sCtx.fillStyle = grad;
+    sCtx.fillRect(0, 0, 128, 128);
+    const shTex = new THREE.CanvasTexture(shCanvas);
+    const shGeo = new THREE.PlaneGeometry(0.92, 0.72);
+    shGeo.rotateX(-Math.PI / 2);
+    const shMesh = new THREE.Mesh(
+      shGeo,
+      new THREE.MeshBasicMaterial({
+        map: shTex,
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    shMesh.position.set(0, 0.002, 0);
+    shMesh.renderOrder = 1;
+    this.contactShadow = shMesh;
+    lights.add(shMesh);
+
     const worldEl = document.getElementById("world");
     worldEl.object3D.add(lights);
+  }
+
+  _syncContactShadow() {
+    if (!this.contactShadow) return;
+    const rp = this.rootGroup.position;
+    const sc = this.rootGroup.scale.x;
+    const show =
+      !this.state.passthroughActive &&
+      this.state.explodeFactor <= 0.02 &&
+      Math.abs(rp.y) < 0.05 &&
+      Math.abs(this.rootGroup.rotation.x) < 0.1 &&
+      Math.abs(this.rootGroup.rotation.z) < 0.1;
+    this.contactShadow.visible = show;
+    if (show) {
+      this.contactShadow.position.set(rp.x, 0.002, rp.z);
+      this.contactShadow.scale.setScalar(sc);
+    }
   }
 
   _setupClipHelper() {
@@ -402,75 +466,148 @@ export class AnatomyScene {
 
   _registerTickLoop() {
     const self = this;
+    const AFRAME = window.AFRAME;
+    const compName = "av-frame-driver";
 
-    const tick = () => {
-      const now = performance.now();
-      const dt = Math.min(0.1, (now - self._lastFrameTime) / 1000);
-      self._lastFrameTime = now;
+    if (AFRAME && !AFRAME.components[compName]) {
+      AFRAME.registerComponent(compName, {
+        tick(time, timeDelta) {
+          this.el._avSceneDriver?.onTick(time, timeDelta);
+        },
+        tock() {
+          this.el._avSceneDriver?.onTock();
+        },
+      });
+    }
 
-      // Step smooth animated dissection transition (ease-in-out cubic)
-      if (self._dissectionAnim) {
-        const anim = self._dissectionAnim;
-        const rawT = Math.min(1, (now - anim.startMs) / Math.max(1, anim.durationMs));
-        const eased =
-          rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-        const curFactor = anim.fromFactor + (anim.toFactor - anim.fromFactor) * eased;
-        self.state.mode = rawT >= 1 ? anim.endMode : anim.activeMode;
-        self.state.explodeFactor = rawT >= 1 ? anim.toFactor : curFactor;
-        self.applyDissectionState();
-        self.callbacks.onDissectionProgress?.(self.state.mode, self.state.explodeFactor);
-        if (rawT >= 1) {
-          self._dissectionAnim = null;
-        }
-      }
-
-      // Smooth damped desktop camera orbit & keyboard pan (WASD / Arrow keys)
-      if (!self.sceneEl.is("vr-mode") && !self.state.passthroughActive) {
-        if (self._keys.size > 0) {
-          const panRate = Math.max(0.75, self.orbit.distance * 0.55) * dt;
-          const rightX = Math.cos(self.orbit.goalYaw);
-          const rightZ = -Math.sin(self.orbit.goalYaw);
-          if (self._keys.has("ArrowLeft") || self._keys.has("KeyA")) {
-            self.orbit.goalTarget.x -= panRate * rightX;
-            self.orbit.goalTarget.z -= panRate * rightZ;
-          }
-          if (self._keys.has("ArrowRight") || self._keys.has("KeyD")) {
-            self.orbit.goalTarget.x += panRate * rightX;
-            self.orbit.goalTarget.z += panRate * rightZ;
-          }
-          if (self._keys.has("ArrowUp") || self._keys.has("KeyW")) {
-            self.orbit.goalTarget.y += panRate * 0.7;
-          }
-          if (self._keys.has("ArrowDown") || self._keys.has("KeyS")) {
-            self.orbit.goalTarget.y = Math.max(0.05, self.orbit.goalTarget.y - panRate * 0.7);
-          }
-        }
-        const k = 1 - Math.exp(-5.5 * dt);
-        self.orbit.yaw += (self.orbit.goalYaw - self.orbit.yaw) * k;
-        self.orbit.pitch += (self.orbit.goalPitch - self.orbit.pitch) * k;
-        self.orbit.distance += (self.orbit.goalDistance - self.orbit.distance) * k;
-        self.orbit.target.lerp(self.orbit.goalTarget, k);
-        self._applyDesktopCamera();
-      }
-
-      self.callbacks.onFrameTick?.(dt * 1000, dt);
-
-      self._fpsFrames += 1;
-      const elapsed = now - self._fpsWindowStart;
-      if (elapsed >= 450) {
-        const info = self.sceneEl.renderer?.info?.render;
-        self.telemetry.fps = Math.round((self._fpsFrames * 1000) / elapsed);
-        self.telemetry.frameMs = Number((elapsed / self._fpsFrames).toFixed(1));
-        self.telemetry.drawCalls = info ? info.calls : 0;
-        self.telemetry.triangles = info ? info.triangles : 0;
-        self._fpsFrames = 0;
-        self._fpsWindowStart = now;
-        self.callbacks.onTelemetry?.(self.telemetry);
-      }
-
-      requestAnimationFrame(tick);
+    this.sceneEl._avSceneDriver = {
+      onTick: (_time, timeDelta) => self._stepFrame(timeDelta),
+      onTock: () => self._capturePostRenderTelemetry(),
     };
-    requestAnimationFrame(tick);
+    if (!this._frameDriverBound) {
+      this._frameDriverBound = true;
+      this.sceneEl.setAttribute(compName, "");
+    }
+
+    window.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        self.resetTelemetryWindow();
+      }
+    });
+  }
+
+  resetTelemetryWindow() {
+    this._fpsFrames = 0;
+    this._fpsWindowStart = performance.now();
+    this._frameIntervals.length = 0;
+    this._lastFrameTime = performance.now();
+  }
+
+  setShaderQuality(level) {
+    const q = level >= 0.5 ? 1.0 : 0.0;
+    this._shaderQualityUniform.value = q;
+    this.telemetry.shaderQuality = q;
+  }
+
+  _stepFrame(aframeDeltaMs) {
+    const now = performance.now();
+    const rawDtMs =
+      Number.isFinite(aframeDeltaMs) && aframeDeltaMs > 0 && aframeDeltaMs < 500
+        ? aframeDeltaMs
+        : Math.max(0.1, now - this._lastFrameTime);
+    this._lastFrameTime = now;
+    // Clamp only physics/camera dt; preserve rawDtMs for honest cadence telemetry.
+    const dt = Math.min(0.1, rawDtMs / 1000);
+
+    // Step smooth animated dissection transition (ease-in-out cubic)
+    if (this._dissectionAnim) {
+      const anim = this._dissectionAnim;
+      const rawT = Math.min(1, (now - anim.startMs) / Math.max(1, anim.durationMs));
+      const eased =
+        rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      const curFactor = anim.fromFactor + (anim.toFactor - anim.fromFactor) * eased;
+      this.state.mode = rawT >= 1 ? anim.endMode : anim.activeMode;
+      this.state.explodeFactor = rawT >= 1 ? anim.toFactor : curFactor;
+      this.applyDissectionState();
+      this.callbacks.onDissectionProgress?.(this.state.mode, this.state.explodeFactor);
+      if (rawT >= 1) {
+        this._dissectionAnim = null;
+      }
+    }
+
+    // Smooth damped desktop camera orbit & keyboard pan (WASD / Arrow keys)
+    if (!this.sceneEl.is("vr-mode") && !this.state.passthroughActive) {
+      if (this._keys.size > 0) {
+        const panRate = Math.max(0.75, this.orbit.distance * 0.55) * dt;
+        const rightX = Math.cos(this.orbit.goalYaw);
+        const rightZ = -Math.sin(this.orbit.goalYaw);
+        if (this._keys.has("ArrowLeft") || this._keys.has("KeyA")) {
+          this.orbit.goalTarget.x -= panRate * rightX;
+          this.orbit.goalTarget.z -= panRate * rightZ;
+        }
+        if (this._keys.has("ArrowRight") || this._keys.has("KeyD")) {
+          this.orbit.goalTarget.x += panRate * rightX;
+          this.orbit.goalTarget.z += panRate * rightZ;
+        }
+        if (this._keys.has("ArrowUp") || this._keys.has("KeyW")) {
+          this.orbit.goalTarget.y += panRate * 0.7;
+        }
+        if (this._keys.has("ArrowDown") || this._keys.has("KeyS")) {
+          this.orbit.goalTarget.y = Math.max(0.05, this.orbit.goalTarget.y - panRate * 0.7);
+        }
+      }
+      const k = 1 - Math.exp(-5.5 * dt);
+      this.orbit.yaw += (this.orbit.goalYaw - this.orbit.yaw) * k;
+      this.orbit.pitch += (this.orbit.goalPitch - this.orbit.pitch) * k;
+      this.orbit.distance += (this.orbit.goalDistance - this.orbit.distance) * k;
+      this.orbit.target.lerp(this.orbit.goalTarget, k);
+      this._applyDesktopCamera();
+    }
+
+    if (rawDtMs < 500) {
+      this._frameIntervals.push(rawDtMs);
+      if (this._frameIntervals.length > 90) this._frameIntervals.shift();
+      if (rawDtMs > 25) this.telemetry.longFrameCount += 1;
+    }
+
+    this.callbacks.onFrameTick?.(rawDtMs, dt);
+  }
+
+  _capturePostRenderTelemetry() {
+    const now = performance.now();
+    this._fpsFrames += 1;
+    const elapsed = now - this._fpsWindowStart;
+    if (elapsed >= 450) {
+      const renderer = this.sceneEl.renderer;
+      const info = renderer?.info?.render;
+      this.telemetry.fps = Math.round((this._fpsFrames * 1000) / elapsed);
+      this.telemetry.frameMs = Number((elapsed / this._fpsFrames).toFixed(1));
+      if (this._frameIntervals.length > 0) {
+        const sorted = [...this._frameIntervals].sort((a, b) => a - b);
+        const pct = (p) =>
+          Number(sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))].toFixed(1));
+        this.telemetry.p50FrameMs = pct(0.5);
+        this.telemetry.p95FrameMs = pct(0.95);
+        this.telemetry.p99FrameMs = pct(0.99);
+      }
+      this.telemetry.drawCalls = info ? info.calls : 0;
+      this.telemetry.triangles = info ? info.triangles : 0;
+      if (renderer) {
+        this.telemetry.pixelRatio = Number((renderer.getPixelRatio?.() || 1).toFixed(2));
+        const sz = renderer.getDrawingBufferSize?.(new this.THREE.Vector2());
+        if (sz) {
+          this.telemetry.bufferWidth = sz.x;
+          this.telemetry.bufferHeight = sz.y;
+        }
+        if (typeof renderer.xr?.getFoveation === "function") {
+          const fov = renderer.xr.getFoveation();
+          this.telemetry.foveation = Number.isFinite(fov) ? Number(fov.toFixed(2)) : null;
+        }
+      }
+      this._fpsFrames = 0;
+      this._fpsWindowStart = now;
+      this.callbacks.onTelemetry?.(this.telemetry);
+    }
   }
 
   /**
@@ -512,9 +649,13 @@ export class AnatomyScene {
       this.rootGroup.remove(rec.batchedMesh);
       rec.batchedMesh.dispose();
       rec.batchedMesh = null;
+      for (const oldGeo of rec.partGeometries.values()) {
+        oldGeo.dispose();
+      }
       rec.partGeometries.clear();
       rec.partsByBatchIndex.clear();
       rec.batchIndexByStructureId.clear();
+      this.picker.removeSystem(systemId);
     }
 
     const baseColor = new THREE.Color(rec.def.default_color || "#cccccc");
@@ -547,16 +688,31 @@ export class AnatomyScene {
     }
 
     if (!rec.ghostMaterial) {
+      // Single-pass FrontSide Fresnel X-Ray: halves rendered triangles vs DoubleSide
+      // (2.51M vs 5.03M at LOD0) while giving crisp organ silhouettes.
       rec.ghostMaterial = new THREE.MeshStandardMaterial({
         color: baseColor,
-        roughness: 0.7,
+        roughness: 0.65,
         metalness: 0.0,
         transparent: true,
-        opacity: 0.13,
+        opacity: 0.18,
         depthWrite: false,
-        side: THREE.DoubleSide,
+        side: THREE.FrontSide,
         clippingPlanes: activeClips,
       });
+      rec.ghostMaterial.customProgramCacheKey = () => "av-xray-fresnel-v1";
+      rec.ghostMaterial.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <dithering_fragment>",
+          `#include <dithering_fragment>
+{
+  vec3 xrN = normalize(vNormal);
+  vec3 xrV = normalize(vViewPosition);
+  float xrF = pow(1.0 - clamp(abs(dot(xrN, xrV)), 0.0, 1.0), 2.1);
+  gl_FragColor.a = mix(0.055, 0.34, xrF);
+}`
+        );
+      };
     } else {
       rec.ghostMaterial.clippingPlanes = activeClips;
     }
@@ -606,6 +762,7 @@ export class AnatomyScene {
     rec.loadedLod = lod;
     this.rootGroup.add(batched);
 
+    this.picker.registerSystem(systemId, rec);
     this.applyDissectionState();
     this.applyVisibilityAndHighlights();
   }
@@ -689,8 +846,9 @@ export class AnatomyScene {
               ? 4
               : 5;
 
-    material.customProgramCacheKey = () => `av-anat-pbr-v1-${mode}`;
+    material.customProgramCacheKey = () => `av-anat-pbr-v2-${mode}`;
     material.onBeforeCompile = (shader) => {
+      shader.uniforms.uAvShaderQuality = this._shaderQualityUniform;
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
@@ -705,6 +863,7 @@ export class AnatomyScene {
         .replace(
           "#include <common>",
           `#include <common>
+uniform float uAvShaderQuality;
 varying vec3 vAvLocalPos;
 float avHash3(vec3 p) {
   p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -732,7 +891,7 @@ float avNoise3(vec3 x) {
   // Screen-space footprint (meters per pixel): smoothly mip-fades high-frequency
   // procedural detail as you zoom out so thin nerves, vessels, and muscles never shimmer.
   float avPxSize = length(fwidth(avP));
-  float avDetailFade = 1.0 - smoothstep(0.0014, 0.0065, avPxSize);
+  float avDetailFade = (1.0 - smoothstep(0.0014, 0.0065, avPxSize)) * uAvShaderQuality;
   vec3 avTint = vec3(1.0);
   if (avDetailFade > 0.001) {
     float avDetail = 0.0;
@@ -783,7 +942,7 @@ float avNoise3(vec3 x) {
           `#include <roughnessmap_fragment>
 {
   float avPxR = length(fwidth(vAvLocalPos));
-  float avRFade = 1.0 - smoothstep(0.0014, 0.0065, avPxR);
+  float avRFade = (1.0 - smoothstep(0.0014, 0.0065, avPxR)) * uAvShaderQuality;
   float avRVar = (avNoise3(vAvLocalPos * 90.0) - 0.5) * avRFade;
   // Geometric specular anti-aliasing: dampens sub-pixel normal shimmering on thin
   // nerves and capillaries at mid/far zoom while preserving full gloss up close.
@@ -853,6 +1012,7 @@ float avNoise3(vec3 x) {
     if (this.sceneEl.renderer) {
       this.sceneEl.renderer.setClearColor(bgHex, 1.0);
     }
+    this._syncContactShadow();
   }
 
   setTheatrumCenter(x, y, z) {
@@ -868,6 +1028,7 @@ float avNoise3(vec3 x) {
       this.sceneEl.removeAttribute("background");
       if (this.sceneEl.object3D) this.sceneEl.object3D.background = null;
       if (renderer) renderer.setClearColor(0x000000, 0.0);
+      this._syncContactShadow();
     } else {
       this.setEnvironment(this.state.environment);
     }
@@ -897,26 +1058,42 @@ float avNoise3(vec3 x) {
     }
 
     const cfg = computeClippingPlane(axis, pos, flip);
-    // Transform local body plane into rootGroup world space so clipping tracks scale/reposition.
-    const rp = this.rootGroup.position;
-    const sc = this.rootGroup.scale.x;
-    const wx = rp.x + cfg.center[0] * sc;
-    const wy = rp.y + cfg.center[1] * sc;
-    const wz = rp.z + cfg.center[2] * sc;
-    const worldConst = -(cfg.normal[0] * wx + cfg.normal[1] * wy + cfg.normal[2] * wz);
-    this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], worldConst);
+    // Transform local body plane into rootGroup world space using full matrix
+    // so clipping tracks position, uniform scale, and any future table/body rotation.
+    this.rootGroup.updateMatrixWorld(true);
+    const localNormal = new this.THREE.Vector3(cfg.normal[0], cfg.normal[1], cfg.normal[2]);
+    const localPoint = new this.THREE.Vector3(cfg.center[0], cfg.center[1], cfg.center[2]);
+    const localPlane = new this.THREE.Plane().setFromNormalAndCoplanarPoint(localNormal, localPoint);
+    this.clipPlane.copy(localPlane).applyMatrix4(this.rootGroup.matrixWorld);
 
     this._applyClipPlanesToMaterials(cfg.enabled);
 
     if (this.clipHelper) {
       this.clipHelper.visible = cfg.enabled;
       if (cfg.enabled) {
-        this.clipHelper.position.set(wx, wy, wz);
-        this.clipHelper.scale.setScalar(sc);
-        this.clipHelper.rotation.set(0, 0, 0);
-        if (axis === "x") this.clipHelper.rotation.y = Math.PI / 2;
-        else if (axis === "y") this.clipHelper.rotation.x = Math.PI / 2;
+        const worldPoint = localPoint.clone().applyMatrix4(this.rootGroup.matrixWorld);
+        const worldQuat = new this.THREE.Quaternion();
+        const worldScale = new this.THREE.Vector3();
+        this.rootGroup.matrixWorld.decompose(new this.THREE.Vector3(), worldQuat, worldScale);
+        this.clipHelper.position.copy(worldPoint);
+        this.clipHelper.scale.setScalar(worldScale.x);
+        this.clipHelper.quaternion.copy(worldQuat);
+        if (axis === "x") {
+          this.clipHelper.quaternion.multiply(
+            new this.THREE.Quaternion().setFromAxisAngle(new this.THREE.Vector3(0, 1, 0), Math.PI / 2)
+          );
+        } else if (axis === "y") {
+          this.clipHelper.quaternion.multiply(
+            new this.THREE.Quaternion().setFromAxisAngle(new this.THREE.Vector3(1, 0, 0), Math.PI / 2)
+          );
+        }
       }
+    }
+  }
+
+  refreshAxialClipPlane() {
+    if (this.state.clipAxis === "x" || this.state.clipAxis === "y" || this.state.clipAxis === "z") {
+      this.setClipping(this.state.clipAxis, this.state.clipPos, this.state.clipFlip);
     }
   }
 
@@ -1150,6 +1327,8 @@ float avNoise3(vec3 x) {
         batched.setMatrixAt(instanceId, this._tempMatrix);
       }
     }
+    this.picker.markDirty();
+    this._syncContactShadow();
     this._syncFocusOverlay();
     this._syncPinPosition();
   }
@@ -1166,6 +1345,30 @@ float avNoise3(vec3 x) {
   setWorldPose(pos, scale) {
     this.rootGroup.position.set(pos[0], pos[1], pos[2]);
     this.rootGroup.scale.setScalar(scale);
+    this.rootGroup.updateMatrixWorld(true);
+    this.refreshAxialClipPlane();
+    this._syncContactShadow();
+  }
+
+  /**
+   * Unified world-space transform matrix for any structure (`batch.matrixWorld * instanceMatrix`).
+   * Shared by picking, pins, labels, overlays, and camera framing.
+   */
+  getStructureWorldMatrix(structureId, outMatrix = new this.THREE.Matrix4()) {
+    const s = this.structuresById.get(structureId);
+    if (!s) return outMatrix.identity();
+    const rec = this.systems.get(s.system_id);
+    const batched = rec?.batchedMesh;
+    const instanceId = rec?.batchIndexByStructureId.get(structureId);
+    if (batched && instanceId !== undefined) {
+      batched.updateMatrixWorld(true);
+      batched.getMatrixAt(instanceId, this._tmpInstMat);
+      return outMatrix.multiplyMatrices(batched.matrixWorld, this._tmpInstMat);
+    }
+    const off = this.getStructureWorldOffset(structureId);
+    this.rootGroup.updateMatrixWorld(true);
+    this._tmpInstMat.makeTranslation(off[0], off[1], off[2]);
+    return outMatrix.multiplyMatrices(this.rootGroup.matrixWorld, this._tmpInstMat);
   }
 
   getStructureWorldOffset(structureId) {
@@ -1188,7 +1391,21 @@ float avNoise3(vec3 x) {
     return off;
   }
 
-  pickWithRay(raycaster) {
+  pickWithRay(raycaster, { maxDistance = Infinity } = {}) {
+    const clipPlane = this.state.clipAxis !== "off" ? this.clipPlane : null;
+    const res = this.picker.pick(raycaster.ray, this.rootGroup, this.systems, {
+      clipPlane,
+      maxDistance,
+    });
+    this.telemetry.pickMsP95 = this.picker.pickMsP95;
+    return res;
+  }
+
+  /**
+   * Reference Three.js `BatchedMesh.raycast` implementation retained for parity
+   * and speedup verification in `scripts/verify_m6.mjs`.
+   */
+  pickWithRayReference(raycaster, { maxDistance = Infinity } = {}) {
     const targets = [];
     for (const rec of this.systems.values()) {
       if (rec.batchedMesh && rec.batchedMesh.visible) {
@@ -1199,6 +1416,7 @@ float avNoise3(vec3 x) {
     const hits = raycaster.intersectObjects(targets, false);
     const clipActive = this.state.clipAxis !== "off";
     for (const hit of hits) {
+      if (hit.distance > maxDistance) break;
       if (clipActive && this.clipPlane.distanceToPoint(hit.point) < 0) continue;
       const sysId = hit.object?.userData?.systemId;
       const rec = this.systems.get(sysId);
@@ -1240,6 +1458,8 @@ float avNoise3(vec3 x) {
       }
     }
 
+    this.picker.markDirty();
+    this._syncContactShadow();
     this._syncFocusOverlay();
     this._syncPinPosition();
   }
@@ -1297,26 +1517,7 @@ float avNoise3(vec3 x) {
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     this.raycaster.setFromCamera(this.pointerNdc, camera);
-    const targets = [];
-    for (const rec of this.systems.values()) {
-      if (rec.batchedMesh && rec.batchedMesh.visible) {
-        targets.push(rec.batchedMesh);
-      }
-    }
-    if (targets.length === 0) return null;
-
-    const hits = this.raycaster.intersectObjects(targets, false);
-    const clipActive = this.state.clipAxis !== "off";
-    for (const hit of hits) {
-      if (clipActive && this.clipPlane.distanceToPoint(hit.point) < 0) {
-        continue; // Ignore parts sliced away by active clipping plane.
-      }
-      const sysId = hit.object?.userData?.systemId;
-      const rec = this.systems.get(sysId);
-      if (!rec || hit.batchId === undefined) continue;
-      const structId = rec.partsByBatchIndex.get(hit.batchId);
-      if (structId !== undefined) return structId;
-    }
-    return null;
+    const hit = this.pickWithRay(this.raycaster);
+    return hit ? hit.structureId : null;
   }
 }
