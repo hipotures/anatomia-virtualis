@@ -575,8 +575,8 @@ async function boot() {
       persistPrefs({ palette });
       panelRig?.markDirty("ctrl");
     },
-    onToggleFascia: () => {
-      const next = !scene.state.showFascia;
+    onToggleFascia: (explicitVal) => {
+      const next = typeof explicitVal === "boolean" ? explicitVal : !scene.state.showFascia;
       scene.setShowFascia(next);
       ui.setFasciaState(next);
       panelRig?.markDirty("nav");

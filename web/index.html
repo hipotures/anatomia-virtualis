@@ -51,10 +51,10 @@
         <section class="av-section">
           <div class="av-label-row">
             <label class="av-label" for="search-input" data-i18n="lblSearch">TA2 Search (LA / PL / EN)</label>
-            <div class="av-btn-row" title="Anatomical nomenclature language (Shortcut: L / VR thumbstick click)">
-              <button type="button" class="tm-btn tm-btn--sm" data-lang="la">LA</button>
-              <button type="button" class="tm-btn tm-btn--sm" data-lang="pl">PL</button>
-              <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-lang="en">EN</button>
+            <div class="tm-segmented tm-segmented--sm" role="group" aria-label="Anatomical nomenclature language" title="Anatomical nomenclature language (Shortcut: L / VR thumbstick click)">
+              <button type="button" class="tm-segmented__option" data-lang="la" aria-pressed="false">LA</button>
+              <button type="button" class="tm-segmented__option" data-lang="pl" aria-pressed="false">PL</button>
+              <button type="button" class="tm-segmented__option" data-lang="en" aria-pressed="true">EN</button>
             </div>
           </div>
           <div class="av-btn-row">
@@ -77,26 +77,22 @@
             <span class="av-label" data-i18n="lblDissection">Dissection Mode</span>
             <span id="explode-value" class="av-mono av-subtitle">0%</span>
           </div>
-          <div class="av-btn-row av-btn-row--fill">
-            <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-mode="assembled" data-i18n="modeAssembled">Assembled</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-mode="radial" data-i18n="modeExplode">Explode</button>
-            <button type="button" class="tm-btn tm-btn--sm" data-mode="spread" data-i18n="modeSpread">Spread</button>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Dissection mode">
+            <button type="button" class="tm-segmented__option" data-mode="assembled" aria-pressed="true" data-i18n="modeAssembled">Assembled</button>
+            <button type="button" class="tm-segmented__option" data-mode="radial" aria-pressed="false" data-i18n="modeExplode">Explode</button>
+            <button type="button" class="tm-segmented__option" data-mode="spread" aria-pressed="false" data-i18n="modeSpread">Spread</button>
           </div>
           <input id="explode-slider" class="av-range" type="range" min="0" max="100" value="0" aria-label="Explosion factor">
-          <div class="av-label-row">
-            <span class="av-label" data-i18n="lblGeometry">Geometry Detail</span>
-            <div class="av-btn-row">
-              <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-lod="lod1" data-i18n="lod1">LOD1 (Quest)</button>
-              <button type="button" class="tm-btn tm-btn--sm" data-lod="lod0" data-i18n="lod0">LOD0 (High)</button>
-            </div>
+          <span class="av-label" data-i18n="lblGeometry">Geometry Detail</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Geometry detail">
+            <button type="button" class="tm-segmented__option" data-lod="lod1" aria-pressed="true" data-i18n="lod1">LOD1 (Quest)</button>
+            <button type="button" class="tm-segmented__option" data-lod="lod0" aria-pressed="false" data-i18n="lod0">LOD0 (High)</button>
           </div>
-          <div class="av-label-row">
-            <span class="av-label" data-i18n="lblPalette">Tissue Palette</span>
-            <div class="av-btn-row">
-              <button type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-palette="realistic" data-i18n="palRealistic">Realistic</button>
-              <button type="button" class="tm-btn tm-btn--sm" data-palette="atlas" data-i18n="palAtlas">Atlas</button>
-              <button type="button" class="tm-btn tm-btn--sm" data-palette="system" data-i18n="palSystem">Systems</button>
-            </div>
+          <span class="av-label" data-i18n="lblPalette">Tissue Palette</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Tissue palette">
+            <button type="button" class="tm-segmented__option" data-palette="realistic" aria-pressed="true" data-i18n="palRealistic">Realistic</button>
+            <button type="button" class="tm-segmented__option" data-palette="atlas" aria-pressed="false" data-i18n="palAtlas">Atlas</button>
+            <button type="button" class="tm-segmented__option" data-palette="system" aria-pressed="false" data-i18n="palSystem">Systems</button>
           </div>
         </section>
 
@@ -104,7 +100,10 @@
         <section class="av-section">
           <div class="av-label-row">
             <span class="av-label" data-i18n="lblSystems">Anatomical Systems</span>
-            <button id="btn-toggle-fascia" type="button" class="tm-btn tm-btn--sm" data-i18n="btnFasciaOff" title="Toggle deep fascia envelopes wrapping muscles">Fascia: Off</button>
+            <label class="av-switch-label" title="Toggle deep fascia envelopes wrapping muscles">
+              <span data-i18n="lblFascia">Fascia</span>
+              <input id="toggle-fascia" type="checkbox" class="tm-switch" aria-label="Toggle deep fascia">
+            </label>
           </div>
           <div id="systems-list" class="av-systems-list"></div>
         </section>

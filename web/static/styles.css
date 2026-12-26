@@ -180,6 +180,25 @@ a-scene {
   flex: 1 1 0;
 }
 
+.av-segmented--fill {
+  width: 100%;
+}
+
+.av-segmented--fill > .tm-segmented__option {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.av-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: var(--tm-text-muted, #94a3b8);
+  cursor: pointer;
+  user-select: none;
+}
+
 .av-input {
   width: 100%;
   box-sizing: border-box;

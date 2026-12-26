@@ -33,7 +33,7 @@ export class AtlasUI {
       explodeValue: document.getElementById("explode-value"),
       lodButtons: document.querySelectorAll("[data-lod]"),
       paletteButtons: document.querySelectorAll("[data-palette]"),
-      btnToggleFascia: document.getElementById("btn-toggle-fascia"),
+      toggleFascia: document.getElementById("toggle-fascia"),
       systemsList: document.getElementById("systems-list"),
       regionsList: document.getElementById("regions-list"),
       clipButtons: document.querySelectorAll("[data-clip]"),
@@ -137,8 +137,8 @@ export class AtlasUI {
         this.handlers.onPaletteChange?.(btn.dataset.palette);
       });
     }
-    this.els.btnToggleFascia?.addEventListener("click", () => {
-      this.handlers.onToggleFascia?.();
+    this.els.toggleFascia?.addEventListener("change", () => {
+      this.handlers.onToggleFascia?.(this.els.toggleFascia.checked);
     });
     this.els.btnPrefsReset?.addEventListener("click", () => {
       this.handlers.onResetPrefs?.();
@@ -179,9 +179,7 @@ export class AtlasUI {
     for (const btn of this.els.modeButtons) {
       btn.addEventListener("click", () => {
         const mode = btn.dataset.mode;
-        for (const b of this.els.modeButtons) {
-          b.classList.toggle("tm-btn--primary", b === btn);
-        }
+        this._setGroupActive(this.els.modeButtons, (b) => b === btn);
         this.handlers.onDissectionModeClick?.(mode);
       });
     }
@@ -191,13 +189,11 @@ export class AtlasUI {
       this.els.explodeValue.textContent = `${pct}%`;
       let activeMode = "assembled";
       for (const b of this.els.modeButtons) {
-        if (b.classList.contains("tm-btn--primary")) activeMode = b.dataset.mode;
+        if (this._isOptionActive(b)) activeMode = b.dataset.mode;
       }
       if (pct > 0 && activeMode === "assembled") {
         activeMode = "radial";
-        for (const b of this.els.modeButtons) {
-          b.classList.toggle("tm-btn--primary", b.dataset.mode === "radial");
-        }
+        this._setGroupActive(this.els.modeButtons, (b) => b.dataset.mode === "radial");
       }
       this.handlers.onDissectionChange?.(activeMode, pct / 100);
     });
@@ -205,9 +201,7 @@ export class AtlasUI {
     for (const btn of this.els.lodButtons) {
       btn.addEventListener("click", () => {
         const lod = btn.dataset.lod;
-        for (const b of this.els.lodButtons) {
-          b.classList.toggle("tm-btn--primary", b === btn);
-        }
+        this.setLodState(lod);
         this.handlers.onLodChange?.(lod);
       });
     }
@@ -261,14 +255,28 @@ export class AtlasUI {
     return record.name_en || record.name_la;
   }
 
+  _isOptionActive(el) {
+    if (el.classList.contains("tm-segmented__option")) {
+      return el.getAttribute("aria-pressed") === "true";
+    }
+    return el.classList.contains("tm-btn--primary");
+  }
+
+  _setGroupActive(list, predicate) {
+    for (const b of list) {
+      const active = Boolean(predicate(b));
+      if (b.classList.contains("tm-segmented__option")) {
+        b.setAttribute("aria-pressed", String(active));
+      } else {
+        b.classList.toggle("tm-btn--primary", active);
+      }
+    }
+  }
+
   setAnatLang(lang) {
     this.lang = lang;
-    for (const b of this.els.langButtons) {
-      b.classList.toggle("tm-btn--primary", b.dataset.lang === lang);
-    }
-    for (const b of this.els.prefAnatButtons) {
-      b.classList.toggle("tm-btn--primary", b.dataset.prefAnat === lang);
-    }
+    this._setGroupActive(this.els.langButtons, (b) => b.dataset.lang === lang);
+    this._setGroupActive(this.els.prefAnatButtons, (b) => b.dataset.prefAnat === lang);
   }
 
   setUiLang(uiLang) {
@@ -282,7 +290,12 @@ export class AtlasUI {
 
   setLodState(lod) {
     for (const b of this.els.lodButtons) {
-      b.classList.toggle("tm-btn--primary", b.dataset.lod === lod);
+      const active = b.dataset.lod === lod;
+      if (b.classList.contains("tm-segmented__option")) {
+        b.setAttribute("aria-pressed", String(active));
+      } else {
+        b.classList.toggle("tm-btn--primary", active);
+      }
     }
     for (const b of this.els.prefLodButtons) {
       b.classList.toggle("tm-btn--primary", b.dataset.prefLod === lod);
@@ -291,15 +304,20 @@ export class AtlasUI {
 
   setPaletteState(palette) {
     for (const b of this.els.paletteButtons) {
-      b.classList.toggle("tm-btn--primary", b.dataset.palette === palette);
+      const active = b.dataset.palette === palette;
+      if (b.classList.contains("tm-segmented__option")) {
+        b.setAttribute("aria-pressed", String(active));
+      } else {
+        b.classList.toggle("tm-btn--primary", active);
+      }
     }
   }
 
   setFasciaState(show) {
     this._showFascia = Boolean(show);
-    if (!this.els.btnToggleFascia) return;
-    this.els.btnToggleFascia.classList.toggle("tm-btn--primary", this._showFascia);
-    this.els.btnToggleFascia.textContent = this.t(this._showFascia ? "btnFasciaOn" : "btnFasciaOff");
+    if (this.els.toggleFascia) {
+      this.els.toggleFascia.checked = this._showFascia;
+    }
   }
 
   applyUiTranslations() {
@@ -316,9 +334,6 @@ export class AtlasUI {
     if (this.els.btnTogglePanel) {
       const collapsed = this.els.controlPanel?.classList.contains("is-collapsed");
       this.els.btnTogglePanel.textContent = collapsed ? this.t("btnShow") : this.t("btnHide");
-    }
-    if (this.els.btnToggleFascia) {
-      this.els.btnToggleFascia.textContent = this.t(this._showFascia ? "btnFasciaOn" : "btnFasciaOff");
     }
     if (this.els.quizSystemSelect?.options?.[0]) {
       this.els.quizSystemSelect.options[0].textContent = this.t("quizAllSystems");
@@ -341,7 +356,12 @@ export class AtlasUI {
     if (this.els.explodeValue) this.els.explodeValue.textContent = `${pct}%`;
     if (mode) {
       for (const b of this.els.modeButtons) {
-        b.classList.toggle("tm-btn--primary", b.dataset.mode === mode);
+        const active = b.dataset.mode === mode;
+        if (b.classList.contains("tm-segmented__option")) {
+          b.setAttribute("aria-pressed", String(active));
+        } else {
+          b.classList.toggle("tm-btn--primary", active);
+        }
       }
     }
   }
