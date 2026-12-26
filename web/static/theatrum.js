@@ -165,14 +165,40 @@ export class TheatrumAnatomicum {
       railMesh.position.y = railY;
       this.group.add(railMesh);
 
-      const midRailGeo = this._trackGeo(
-        new THREE.TorusGeometry(railR, 0.02, 6, 48, arcLength)
+      // Sloped student writing ledge ("pulpit") along the gallery rail (0.78 m above deck)
+      const deskGeo = this._trackGeo(
+        new THREE.RingGeometry(r0 + 0.02, r0 + 0.24, 48, 1, Math.PI * 0.5 + aisleHalfRad, arcLength)
       );
-      midRailGeo.rotateX(Math.PI / 2);
-      midRailGeo.rotateY(Math.PI * 0.5 - aisleHalfRad);
-      const midRailMesh = new THREE.Mesh(midRailGeo, matWoodTrim);
-      midRailMesh.position.y = yDeck + 0.44;
-      this.group.add(midRailMesh);
+      deskGeo.rotateX(-Math.PI / 2);
+      const deskMesh = new THREE.Mesh(deskGeo, matWoodTrim);
+      deskMesh.position.y = yDeck + 0.78;
+      this.group.add(deskMesh);
+
+      // Continuous curved wooden lecture bench ("ława", real seat height 0.45 m above deck)
+      const benchGeo = this._trackGeo(
+        new THREE.RingGeometry(r0 + 0.28, r0 + 0.6, 48, 1, Math.PI * 0.5 + aisleHalfRad, arcLength)
+      );
+      benchGeo.rotateX(-Math.PI / 2);
+      const benchMesh = new THREE.Mesh(benchGeo, matWoodDark);
+      benchMesh.position.y = yDeck + 0.45;
+      this.group.add(benchMesh);
+
+      // Bench front support skirt (0.45 m tall)
+      const skirtGeo = this._trackGeo(
+        new THREE.CylinderGeometry(
+          r0 + 0.3,
+          r0 + 0.3,
+          0.44,
+          48,
+          1,
+          true,
+          arcStart,
+          arcLength
+        )
+      );
+      const skirtMesh = new THREE.Mesh(skirtGeo, matWoodTrim);
+      skirtMesh.position.y = yDeck + 0.22;
+      this.group.add(skirtMesh);
 
       // Collect vertical wooden baluster posts for single InstancedMesh
       const postCount = 26 + t * 5;
@@ -353,10 +379,225 @@ export class TheatrumAnatomicum {
     winPaneInst.instanceMatrix.needsUpdate = true;
     this.group.add(winFrameInst, winPaneInst);
 
-    // 8. Warm museum gallery accent light (only active while Theatrum is visible)
+    // 8. Real 1:1 human-scale anatomical furniture (dissection table, lectern, chairs, stool)
+    this._buildHumanScaleFurniture(matWoodDark, matWoodTrim, matMarble, matBrass);
+
+    // 9. Warm museum gallery accent light (only active while Theatrum is visible)
     const warmBounce = new THREE.PointLight(0xffcb88, 1.35, 16, 1.4);
     warmBounce.position.set(0, 5.4, 0);
     this.group.add(warmBounce);
+  }
+
+  /**
+   * Place exact metric 1:1 historical furniture around the central pit so the
+   * 1.71 m human body has unmistakable real-world scale cues on Desktop & VR:
+   * - Dissection table (0.85 m high, 1.96 m x 0.74 m) with marble slab & brass tray
+   * - Professor's lectern (1.12 m high) with open anatomical folio
+   * - 4 classical oak chairs (0.46 m seat, 0.92 m back) + 1 medical stool (0.62 m)
+   */
+  _buildHumanScaleFurniture(matWoodDark, matWoodTrim, matMarble, matBrass) {
+    const THREE = this.THREE;
+    const matParchment = this._trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe9dec8,
+        roughness: 0.85,
+        metalness: 0.0,
+      })
+    );
+    const matLeather = this._trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b1f14,
+        roughness: 0.65,
+        metalness: 0.05,
+      })
+    );
+
+    // A. Anatomical Dissection Table ("stół sekcyjny", 0.85 m waist height, right of pit)
+    const table = new THREE.Group();
+    table.position.set(1.88, 0, -0.42);
+    table.rotation.y = -0.26;
+
+    // Marble tabletop (1.96 m x 0.74 m x 0.055 m, top at y = 0.85 m)
+    const slab = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.74, 0.055, 1.96)),
+      matMarble
+    );
+    slab.position.y = 0.822;
+    table.add(slab);
+
+    // Oak apron frame beneath marble slab
+    const apron = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.66, 0.09, 1.84)),
+      matWoodTrim
+    );
+    apron.position.y = 0.75;
+    table.add(apron);
+
+    // Lower wooden stretcher shelf (y = 0.24 m)
+    const shelf = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.58, 0.03, 1.68)),
+      matWoodDark
+    );
+    shelf.position.y = 0.24;
+    table.add(shelf);
+
+    // 4 turned oak table legs (instanced)
+    const legGeo = this._trackGeo(new THREE.CylinderGeometry(0.032, 0.026, 0.78, 8));
+    const tableLegs = new THREE.InstancedMesh(legGeo, matWoodTrim, 4);
+    const m4 = new THREE.Matrix4();
+    [
+      [-0.29, 0.39, -0.84],
+      [0.29, 0.39, -0.84],
+      [-0.29, 0.39, 0.84],
+      [0.29, 0.39, 0.84],
+    ].forEach(([lx, ly, lz], i) => {
+      m4.makeTranslation(lx, ly, lz);
+      tableLegs.setMatrixAt(i, m4);
+    });
+    tableLegs.instanceMatrix.needsUpdate = true;
+    table.add(tableLegs);
+
+    // Brass surgical basin & instrument tray resting on the marble slab
+    const basin = new THREE.Mesh(
+      this._trackGeo(new THREE.CylinderGeometry(0.14, 0.1, 0.055, 20)),
+      matBrass
+    );
+    basin.position.set(0.05, 0.875, -0.62);
+    table.add(basin);
+
+    const tray = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.28, 0.018, 0.42)),
+      matBrass
+    );
+    tray.position.set(-0.04, 0.858, 0.54);
+    table.add(tray);
+
+    this.group.add(table);
+
+    // B. Professor's Lectern ("katedra wykładowcy", 1.12 m chest height, left of pit)
+    const lectern = new THREE.Group();
+    lectern.position.set(-1.68, 0, -0.78);
+    lectern.rotation.y = 0.44;
+
+    const lecBase = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.62, 0.08, 0.48)),
+      matWoodTrim
+    );
+    lecBase.position.y = 0.04;
+    lectern.add(lecBase);
+
+    const lecBody = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.5, 0.98, 0.38)),
+      matWoodDark
+    );
+    lecBody.position.y = 0.56;
+    lectern.add(lecBody);
+
+    const lecTop = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.68, 0.045, 0.5)),
+      matWoodTrim
+    );
+    lecTop.position.set(0, 1.09, 0.02);
+    lecTop.rotation.x = 0.24;
+    lectern.add(lecTop);
+
+    // Open vintage anatomical atlas resting on the angled lectern
+    const bookCover = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.46, 0.024, 0.32)),
+      matLeather
+    );
+    bookCover.position.set(0, 1.125, 0.02);
+    bookCover.rotation.x = 0.24;
+    lectern.add(bookCover);
+
+    const bookPages = new THREE.Mesh(
+      this._trackGeo(new THREE.BoxGeometry(0.42, 0.026, 0.29)),
+      matParchment
+    );
+    bookPages.position.set(0, 1.135, 0.022);
+    bookPages.rotation.x = 0.24;
+    lectern.add(bookPages);
+
+    this.group.add(lectern);
+
+    // C. Four Classical Academic Oak Chairs (seat 0.46 m, backrest 0.92 m) via InstancedMesh
+    const chairPlacements = [
+      { x: -2.05, z: -0.15, ry: 1.32 }, // beside lecturer's podium
+      { x: -2.02, z: 1.12, ry: 2.28 }, // front-left pit rim
+      { x: 2.02, z: 1.12, ry: -2.28 }, // front-right pit rim
+      { x: 1.72, z: -1.78, ry: -0.78 }, // rear-right near stairs
+    ];
+
+    const seatGeo = this._trackGeo(new THREE.BoxGeometry(0.44, 0.04, 0.44));
+    const backGeo = this._trackGeo(new THREE.BoxGeometry(0.42, 0.44, 0.036));
+    const cLegGeo = this._trackGeo(new THREE.CylinderGeometry(0.018, 0.015, 0.45, 6));
+
+    const seatsInst = new THREE.InstancedMesh(seatGeo, matWoodDark, chairPlacements.length);
+    const backsInst = new THREE.InstancedMesh(backGeo, matWoodTrim, chairPlacements.length);
+    const cLegsInst = new THREE.InstancedMesh(cLegGeo, matWoodTrim, chairPlacements.length * 4);
+
+    const p = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3(1, 1, 1);
+    const up = new THREE.Vector3(0, 1, 0);
+    const localOff = new THREE.Vector3();
+
+    chairPlacements.forEach((ch, idx) => {
+      q.setFromAxisAngle(up, ch.ry);
+
+      p.set(ch.x, 0.46, ch.z);
+      m4.compose(p, q, s);
+      seatsInst.setMatrixAt(idx, m4);
+
+      localOff.set(0, 0.7, -0.2).applyQuaternion(q);
+      p.set(ch.x + localOff.x, localOff.y, ch.z + localOff.z);
+      m4.compose(p, q, s);
+      backsInst.setMatrixAt(idx, m4);
+
+      const legCoords = [
+        [-0.18, 0.225, -0.18],
+        [0.18, 0.225, -0.18],
+        [-0.18, 0.225, 0.18],
+        [0.18, 0.225, 0.18],
+      ];
+      legCoords.forEach(([lx, ly, lz], li) => {
+        localOff.set(lx, ly, lz).applyQuaternion(q);
+        p.set(ch.x + localOff.x, localOff.y, ch.z + localOff.z);
+        m4.compose(p, q, s);
+        cLegsInst.setMatrixAt(idx * 4 + li, m4);
+      });
+    });
+    seatsInst.instanceMatrix.needsUpdate = true;
+    backsInst.instanceMatrix.needsUpdate = true;
+    cLegsInst.instanceMatrix.needsUpdate = true;
+    this.group.add(seatsInst, backsInst, cLegsInst);
+
+    // D. Tall wooden medical stool ("taboret", 0.62 m) next to the dissection table
+    const stool = new THREE.Group();
+    stool.position.set(1.22, 0, -0.88);
+    const stoolTop = new THREE.Mesh(
+      this._trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.036, 16)),
+      matWoodDark
+    );
+    stoolTop.position.y = 0.62;
+    stool.add(stoolTop);
+
+    const stoolStem = new THREE.Mesh(
+      this._trackGeo(new THREE.CylinderGeometry(0.028, 0.042, 0.6, 8)),
+      matWoodTrim
+    );
+    stoolStem.position.y = 0.3;
+    stool.add(stoolStem);
+
+    const stoolRing = new THREE.Mesh(
+      this._trackGeo(new THREE.TorusGeometry(0.15, 0.014, 6, 18)),
+      matBrass
+    );
+    stoolRing.rotation.x = Math.PI / 2;
+    stoolRing.position.y = 0.2;
+    stool.add(stoolRing);
+
+    this.group.add(stool);
   }
 
   setVisible(visible) {
