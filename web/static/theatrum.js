@@ -26,20 +26,30 @@ export class TheatrumAnatomicum {
     const THREE = this.THREE;
     const floorTex = this._makeStoneFloorTexture();
     const woodTex = this._makeWoodTexture();
+    const marbleTex = this._makeMarbleTexture();
     const plaqueTex = this._makeArchivumPlaqueTexture();
     const friezeTex = this._makeFriezeTexture();
 
     const matStone = this._trackMat(
       new THREE.MeshStandardMaterial({
         map: floorTex,
-        roughness: 0.78,
-        metalness: 0.05,
+        roughness: 0.82,
+        metalness: 0.04,
       })
     );
     const matMarble = this._trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xd9d2c5,
-        roughness: 0.42,
+        map: marbleTex,
+        color: 0x6c7076,
+        roughness: 0.64,
+        metalness: 0.05,
+      })
+    );
+    const matTableStone = this._trackMat(
+      new THREE.MeshStandardMaterial({
+        map: marbleTex,
+        color: 0x8a8d92,
+        roughness: 0.58,
         metalness: 0.06,
       })
     );
@@ -380,10 +390,10 @@ export class TheatrumAnatomicum {
     this.group.add(winFrameInst, winPaneInst);
 
     // 8. Real 1:1 human-scale anatomical furniture (dissection table, lectern, chairs, stool)
-    this._buildHumanScaleFurniture(matWoodDark, matWoodTrim, matMarble, matBrass);
+    this._buildHumanScaleFurniture(matWoodDark, matWoodTrim, matTableStone, matBrass);
 
     // 9. Warm museum gallery accent light (only active while Theatrum is visible)
-    const warmBounce = new THREE.PointLight(0xffcb88, 1.35, 16, 1.4);
+    const warmBounce = new THREE.PointLight(0xffcb88, 0.9, 16, 1.4);
     warmBounce.position.set(0, 5.4, 0);
     this.group.add(warmBounce);
   }
@@ -395,12 +405,12 @@ export class TheatrumAnatomicum {
    * - Professor's lectern (1.12 m high) with open anatomical folio
    * - 4 classical oak chairs (0.46 m seat, 0.92 m back) + 1 medical stool (0.62 m)
    */
-  _buildHumanScaleFurniture(matWoodDark, matWoodTrim, matMarble, matBrass) {
+  _buildHumanScaleFurniture(matWoodDark, matWoodTrim, matTableStone, matBrass) {
     const THREE = this.THREE;
     const matParchment = this._trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xe9dec8,
-        roughness: 0.85,
+        color: 0x9e927c,
+        roughness: 0.88,
         metalness: 0.0,
       })
     );
@@ -417,10 +427,10 @@ export class TheatrumAnatomicum {
     table.position.set(1.88, 0, -0.42);
     table.rotation.y = -0.26;
 
-    // Marble tabletop (1.96 m x 0.74 m x 0.055 m, top at y = 0.85 m)
+    // Honed gray stone tabletop (1.96 m x 0.74 m x 0.055 m, top at y = 0.85 m)
     const slab = new THREE.Mesh(
       this._trackGeo(new THREE.BoxGeometry(0.74, 0.055, 1.96)),
-      matMarble
+      matTableStone
     );
     slab.position.y = 0.822;
     table.add(slab);
@@ -646,6 +656,40 @@ export class TheatrumAnatomicum {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(4, 4);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return this._trackTex(tex);
+  }
+
+  _makeMarbleTexture() {
+    const THREE = this.THREE;
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#b8bcc2";
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle diagonal mineral veins (muted slate/limestone look, zero white glare)
+    for (let i = 0; i < 28; i++) {
+      ctx.strokeStyle = i % 2 === 0 ? "rgba(55, 60, 68, 0.14)" : "rgba(220, 224, 230, 0.12)";
+      ctx.lineWidth = 1.5 + (i % 4);
+      ctx.beginPath();
+      const startX = (i * 41) % 512;
+      ctx.moveTo(startX - 80, 0);
+      ctx.bezierCurveTo(
+        startX + 40,
+        170,
+        startX - 50,
+        340,
+        startX + 90,
+        512
+      );
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
     tex.colorSpace = THREE.SRGBColorSpace;
     return this._trackTex(tex);
   }
