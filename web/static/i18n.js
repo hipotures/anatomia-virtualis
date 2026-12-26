@@ -8,12 +8,14 @@ export const DEFAULT_PREFS = Object.freeze({
   anatLang: "en", // "la" | "pl" | "en" (anatomical nomenclature)
   environment: "studio", // "studio" | "theatrum"
   lod: "lod1", // "lod1" | "lod0"
+  palette: "realistic", // "realistic" | "atlas" | "system"
 });
 
 const VALID_UI_LANGS = new Set(["en", "pl"]);
 const VALID_ANAT_LANGS = new Set(["la", "pl", "en"]);
 const VALID_ENVS = new Set(["studio", "theatrum"]);
 const VALID_LODS = new Set(["lod1", "lod0"]);
+const VALID_PALETTES = new Set(["realistic", "atlas", "system"]);
 
 export const ANAT_LANG_CYCLE = ["la", "pl", "en"];
 
@@ -29,6 +31,7 @@ export function sanitizePrefs(raw) {
     anatLang: VALID_ANAT_LANGS.has(src.anatLang) ? src.anatLang : DEFAULT_PREFS.anatLang,
     environment: VALID_ENVS.has(src.environment) ? src.environment : DEFAULT_PREFS.environment,
     lod: VALID_LODS.has(src.lod) ? src.lod : DEFAULT_PREFS.lod,
+    palette: VALID_PALETTES.has(src.palette) ? src.palette : DEFAULT_PREFS.palette,
   };
 }
 
@@ -86,6 +89,10 @@ export const UI_STRINGS = {
     lblGeometry: "Geometry Detail",
     lod1: "LOD1 (Quest)",
     lod0: "LOD0 (High)",
+    lblPalette: "Tissue Palette",
+    palRealistic: "Realistic",
+    palAtlas: "Atlas",
+    palSystem: "Systems",
     lblSystems: "Anatomical Systems",
     lblRegions: "Regional Presets",
     lblClipping: "Clipping Plane",
@@ -159,6 +166,10 @@ export const UI_STRINGS = {
     lblGeometry: "Jakość siatki",
     lod1: "LOD1 (Quest)",
     lod0: "LOD0 (Wysoka)",
+    lblPalette: "Paleta tkanek",
+    palRealistic: "Realistyczna",
+    palAtlas: "Atlas",
+    palSystem: "Układy",
     lblSystems: "Układy anatomiczne",
     lblRegions: "Regiony ciała",
     lblClipping: "Płaszczyzna przekroju",

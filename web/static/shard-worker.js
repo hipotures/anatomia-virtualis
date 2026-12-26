@@ -17,7 +17,12 @@ self.onmessage = async (event) => {
     const decoded = await decodeShardGlb(buf);
     const transferables = [];
     for (const part of decoded.parts) {
-      transferables.push(part.positions.buffer, part.normals.buffer, part.indices.buffer);
+      transferables.push(
+        part.positions.buffer,
+        part.normals.buffer,
+        part.tissue.buffer,
+        part.indices.buffer
+      );
     }
 
     self.postMessage(

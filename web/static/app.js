@@ -13,6 +13,7 @@ import {
 } from "./api.js";
 import { AnatomyScene } from "./anatomy-scene.js";
 import { loadPrefs, nextAnatLang, resetPrefs, savePrefs } from "./i18n.js";
+import { cyclePaletteMode } from "./materials.js";
 import { PinQuizController } from "./quiz.js";
 import { RemoteSessionClient } from "./remote-sse.js";
 import { AtlasUI } from "./ui.js";
@@ -522,6 +523,8 @@ async function boot() {
       scene.setEnvironment(prefs.environment);
       ui.setEnvironmentState(prefs.environment);
       ui.setLodState(prefs.lod);
+      scene.setPaletteMode(prefs.palette);
+      ui.setPaletteState(prefs.palette);
       quality.setDesktopProfile("native", {
         userLod: prefs.lod,
         devicePixelRatio: window.devicePixelRatio || 1,
@@ -565,6 +568,12 @@ async function boot() {
       });
       if (lod === activeLod) return;
       syncBaseLod(lod, { showProgress: true });
+    },
+    onPaletteChange: (palette) => {
+      scene.setPaletteMode(palette);
+      ui.setPaletteState(palette);
+      persistPrefs({ palette });
+      panelRig?.markDirty("ctrl");
     },
     onSystemToggle: (systemId, visible) => {
       scene.setSystemVisible(systemId, visible);
@@ -819,6 +828,14 @@ async function boot() {
       scene.setVisualMode(next);
       panelRig.markDirty("ctrl");
     },
+    cyclePaletteMode: () => {
+      const next = cyclePaletteMode(scene.state.palette);
+      scene.setPaletteMode(next);
+      ui.setPaletteState(next);
+      persistPrefs({ palette: next });
+      panelRig.markDirty("ctrl");
+      vrControls?.showToast(`Palette: ${next}`);
+    },
     toggleTheatrum: () => {
       toggleTheatrum();
     },
@@ -941,6 +958,8 @@ async function boot() {
   ui.setUiLang(prefs.uiLang);
   ui.setAnatLang(prefs.anatLang);
   ui.setLodState(prefs.lod);
+  scene.setPaletteMode(prefs.palette);
+  ui.setPaletteState(prefs.palette);
   scene.setEnvironment(prefs.environment);
   ui.setEnvironmentState(prefs.environment);
   applyQualitySettings(quality.currentSettings());

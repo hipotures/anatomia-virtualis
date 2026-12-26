@@ -7,3 +7,4 @@ pub mod quiz;
 pub mod schema;
 pub mod search;
 pub mod terminology;
+pub mod tissue;

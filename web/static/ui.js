@@ -32,6 +32,7 @@ export class AtlasUI {
       explodeSlider: document.getElementById("explode-slider"),
       explodeValue: document.getElementById("explode-value"),
       lodButtons: document.querySelectorAll("[data-lod]"),
+      paletteButtons: document.querySelectorAll("[data-palette]"),
       systemsList: document.getElementById("systems-list"),
       regionsList: document.getElementById("regions-list"),
       clipButtons: document.querySelectorAll("[data-clip]"),
@@ -127,6 +128,12 @@ export class AtlasUI {
       btn.addEventListener("click", () => {
         this.setLodState(btn.dataset.prefLod);
         this.handlers.onLodChange?.(btn.dataset.prefLod);
+      });
+    }
+    for (const btn of this.els.paletteButtons) {
+      btn.addEventListener("click", () => {
+        this.setPaletteState(btn.dataset.palette);
+        this.handlers.onPaletteChange?.(btn.dataset.palette);
       });
     }
     this.els.btnPrefsReset?.addEventListener("click", () => {
@@ -275,6 +282,12 @@ export class AtlasUI {
     }
     for (const b of this.els.prefLodButtons) {
       b.classList.toggle("tm-btn--primary", b.dataset.prefLod === lod);
+    }
+  }
+
+  setPaletteState(palette) {
+    for (const b of this.els.paletteButtons) {
+      b.classList.toggle("tm-btn--primary", b.dataset.palette === palette);
     }
   }
 

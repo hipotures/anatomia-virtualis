@@ -5,8 +5,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Current wire and manifest contract version.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Current wire and manifest contract version (`2` adds `_AV_TISSUE`, `primary_tissue`,
+/// `dissection_layer`, `fiber_axis`, and per-LOD surface `pin_anchors` while remaining
+/// backwards-compatible for reading `v1` manifests via `#[serde(default)]`).
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// Minimum supported schema version accepted when reading manifests or raw dumps.
+pub const MIN_SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
 /// Compute a lowercase hex SHA-256 digest used for source/shard provenance checksums.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -43,6 +48,10 @@ pub struct RawObjectMeta {
     #[serde(default)]
     pub object_type: Option<String>,
     pub polygon_count: u32,
+    #[serde(default)]
+    pub material_slots: Vec<String>,
+    #[serde(default)]
+    pub used_material_slots: u32,
     pub bbox_min: [f32; 3],
     pub bbox_max: [f32; 3],
 }
@@ -145,6 +154,16 @@ pub struct AttributionRecord {
     pub notes: String,
 }
 
+/// Exact surface-hugging 3D quiz pin anchor precomputed on the final decoded LOD mesh.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinAnchor {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub view_dir: [f32; 3],
+    pub clearance: f32,
+    pub candidate_id: u8,
+}
+
 /// One logical anatomical structure aligned with a deterministic `BatchedMesh` slot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructureRecord {
@@ -167,6 +186,18 @@ pub struct StructureRecord {
     pub explode_global: [f32; 3],
     pub explode_local: [f32; 3],
     pub layer_depth: u8,
+    /// Separate dissection layer (`0..=6`, deep to superficial) independent from `layer_depth`.
+    #[serde(default)]
+    pub dissection_layer: u8,
+    /// Dominant `TissueKind` (`0..=24`) computed by surface area before LOD simplification.
+    #[serde(default)]
+    pub primary_tissue: u8,
+    /// Unit principal axis from PCA (approximation for muscle/elongated fiber orientation).
+    #[serde(default)]
+    pub fiber_axis: [f32; 3],
+    /// Up to 3 surface pin anchors per LOD (`lod0` / `lod1`) lying directly on final triangles.
+    #[serde(default)]
+    pub pin_anchors: BTreeMap<LodLevel, Vec<PinAnchor>>,
     pub license_tag: String,
     pub attribution_id: String,
 }
@@ -219,6 +250,23 @@ pub struct SystemBakeStats {
     pub lod1_triangles: u64,
     pub lod0_bytes: u64,
     pub lod1_bytes: u64,
+    #[serde(default)]
+    pub degenerate_removed_lod0: u64,
+    #[serde(default)]
+    pub degenerate_removed_lod1: u64,
+}
+
+/// Deterministic summary of tissue material classification and geometry cleanup during baking.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TissueBakeReport {
+    pub objects_with_material_slots: usize,
+    pub multi_slot_objects: usize,
+    pub multi_tissue_objects: usize,
+    pub unknown_material_triangles: u64,
+    pub total_classified_triangles: u64,
+    pub unknown_material_samples: BTreeMap<String, Vec<String>>,
+    pub degenerate_removed_lod0: u64,
+    pub degenerate_removed_lod1: u64,
 }
 
 /// Deterministic build report emitted by `av-bake` alongside `manifest.json`.
@@ -238,6 +286,8 @@ pub struct BakeReport {
     pub total_lod1_triangles: u64,
     pub total_lod0_bytes: u64,
     pub total_lod1_bytes: u64,
+    #[serde(default)]
+    pub tissue_report: TissueBakeReport,
 }
 
 #[cfg(test)]

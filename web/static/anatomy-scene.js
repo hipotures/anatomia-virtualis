@@ -10,12 +10,17 @@ import {
   computeSystemSpreadOffset,
   isStructureVisible,
 } from "./dissection.js";
+import {
+  createTissueBatchedMaterial,
+  createTissuePaletteTexture,
+  paletteModeIndex,
+} from "./materials.js";
 import { AnatomyPicker } from "./picking.js";
 import { TheatrumAnatomicum } from "./theatrum.js";
 
 const COLOR_WHITE = 0xffffff;
-const COLOR_HOVER = 0x5eead4; // Crisp retro-tech cyan/teal hover tint
-const COLOR_SELECT = 0xf59e0b; // High-contrast amber selection tint
+const COLOR_HOVER = 0x5eead4; // Crisp retro-tech teal hover sentinel
+const COLOR_SELECT = 0x22d3ee; // High-contrast cyan selection sentinel (triggers cyan Fresnel rim)
 
 export class AnatomyScene {
   constructor(sceneEl, callbacks = {}) {
@@ -49,6 +54,7 @@ export class AnatomyScene {
       clipFrozen: false,
       passthroughActive: false,
       environment: "studio", // "studio" | "theatrum"
+      palette: "realistic", // "realistic" | "atlas" | "system"
     };
 
     // Shared real-time sectioning plane across all anatomical materials.
@@ -120,6 +126,13 @@ export class AnatomyScene {
       pickMsP95: 0,
     };
     this._shaderQualityUniform = { value: 1.0 };
+    this._tissueUniforms = {
+      paletteTex: { value: createTissuePaletteTexture(this.THREE) },
+      paletteMode: { value: paletteModeIndex("realistic") },
+      shaderQuality: this._shaderQualityUniform,
+      aoStrength: { value: 0.72 },
+      curvStrength: { value: 0.65 },
+    };
     this._fpsFrames = 0;
     this._fpsWindowStart = performance.now();
     this._frameIntervals = [];
@@ -345,11 +358,60 @@ export class AnatomyScene {
     const s = this.structuresById.get(this.pinnedStructureId);
     if (!s) return;
     const off = this.getStructureWorldOffset(s.id);
+    const rec = this.systems.get(s.system_id);
+    const activeLod = rec?.loadedLod || "lod1";
+    const anchors =
+      s.pin_anchors?.[activeLod] ||
+      s.pin_anchors?.lod1 ||
+      s.pin_anchors?.lod0 ||
+      null;
+
+    if (anchors && anchors.length > 0) {
+      // Pick the surface anchor whose normal best faces the active camera.
+      const camObj =
+        this.sceneEl.camera || document.getElementById("cam")?.object3D || null;
+      let chosen = anchors[0];
+      if (camObj && anchors.length > 1) {
+        const camPos = new this.THREE.Vector3();
+        camObj.getWorldPosition(camPos);
+        let bestDot = -Infinity;
+        for (const a of anchors) {
+          const ax = a.position[0] + off[0];
+          const ay = a.position[1] + off[1];
+          const az = a.position[2] + off[2];
+          const vx = camPos.x - ax;
+          const vy = camPos.y - ay;
+          const vz = camPos.z - az;
+          const vlen = Math.hypot(vx, vy, vz) || 1;
+          const dot =
+            (a.normal[0] * vx + a.normal[1] * vy + a.normal[2] * vz) / vlen;
+          if (dot > bestDot) {
+            bestDot = dot;
+            chosen = a;
+          }
+        }
+      }
+      this.pinMarker.position.set(
+        chosen.position[0] + off[0],
+        chosen.position[1] + off[1],
+        chosen.position[2] + off[2]
+      );
+      const nVec = new this.THREE.Vector3(
+        chosen.normal[0],
+        chosen.normal[1],
+        chosen.normal[2]
+      ).normalize();
+      this.pinMarker.quaternion.setFromUnitVectors(this._upVec, nVec);
+      return;
+    }
+
+    // Legacy v1 manifest fallback
     this.pinMarker.position.set(
       s.centroid[0] + off[0],
       s.bbox_max[1] + off[1],
       s.centroid[2] + off[2]
     );
+    this.pinMarker.quaternion.identity();
   }
 
   _bindPointerControls() {
@@ -662,27 +724,13 @@ export class AnatomyScene {
     const activeClips = this.state.clipAxis === "off" ? [] : [this.clipPlane];
 
     if (!rec.solidMaterial) {
-      const matPreset = {
-        skeletal: { roughness: 0.62, metalness: 0.02 },
-        muscular: { roughness: 0.48, metalness: 0.03 },
-        vascular: { roughness: 0.30, metalness: 0.05 },
-        visceral: { roughness: 0.38, metalness: 0.03 },
-        nervous: { roughness: 0.42, metalness: 0.04 },
-        connective: { roughness: 0.50, metalness: 0.03 },
-        lymphatic: { roughness: 0.44, metalness: 0.03 },
-      }[systemId] || { roughness: 0.48, metalness: 0.04 };
-
-      rec.solidMaterial = new THREE.MeshStandardMaterial({
-        color: baseColor,
-        roughness: matPreset.roughness,
-        metalness: matPreset.metalness,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-        clippingPlanes: activeClips,
-      });
-      this._applyAnatomicalRealismShader(rec.solidMaterial, systemId);
+      rec.solidMaterial = createTissueBatchedMaterial(
+        THREE,
+        systemId,
+        rec.def.default_color || "#cccccc",
+        this._tissueUniforms,
+        activeClips
+      );
     } else {
       rec.solidMaterial.clippingPlanes = activeClips;
     }
@@ -740,6 +788,7 @@ export class AnatomyScene {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(part.positions, 3));
       geo.setAttribute("normal", new THREE.BufferAttribute(part.normals, 3));
+      geo.setAttribute("avTissue", new THREE.BufferAttribute(part.tissue, 4, true));
       geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
       geo.computeBoundingBox();
       geo.computeBoundingSphere();
@@ -765,6 +814,12 @@ export class AnatomyScene {
     this.picker.registerSystem(systemId, rec);
     this.applyDissectionState();
     this.applyVisibilityAndHighlights();
+  }
+
+  setPaletteMode(mode) {
+    const clean = mode === "atlas" || mode === "system" ? mode : "realistic";
+    this.state.palette = clean;
+    this._tissueUniforms.paletteMode.value = paletteModeIndex(clean);
   }
 
   setSystemVisible(systemId, visible) {

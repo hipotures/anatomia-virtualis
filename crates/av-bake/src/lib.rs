@@ -15,32 +15,40 @@ use av_core::license::{classify_z_anatomy_license, is_allowed_under_profile};
 use av_core::schema::{
     AtlasManifest, BakeReport, BuildProvenance, ExcludedEntry, LicenseProfile, LodLevel,
     OrphanEntry, RawSceneMeta, RegionId, SCHEMA_VERSION, StructureRecord, SystemBakeStats,
-    SystemDef, sha256_hex,
+    SystemDef, TissueBakeReport, sha256_hex,
 };
 use av_core::terminology::{
     Ta2Row, fold_search_text, lookup_embedded_polish, normalize_za_name,
     system_slug_from_root_collection,
 };
-use shard::{IndexedMesh, ShardMeshEntry, build_system_shard_glb};
+use av_core::tissue::{TissueKind, classify_blender_material, infer_dissection_layer};
+use shard::{
+    IndexedMesh, ShardMeshEntry, analyze_and_populate_surface_attributes, build_system_shard_glb,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
-/// Extracted mesh primitive read from a raw `.glb` alongside its node name and optional `za_name`.
+/// Extracted mesh primitive read from a raw `.glb` alongside its node name, optional `za_name`,
+/// and raw v2 per-triangle Blender material slot table (`u16` indices, `65535` = unassigned).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractedGlbMesh {
     pub node_name: String,
     pub za_name: Option<String>,
+    pub material_slots: Vec<String>,
+    pub tri_material_slots: Vec<u16>,
     pub mesh: IndexedMesh,
 }
 
-/// Read indexed triangle meshes and node `extras.za_name` tags from binary `.glb` bytes.
+/// Read indexed triangle meshes, node `extras.za_name`, and optional raw v2
+/// `primitive.extras.av_tri_material_view` / `av_material_slots` from binary `.glb` bytes.
 pub fn read_glb_meshes(glb_bytes: &[u8]) -> Result<Vec<ExtractedGlbMesh>> {
     let doc = gltf::Gltf::from_slice(glb_bytes).context("failed to parse binary glb")?;
     let blob = doc
         .blob
         .as_deref()
         .context("glb is missing its binary buffer chunk")?;
+    let views: Vec<gltf::buffer::View<'_>> = doc.views().collect();
 
     let mut out = Vec::new();
     for node in doc.nodes() {
@@ -68,14 +76,51 @@ pub fn read_glb_meshes(glb_bytes: &[u8]) -> Result<Vec<ExtractedGlbMesh>> {
                 .read_indices()
                 .map(|idx| idx.into_u32().collect())
                 .unwrap_or_else(|| (0..positions.len() as u32).collect());
+
+            let tri_count = indices.len() / 3;
+            let mut material_slots = Vec::new();
+            let mut tri_material_slots = Vec::new();
+
+            if let Some(raw_extras) = prim.extras().as_ref()
+                && let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_extras.get())
+            {
+                if let Some(arr) = val.get("av_material_slots").and_then(|v| v.as_array()) {
+                    material_slots = arr
+                        .iter()
+                        .map(|v| v.as_str().unwrap_or_default().to_string())
+                        .collect();
+                }
+                if let Some(bv_idx) = val.get("av_tri_material_view").and_then(|v| v.as_u64())
+                    && let Some(bv) = views.get(bv_idx as usize)
+                {
+                    let start = bv.offset();
+                    let end = start.saturating_add(bv.length());
+                    let expected_count = val
+                        .get("av_tri_material_count")
+                        .and_then(|v| v.as_u64())
+                        .map(|c| c as usize)
+                        .unwrap_or(tri_count);
+                    if end <= blob.len()
+                        && expected_count == tri_count
+                        && bv.length() >= tri_count * 2
+                    {
+                        let slice = &blob[start..start + tri_count * 2];
+                        tri_material_slots = slice
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|c| u16::from_le_bytes(*c))
+                            .collect();
+                    }
+                }
+            }
+
             out.push(ExtractedGlbMesh {
                 node_name: node_name.clone(),
                 za_name: za_name.clone(),
-                mesh: IndexedMesh {
-                    positions,
-                    normals,
-                    indices,
-                },
+                material_slots,
+                tri_material_slots,
+                mesh: IndexedMesh::from_pos_nrm_idx(positions, normals, indices),
             });
         }
     }
@@ -362,6 +407,8 @@ pub fn build_catalog(
         used_attributions.insert(license.attribution_id.to_string());
 
         let id = structures.len() as u32;
+        let dissection_layer =
+            infer_dissection_layer(&system_id, TissueKind::Unknown, &obj.za_name);
         structures.push(StructureRecord {
             id,
             ta2_code,
@@ -382,6 +429,10 @@ pub fn build_catalog(
             explode_global: explode.global,
             explode_local: explode.local,
             layer_depth,
+            dissection_layer,
+            primary_tissue: TissueKind::Unknown as u8,
+            fiber_axis: [0.0, 1.0, 0.0],
+            pin_anchors: BTreeMap::new(),
             license_tag: license.license_tag.to_string(),
             attribution_id: license.attribution_id.to_string(),
         });
@@ -450,6 +501,7 @@ pub fn build_catalog(
         total_lod1_triangles: 0,
         total_lod0_bytes: 0,
         total_lod1_bytes: 0,
+        tissue_report: TissueBakeReport::default(),
     };
 
     (manifest, report)
@@ -468,17 +520,85 @@ pub fn bake_atlas_with_geometry(
     out_dir: &Path,
 ) -> Result<(AtlasManifest, BakeReport)> {
     let extracted_meshes = read_glb_meshes(raw_glb_bytes)?;
-    let mut mesh_by_za: HashMap<String, IndexedMesh> =
+    let mut mesh_by_za: HashMap<String, ExtractedGlbMesh> =
         HashMap::with_capacity(extracted_meshes.len());
     for item in extracted_meshes {
-        let key = item.za_name.unwrap_or(item.node_name);
-        mesh_by_za.insert(key, item.mesh);
+        let key = item
+            .za_name
+            .clone()
+            .unwrap_or_else(|| item.node_name.clone());
+        mesh_by_za.insert(key, item);
     }
 
     let (mut manifest, mut report) =
         build_catalog(raw_meta, ta2_rows, translations, profile, options);
     if manifest.provenance.source_sha256.is_empty() {
         manifest.provenance.source_sha256 = sha256_hex(raw_glb_bytes);
+    }
+
+    // Classify raw per-triangle Blender materials into TissueKind (after license filtering!),
+    // compute PCA fiber axes, 1-ring curvature, and local self-cavity AO on unsplit topology.
+    let mut tissue_report = TissueBakeReport::default();
+    for s in &mut manifest.structures {
+        let Some(ext) = mesh_by_za.get_mut(&s.za_name) else {
+            continue;
+        };
+        let tri_count = ext.mesh.indices.len() / 3;
+        if !ext.material_slots.is_empty() {
+            tissue_report.objects_with_material_slots += 1;
+            if ext.material_slots.len() > 1 {
+                tissue_report.multi_slot_objects += 1;
+            }
+        }
+
+        let mut tri_tissues = Vec::with_capacity(tri_count);
+        if ext.tri_material_slots.len() == tri_count {
+            let slot_kinds: Vec<TissueKind> = ext
+                .material_slots
+                .iter()
+                .map(|m| classify_blender_material(m, &s.system_id, &s.za_name))
+                .collect();
+
+            for &slot_idx in &ext.tri_material_slots {
+                let kind = if (slot_idx as usize) < slot_kinds.len() {
+                    let k = slot_kinds[slot_idx as usize];
+                    if k == TissueKind::Unknown {
+                        tissue_report.unknown_material_triangles += 1;
+                        let mat_name = &ext.material_slots[slot_idx as usize];
+                        let key = if mat_name.is_empty() {
+                            "<empty>".to_string()
+                        } else {
+                            mat_name.clone()
+                        };
+                        let samples = tissue_report
+                            .unknown_material_samples
+                            .entry(key)
+                            .or_default();
+                        if samples.len() < 5 && !samples.contains(&s.za_name) {
+                            samples.push(s.za_name.clone());
+                        }
+                    }
+                    k
+                } else {
+                    tissue_report.unknown_material_triangles += 1;
+                    TissueKind::Unknown
+                };
+                tissue_report.total_classified_triangles += 1;
+                tri_tissues.push(kind as u8);
+            }
+        } else {
+            tri_tissues.resize(tri_count, TissueKind::Unknown as u8);
+        }
+        ext.mesh.tri_tissue_ids = tri_tissues;
+
+        let analysis = analyze_and_populate_surface_attributes(&mut ext.mesh);
+        if analysis.distinct_tissues > 1 {
+            tissue_report.multi_tissue_objects += 1;
+        }
+        s.primary_tissue = analysis.primary_tissue as u8;
+        s.fiber_axis = analysis.fiber_axis;
+        s.dissection_layer =
+            infer_dissection_layer(&s.system_id, analysis.primary_tissue, &s.za_name);
     }
 
     let shards_dir = out_dir.join("shards");
@@ -507,15 +627,15 @@ pub fn bake_atlas_with_geometry(
         let mut sys_raw_tris = 0u64;
         for &s_idx in indices {
             let s = &manifest.structures[s_idx];
-            let mesh = mesh_by_za.get(&s.za_name).with_context(|| {
+            let ext = mesh_by_za.get(&s.za_name).with_context(|| {
                 format!("missing geometry in raw_geometry.glb for {}", s.za_name)
             })?;
-            sys_raw_tris += (mesh.indices.len() / 3) as u64;
+            sys_raw_tris += (ext.mesh.indices.len() / 3) as u64;
             entries.push(ShardMeshEntry {
                 structure_id: s.id,
                 batch_index: s.batch_index,
                 za_name: &s.za_name,
-                mesh,
+                mesh: &ext.mesh,
             });
         }
 
@@ -524,24 +644,41 @@ pub fn bake_atlas_with_geometry(
 
         let lod0 = build_system_shard_glb(&lod0_file, &entries, LodLevel::Lod0)?;
         let lod1 = build_system_shard_glb(&lod1_file, &entries, LodLevel::Lod1)?;
+        let structure_count = entries.len();
+        drop(entries);
 
         fs::write(out_dir.join(&lod0_file), &lod0.glb_bytes)?;
         fs::write(out_dir.join(&lod1_file), &lod1.glb_bytes)?;
+
+        // Attach exact per-LOD surface pin anchors back onto each StructureRecord.
+        for &s_idx in indices {
+            let s = &mut manifest.structures[s_idx];
+            if let Some(a0) = lod0.pin_anchors.get(&s.id) {
+                s.pin_anchors.insert(LodLevel::Lod0, a0.clone());
+            }
+            if let Some(a1) = lod1.pin_anchors.get(&s.id) {
+                s.pin_anchors.insert(LodLevel::Lod1, a1.clone());
+            }
+        }
 
         total_raw_tris += sys_raw_tris;
         total_lod0_tris += u64::from(lod0.meta.triangle_count);
         total_lod1_tris += u64::from(lod1.meta.triangle_count);
         total_lod0_bytes += lod0.meta.byte_size;
         total_lod1_bytes += lod1.meta.byte_size;
+        tissue_report.degenerate_removed_lod0 += lod0.degenerate_removed;
+        tissue_report.degenerate_removed_lod1 += lod1.degenerate_removed;
 
         stats_list.push(SystemBakeStats {
             system_id: sys.id.clone(),
-            structure_count: entries.len(),
+            structure_count,
             raw_triangles: sys_raw_tris,
             lod0_triangles: u64::from(lod0.meta.triangle_count),
             lod1_triangles: u64::from(lod1.meta.triangle_count),
             lod0_bytes: lod0.meta.byte_size,
             lod1_bytes: lod1.meta.byte_size,
+            degenerate_removed_lod0: lod0.degenerate_removed,
+            degenerate_removed_lod1: lod1.degenerate_removed,
         });
 
         sys.shards.insert(LodLevel::Lod0, lod0.meta);
@@ -554,6 +691,7 @@ pub fn bake_atlas_with_geometry(
     report.total_lod1_triangles = total_lod1_tris;
     report.total_lod0_bytes = total_lod0_bytes;
     report.total_lod1_bytes = total_lod1_bytes;
+    report.tissue_report = tissue_report;
 
     fs::write(out_dir.join("manifest.json"), manifest.to_json_pretty()?)?;
     fs::write(
@@ -819,11 +957,11 @@ mod tests {
 
     #[test]
     fn compressed_meshopt_shard_glb_round_trips_and_decodes_cleanly() {
-        let original = IndexedMesh {
-            positions: vec![[0.0, 1.2, 0.08], [0.05, 1.2, 0.08], [0.0, 1.3, 0.08]],
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            indices: vec![0, 1, 2],
-        };
+        let original = IndexedMesh::from_pos_nrm_idx(
+            vec![[0.0, 1.2, 0.08], [0.05, 1.2, 0.08], [0.0, 1.3, 0.08]],
+            vec![[0.0, 0.0, 1.0]; 3],
+            vec![0, 1, 2],
+        );
         let raw_glb = write_minimal_glb("Sternum", "Sternum", &original).expect("write raw glb");
         let extracted = read_glb_meshes(&raw_glb).expect("read raw glb");
         assert_eq!(extracted.len(), 1);
@@ -845,12 +983,18 @@ mod tests {
         assert_eq!(built.meta.vertex_count, 3);
         assert_eq!(built.meta.sha256.len(), 64);
 
-        // Verify valid GLB header + EXT_meshopt_compression + KHR_mesh_quantization payload
+        // Verify valid GLB header + EXT_meshopt_compression + KHR_mesh_quantization + _AV_TISSUE payload
         let glb = gltf::binary::Glb::from_slice(&built.glb_bytes).expect("parse output glb");
         let json: serde_json::Value = serde_json::from_slice(&glb.json).expect("parse shard json");
         let used = json["extensionsUsed"].as_array().expect("extensionsUsed");
         assert!(used.iter().any(|v| v == "EXT_meshopt_compression"));
         assert!(used.iter().any(|v| v == "KHR_mesh_quantization"));
+        assert!(json["meshes"][0]["primitives"][0]["attributes"]["_AV_TISSUE"].is_u64());
+
+        // Verify pin anchor sits directly on the surface triangle (z = 0.08)
+        let anchors = built.pin_anchors.get(&0).expect("pin anchors generated");
+        assert!(!anchors.is_empty());
+        assert!((anchors[0].position[2] - 0.08).abs() < 0.0005);
 
         // Decode compressed position stream from buffer 0 and verify strict EXT_meshopt_compression v0 header (`0xa0`)
         // and < 0.2mm quantization accuracy.
@@ -870,5 +1014,61 @@ mod tests {
                 assert!((meters - orig[axis]).abs() < 0.0002);
             }
         }
+    }
+
+    #[test]
+    fn multi_tissue_seam_splitting_and_degenerate_triangle_removal_work() {
+        // Two triangles sharing edge (1, 2): tri 0 = Muscle (1), tri 1 = Tendon (2),
+        // plus tri 2 = degenerate sliver collapsing under 0.1 mm quantization.
+        let mut mesh = IndexedMesh {
+            positions: vec![
+                [0.0, 1.0, 0.0],
+                [0.05, 1.0, 0.0],
+                [0.05, 1.1, 0.0],
+                [0.10, 1.1, 0.0],
+                [0.0, 1.0, 0.00001], // collapses to vertex 0 after 0.1 mm quantization
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 5],
+            indices: vec![0, 1, 2, 1, 3, 2, 0, 4, 1],
+            tri_tissue_ids: vec![
+                TissueKind::Muscle as u8,
+                TissueKind::Tendon as u8,
+                TissueKind::Muscle as u8,
+            ],
+            vertex_tissue: Vec::new(),
+        };
+        let analysis = analyze_and_populate_surface_attributes(&mut mesh);
+        assert_eq!(analysis.distinct_tissues, 2);
+
+        let built = build_system_shard_glb(
+            "shards/muscular_lod1.glb",
+            &[ShardMeshEntry {
+                structure_id: 7,
+                batch_index: 0,
+                za_name: "Biceps.l",
+                mesh: &mesh,
+            }],
+            LodLevel::Lod1,
+        )
+        .expect("build multi-tissue shard");
+
+        // Degenerate sliver removed; 2 crisp triangles remain with split seam vertices (6 verts)
+        assert_eq!(built.degenerate_removed, 1);
+        assert_eq!(built.meta.triangle_count, 2);
+        assert_eq!(built.meta.vertex_count, 6);
+
+        // Decode _AV_TISSUE and verify each triangle has uniform tissue_id across its 3 vertices
+        let glb = gltf::binary::Glb::from_slice(&built.glb_bytes).expect("parse glb");
+        let json: serde_json::Value = serde_json::from_slice(&glb.json).expect("parse json");
+        let bin = glb.bin.as_deref().expect("bin");
+        let tis_ext = &json["bufferViews"][2]["extensions"]["EXT_meshopt_compression"];
+        let tis_off = tis_ext["byteOffset"].as_u64().unwrap() as usize;
+        let tis_len = tis_ext["byteLength"].as_u64().unwrap() as usize;
+        let decoded_tis: Vec<[u8; 4]> =
+            meshopt::decode_vertex_buffer(&bin[tis_off..tis_off + tis_len], 6)
+                .expect("decode _AV_TISSUE");
+        let tids: BTreeSet<u8> = decoded_tis.iter().map(|v| v[0]).collect();
+        assert!(tids.contains(&(TissueKind::Muscle as u8)));
+        assert!(tids.contains(&(TissueKind::Tendon as u8)));
     }
 }

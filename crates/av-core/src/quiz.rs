@@ -303,6 +303,10 @@ mod tests {
             explode_global: [0.1, 0.0, 0.0],
             explode_local: [0.05, 0.0, 0.0],
             layer_depth: 0,
+            dissection_layer: 0,
+            primary_tissue: 7,
+            fiber_axis: [0.0, 1.0, 0.0],
+            pin_anchors: Default::default(),
             license_tag: "CC-BY-SA-4.0".to_string(),
             attribution_id: "z-anatomy-bodyparts3d".to_string(),
         };

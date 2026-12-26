@@ -83,10 +83,13 @@ export async function decodeShardGlb(arrayBuffer) {
 
     const posAcc = accessors[prim.attributes.POSITION];
     const nrmAcc = accessors[prim.attributes.NORMAL];
+    const tisAcc =
+      prim.attributes._AV_TISSUE !== undefined ? accessors[prim.attributes._AV_TISSUE] : null;
     const idxAcc = accessors[prim.indices];
 
     const posRaw = decodeBufferView(bufferViews[posAcc.bufferView], binBytes);
     const nrmRaw = decodeBufferView(bufferViews[nrmAcc.bufferView], binBytes);
+    const tisRaw = tisAcc ? decodeBufferView(bufferViews[tisAcc.bufferView], binBytes) : null;
     const idxRaw = decodeBufferView(bufferViews[idxAcc.bufferView], binBytes);
 
     const vCount = posAcc.count;
@@ -133,6 +136,21 @@ export async function decodeShardGlb(arrayBuffer) {
         ? new Uint16Array(idxRaw.buffer.slice(idxRaw.byteOffset, idxRaw.byteOffset + iCount * 2))
         : new Uint32Array(idxRaw.buffer.slice(idxRaw.byteOffset, idxRaw.byteOffset + iCount * 4));
 
+    // Unpack packed `_AV_TISSUE` u8x4 `[tissueId, ao, curvature, longCoord]` or synthesize neutral v1 fallback.
+    let tissue;
+    if (tisRaw && tisRaw.byteLength >= vCount * 4) {
+      tissue = new Uint8Array(tisRaw.buffer.slice(tisRaw.byteOffset, tisRaw.byteOffset + vCount * 4));
+    } else {
+      tissue = new Uint8Array(vCount * 4);
+      for (let i = 0; i < vCount; i++) {
+        const d = i * 4;
+        tissue[d] = 0;
+        tissue[d + 1] = 255;
+        tissue[d + 2] = 128;
+        tissue[d + 3] = 128;
+      }
+    }
+
     const extras = node.extras ?? {};
     parts.push({
       structureId: extras.structure_id ?? parts.length,
@@ -140,6 +158,8 @@ export async function decodeShardGlb(arrayBuffer) {
       zaName: extras.za_name ?? node.name ?? "",
       positions,
       normals,
+      tissue,
+      hasTissueAttribute: Boolean(tisRaw),
       indices,
     });
     totalVertices += vCount;

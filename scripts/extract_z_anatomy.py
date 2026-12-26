@@ -21,7 +21,8 @@ import struct
 import sys
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+UNASSIGNED_MATERIAL_SLOT = 65535
 
 PRIMARY_SYSTEM_COLLECTIONS = (
     "1: Skeletal system",
@@ -90,10 +91,11 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
     from mathutils import Matrix  # type: ignore
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Load objects, collections, and Translations table without evaluating all 1,241 SUBSURF modifiers.
+    # Load objects, collections, materials, and Translations table without evaluating SUBSURF modifiers.
     with bpy.data.libraries.load(str(blend_path), link=False) as (df, dt):
         dt.objects = list(df.objects)
         dt.collections = list(df.collections)
+        dt.materials = list(df.materials)
         dt.texts = [t for t in df.texts if t == "Translations"]
 
     if "Translations" in bpy.data.texts:
@@ -179,7 +181,22 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
             tri_count = len(mesh.loop_triangles)
             idx_flat = [0] * (tri_count * 3)
             mesh.loop_triangles.foreach_get("vertices", idx_flat)
-            return v_count, pos_flat, nrm_flat, idx_flat
+
+            # Dump raw per-object material slot names & per-triangle material indices (raw v2).
+            # Zero classification or vertex splitting in Python; av-bake handles all tissue logic in Rust.
+            slot_names = [(m.name if m is not None else "") for m in mesh.materials]
+            raw_tri_mats = [0] * tri_count
+            if len(slot_names) > 0:
+                mesh.loop_triangles.foreach_get("material_index", raw_tri_mats)
+                slot_len = len(slot_names)
+                tri_mats = [
+                    m if (0 <= m < slot_len and slot_names[m] != "") else UNASSIGNED_MATERIAL_SLOT
+                    for m in raw_tri_mats
+                ]
+            else:
+                tri_mats = [UNASSIGNED_MATERIAL_SLOT] * tri_count
+
+            return v_count, pos_flat, nrm_flat, idx_flat, slot_names, tri_mats
         finally:
             if temp_mesh is not None:
                 bpy.data.meshes.remove(temp_mesh, do_unlink=True)
@@ -221,7 +238,7 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
             filtered["degenerate_markers"] += 1
             continue
 
-        v_count, pos_flat, nrm_flat, idx_flat = extracted
+        v_count, pos_flat, nrm_flat, idx_flat, slot_names, tri_mats = extracted
         xs = pos_flat[0::3]
         ys = pos_flat[1::3]
         zs = pos_flat[2::3]
@@ -247,12 +264,19 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
         idx_len = len(bin_blob) - idx_off
         pad4(bin_blob)
 
+        tri_mat_off = len(bin_blob)
+        bin_blob.extend(struct.pack(f"<{len(tri_mats)}H", *tri_mats))
+        tri_mat_len = len(bin_blob) - tri_mat_off
+        pad4(bin_blob)
+
         pos_bv = len(buffer_views)
         buffer_views.append({"buffer": 0, "byteOffset": pos_off, "byteLength": pos_len, "target": 34962})
         nrm_bv = len(buffer_views)
         buffer_views.append({"buffer": 0, "byteOffset": nrm_off, "byteLength": nrm_len, "target": 34962})
         idx_bv = len(buffer_views)
         buffer_views.append({"buffer": 0, "byteOffset": idx_off, "byteLength": idx_len, "target": 34963})
+        tri_mat_bv = len(buffer_views)
+        buffer_views.append({"buffer": 0, "byteOffset": tri_mat_off, "byteLength": tri_mat_len})
 
         pos_acc = len(accessors)
         accessors.append(
@@ -276,7 +300,17 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
         meshes_json.append(
             {
                 "name": obj.name,
-                "primitives": [{"attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc}, "indices": idx_acc}],
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc},
+                        "indices": idx_acc,
+                        "extras": {
+                            "av_tri_material_view": tri_mat_bv,
+                            "av_tri_material_count": len(tri_mats),
+                            "av_material_slots": slot_names,
+                        },
+                    }
+                ],
             }
         )
         za_data_name = obj.data.name if obj.data else obj.name
@@ -294,6 +328,7 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
             }
         )
 
+        used_slot_count = len({m for m in tri_mats if m != UNASSIGNED_MATERIAL_SLOT})
         objects_meta.append(
             {
                 "node_name": obj.name,
@@ -304,6 +339,8 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
                 "parent_za_name": obj.parent.name if obj.parent else None,
                 "object_type": obj.type,
                 "polygon_count": len(idx_flat) // 3,
+                "material_slots": slot_names,
+                "used_material_slots": used_slot_count,
                 "bbox_min": [round(x, 6) for x in bbox_min],
                 "bbox_max": [round(x, 6) for x in bbox_max],
             }

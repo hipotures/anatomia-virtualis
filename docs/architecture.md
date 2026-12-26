@@ -78,12 +78,12 @@ To keep the minimal Blender dumper, offline Rust baker, HTTP/SSE server, and bro
      }
      ```
 2. **`av-bake` → `av-server` & `web/`**
-   - `manifest.json` (`schema_version = 1`): build provenance (`dataset_revision`, `source_sha256`, `blender_version`, `baker_version`, `license_profile`: `"publishable" | "all"`), `systems[]`, `structures[]`, and `attributions[]`.
-   - `shards/<system_id>_<lod>.glb`: Per-system compressed binary glTF shards (`lod0`, `lod1`) using `EXT_meshopt_compression` + `KHR_mesh_quantization`. All primitives in a shard share a uniform vertex attribute layout (`POSITION`, `NORMAL`) and deterministic node order matching `StructureRecord.batch_index` (`0..N-1`).
-   - `build_report.json`: Deterministic summary of matched structures, unmatched/orphan objects (never silently dropped), filtered counts, excluded NC/unlicensed entries, triangle counts, and shard byte sizes.
+   - `manifest.json` (`schema_version = 2`, backwards-compatible with reading `v1`): build provenance (`dataset_revision`, `source_sha256`, `blender_version`, `baker_version`, `license_profile`: `"publishable" | "all"`), `systems[]`, `structures[]` (including `primary_tissue`, `dissection_layer`, `fiber_axis`, and per-LOD surface `pin_anchors`), and `attributions[]`.
+   - `shards/<system_id>_<lod>.glb`: Per-system compressed binary glTF shards (`lod0`, `lod1`) using `EXT_meshopt_compression` + `KHR_mesh_quantization`. All primitives in a shard share a uniform vertex attribute layout (`POSITION`, `NORMAL`, `_AV_TISSUE` `u8x4` normalized `[tissueId, ao, curvature, longCoord]`), zero post-quantization degenerate triangles, split material seams, and deterministic node order matching `StructureRecord.batch_index` (`0..N-1`).
+   - `build_report.json`: Deterministic summary of matched structures, unmatched/orphan objects (never silently dropped), filtered counts, excluded NC/unlicensed entries, tissue classification metrics (`tissue_report`), degenerate triangle removals, triangle counts, and shard byte sizes.
    - `ATTRIBUTIONS.md`: Generated third-party provenance and license attribution file reflecting the active build profile.
 3. **`av-server` → `web/`**
-   - JSON API under `/api/v1/*` + SSE under `/api/v1/session/{code}/events` + immutable cached static shards under `/assets/baked/*`.
+   - JSON API under `/api/v1/*` + SSE under `/api/v1/session/{code}/events` + content-addressed immutable static shards under `/assets/baked/shards/*.glb?v=<sha256_prefix>` (with `409 Conflict` + `no-store` protection against stale version tags).
 
 ### Two-stage explosion vector computation
 
@@ -123,7 +123,11 @@ Candidate manifest entities:
 | `bbox_min`, `bbox_max`, `centroid` | World-space `[f32; 3]` in meters (standing height ~1.75 m, feet at `y = 0`) |
 | `explode_global` | `[f32; 3]` displacement vector at `t = 1.0` |
 | `explode_local` | `[f32; 3]` displacement vector for Focus Drill-down |
-| `layer_depth` | Integer layer rank (deep → superficial) |
+| `layer_depth` | Legacy integer layer rank (deep → superficial) used by explosion amplitude |
+| `dissection_layer` | Independent dissection layer (`0..=6`: skeleton, joints, viscera/CNS, vessels/nerves, deep muscle, superficial muscle, fascia/fat) |
+| `primary_tissue` | Dominant visual `TissueKind` ID (`0..=24`) computed by pre-simplification surface area |
+| `fiber_axis` | Unit PCA principal axis `[f32; 3]` for elongated structure / muscle fiber approximation |
+| `pin_anchors` | Per-LOD (`lod0`, `lod1`) surface pin anchor candidates (`position`, `normal`, `view_dir`, `clearance`) lying directly on final triangles |
 | `license_tag`, `attribution_id` | Provenance and license tracking |
 
 ## 5. Backend API contracts (`av-server`)
@@ -136,7 +140,7 @@ Built with Rust (edition 2024), Laravel Rust, Axum, and Tokio, serving both the 
 | Full manifest / systems | `GET /api/v1/manifest`, `GET /api/v1/systems` | System catalog, shard URLs, LOD metadata, region presets |
 | Structure search | `GET /api/v1/structures/search?q=&lang=&system=&limit=` | Diacritic-insensitive prefix/substring/TA2-code search across LA/PL/EN |
 | Structure detail | `GET /api/v1/structures/{id}` | Full metadata, hierarchy ancestors/descendants, reference description, attribution |
-| Baked shard delivery | `GET /assets/baked/{file}` | Static `.glb` shards with `Cache-Control: public, max-age=31536000, immutable` and Brotli/Gzip support |
+| Baked shard delivery | `GET /assets/baked/{file}?v={sha256_12}` | Static `.glb` shards with `Cache-Control: public, max-age=31536000, immutable` when `?v=` matches current manifest hash (`max-age=60` unversioned, `409 Conflict` + `no-store` on stale version) |
 | Pin Quiz generator | `POST /api/v1/quiz/generate` | Generates deterministic or random question sets filtered by system, region, and language |
 | Remote session SSE | `GET /api/v1/session/{code}/events`, `POST /api/v1/session/{code}/command` | Optional desktop-to-headset live control (highlight structure, trigger explode/preset, push quiz pin) |
 

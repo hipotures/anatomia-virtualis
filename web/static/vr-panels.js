@@ -522,17 +522,23 @@ export class VrPanelRig {
       active: s.clipAxis === "freehand" && s.clipFrozen,
       onClick: () => m.toggleFreezeClip(),
     });
-    p.addButton("ctrl:vis", 332, 260, 152, 42, `Vis:${m.getVisualMode()}`, {
+    p.addButton("ctrl:vis", 332, 260, 128, 42, `Vis:${m.getVisualMode()}`, {
       active: m.getVisualMode() !== "normal",
       onClick: () => m.cycleVisualMode(),
     });
+    const palLabel =
+      s.palette === "atlas" ? "Pal:Atlas" : s.palette === "system" ? "Pal:Sys" : "Pal:Real";
+    p.addButton("ctrl:pal", 464, 260, 108, 42, palLabel, {
+      active: s.palette !== "system",
+      onClick: () => m.cyclePaletteMode(),
+    });
     const isTheatrum = s.environment === "theatrum" && !s.passthroughActive;
-    p.addButton("ctrl:theatrum", 490, 260, 134, 42, "Theatrum", {
+    p.addButton("ctrl:theatrum", 576, 260, 96, 42, "Hall", {
       active: isTheatrum,
       onClick: () => m.toggleTheatrum(),
     });
     const isMr = Boolean(s.passthroughActive);
-    p.addButton("ctrl:mr", 630, 260, 130, 42, isMr ? "-> VR" : "-> MR", {
+    p.addButton("ctrl:mr", 676, 260, 84, 42, isMr ? "VR" : "MR", {
       active: isMr,
       onClick: () => m.toggleXrPassthrough(),
     });
