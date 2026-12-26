@@ -33,6 +33,7 @@ export class AtlasUI {
       btnClipFlip: document.getElementById("btn-clip-flip"),
       inspector: document.getElementById("inspector-panel"),
       inspectorBody: document.getElementById("inspector-body"),
+      debugBackend: document.getElementById("debug-backend"),
       debugShards: document.getElementById("debug-shards"),
       quizHud: document.getElementById("quiz-hud"),
       btnQuizIdentify: document.getElementById("btn-quiz-identify"),
@@ -216,6 +217,15 @@ export class AtlasUI {
     this.els.telDc.title = tel.multiDrawSupported
       ? "WEBGL_multi_draw active"
       : "WEBGL_multi_draw unavailable (fallback draw calls)";
+
+    if (this.els.debugBackend) {
+      const md = tel.multiDrawSupported ? "WEBGL_multi_draw ON" : "FALLBACK (no multi_draw)";
+      const gpu = tel.gpuRenderer ? `<div class="av-debug-shard-row"><span>gpu</span><span>${escapeHtml(tel.gpuRenderer)}</span></div>` : "";
+      this.els.debugBackend.innerHTML =
+        `<div class="av-debug-shard-row"><span>renderer</span><span>${escapeHtml(tel.backend || "WebGL2")}</span></div>` +
+        `<div class="av-debug-shard-row"><span>batching</span><span style="color:${tel.multiDrawSupported ? "#34d399" : "#fbbf24"}">${md}</span></div>` +
+        gpu;
+    }
   }
 
   renderSystems(systems, countsBySystem) {

@@ -101,7 +101,9 @@ export class AnatomyScene {
       frameMs: 0,
       drawCalls: 0,
       triangles: 0,
+      backend: "WebGL2",
       multiDrawSupported: false,
+      gpuRenderer: "",
       scaleFactor: 1.0,
     };
     this._fpsFrames = 0;
@@ -118,7 +120,15 @@ export class AnatomyScene {
     renderer.localClippingEnabled = true;
 
     const gl = renderer.getContext();
+    this.telemetry.backend = renderer.capabilities?.isWebGL2 ? "WebGL2" : "WebGL1";
     this.telemetry.multiDrawSupported = Boolean(gl && gl.getExtension("WEBGL_multi_draw"));
+    if (gl) {
+      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+      const rawGpu = dbg
+        ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)
+        : gl.getParameter(gl.RENDERER);
+      this.telemetry.gpuRenderer = String(rawGpu || "").slice(0, 64);
+    }
 
     const worldEl = document.getElementById("world");
     worldEl.object3D.add(this.rootGroup);
