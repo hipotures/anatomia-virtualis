@@ -20,6 +20,7 @@ import { RemoteSessionClient } from "./remote-sse.js";
 import { renderStudyCard } from "./knowledge.js";
 import { installStudy } from "./study.js";
 import { TelemetryLogger, gazeAngleDeg } from "./telemetry-log.js";
+import { XrBenchmark } from "./xr-benchmark.js";
 import { AtlasUI } from "./ui.js";
 import {
   MrOcclusionManager,
@@ -35,6 +36,7 @@ import {
   VrKeyboardState,
   cycleHeightPreset,
   cycleVisualMode,
+  waitForLodFrame,
 } from "./vr-logic.js";
 import { VrPanelRig } from "./vr-panels.js";
 import { ShardWorkerLoader } from "./worker-loader.js";
@@ -64,6 +66,7 @@ async function boot() {
   let regionsMeta = [];
   let activeLod = prefs.lod;
   let telemetryLog = null;
+  let benchmark = null;
   let currentDetail = null;
   let vrSearchResults = [];
   let countsBySystem = new Map();
@@ -234,7 +237,7 @@ async function boot() {
   }
 
   function applyRemoteCommand(cmd) {
-    if (!cmd || !cmd.type || quiz.isActive()) return;
+    if (!cmd || !cmd.type || quiz.isActive() || benchmark?.running) return;
     switch (cmd.type) {
       case "highlight":
         scene.selectStructure(cmd.structure_id, { focusCamera: Boolean(cmd.focus) });
@@ -354,9 +357,8 @@ async function boot() {
         if (res.parts.some(p=>scene.structuresById.get(p.structureId)?.za_name!==p.zaName))
           throw new Error("Shard and manifest mismatch");
         if (lodQueue.systems.get(systemId)?.gen !== gen) continue;
-        // Yield one frame before mounting each shard so Quest 3 head tracking never freezes on LOD upgrades.
-        if (loaded > 0 && typeof requestAnimationFrame === "function") {
-          await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (loaded > 0) {
+          await waitForLodFrame(sceneEl.renderer.xr.getSession());
           if (lodQueue.systems.get(systemId)?.gen !== gen) continue;
         }
         const tMount = performance.now();
@@ -633,6 +635,7 @@ async function boot() {
     // close-up views (d < 0.5 m) dropping from 77 FPS (sq=0) to 19-31 FPS (sq=1) at 3360x1760
     // once `avPxSize < 0.0065` activated procedural noise across overlapping anatomical layers.
     scene.setShaderQuality(isXr ? 0 : (settings.shaderQuality ?? 1));
+    scene.setImmersiveRendering(isXr);
 
     if (renderer) {
       if (!isXr) {
@@ -699,6 +702,7 @@ async function boot() {
   }
 
   function onXrSessionExited() {
+    benchmark?.stop("exit");
     if (quiz.isActive()) stopQuiz();
     scene.setPassthroughVisuals(false);
     mrOcclusion?.onExitXr();
@@ -1027,6 +1031,7 @@ async function boot() {
       }
     },
     onFrameTickInner: (dtMs, dtSec, xrFrame) => {
+      if (benchmark?.running) benchmark.tick();
       scene.updateStudyView?.();
       const inVr = Boolean(vrControls?.inVr);
       const step = quality.recordFrame(dtMs, { inVr });
@@ -1131,7 +1136,7 @@ async function boot() {
   const vrLabelBodyCenter = new window.AFRAME.THREE.Vector3();
   function syncVrSelectionLabel() {
     if (!panelRig || !vrControls?.inVr) return;
-    const s = currentDetail?.structure || null;
+    const s = benchmark?.running ? null : currentDetail?.structure || null;
     if (!s) {
       panelRig.updateSelectionLabel(null);
       return;
@@ -1426,6 +1431,26 @@ async function boot() {
       toggleDrilldown();
     },
     getInfoTab: () => vrInfoTab,
+    isBenchmarkRunning: () => Boolean(benchmark?.running),
+    getBenchmark: () => benchmark.status(),
+    stopBenchmark: () => benchmark.stop(),
+    startBenchmark: () => {
+      const session = sceneEl.renderer.xr.getSession();
+      const warn = (message) => vrControls.showToast(message);
+      if (!session || !vrControls.inVr || benchmark.running) return;
+      if (quiz.isActive() || preQuizSnapshot) return warn("Finish the quiz first");
+      if (scene.state.drilldownRootId !== null) return warn("Exit drill-down first");
+      if (scene.splitState) return warn("Rejoin the body first");
+      if (!scene.systems.size || [...scene.systems.values()].some((rec) => !rec.batchedMesh))
+        return warn("Wait for the atlas to load");
+      if (vrControls._pendingMrFloorPlace || scene._dissectionAnim || scene._returnAnims.size ||
+          vrControls.organGrab || vrControls.leftGrip || vrControls.rightGrip ||
+          vrControls.draggingSlider || vrControls.draggingPanel || vrControls.swipeCut || vrControls.twoTrigExplode ||
+          vrHands.organGrab || vrHands.bodyGrab || vrHands.twoPinchScale || vrHands.twoPinchExplode ||
+          vrHands.draggingSlider || vrHands.draggingPanel) return warn("Wait for motion to finish");
+      quizRequest++;
+      benchmark.start(session);
+    },
     setInfoTab: (tab) => {
       vrInfoTab = tab;
       panelRig.markDirty("info");
@@ -1641,6 +1666,7 @@ async function boot() {
       const head = [telHead.x, telHead.y, telHead.z];
       const st = scene.state;
       return {
+        ...benchmark?.tags(),
         xr: vrControls?.inVr ? (st.passthroughActive ? "mr" : "vr") : "desktop",
         fps: tel.fps,
         frameMs: tel.frameMs,
@@ -1657,6 +1683,8 @@ async function boot() {
         targetHz: quality.targetRefreshHz,
         quality: quality.profile,
         lod: activeLod,
+        mountedLods: Object.fromEntries([...scene.systems].map(([id, rec]) => [id, rec.loadedLod])),
+        pendingLods: [...lodQueue.systems].filter(([, rec]) => rec.loading).map(([id]) => id),
         shaderQuality: tel.shaderQuality,
         clipCulled: tel.clipCulledCount,
         occl: mrOcclusion?.getMode?.() ?? null,
@@ -1681,6 +1709,22 @@ async function boot() {
         heightM: r2(heightM),
         gpu: tel.gpuRenderer,
       };
+    },
+  });
+  benchmark = new XrBenchmark({
+    scene, camera: camEl.getObject3D("camera") || camEl.object3D,
+    quality, occlusion: mrOcclusion, queue: lodQueue, log: telemetryLog,
+    applyQuality: applyQualitySettings,
+    notify: (message) => vrControls.showToast(message),
+    refresh: () => {
+      // The center deck would obscure the lower body in the wide shots.
+      panelRig.panels.ctrl.mesh.visible = !benchmark.running;
+      panelRig.markDirty();
+      syncVrSelectionLabel();
+      if (!benchmark.running) {
+        scene.syncStudy?.();
+        syncDissectionControls();
+      }
     },
   });
   telemetryLog.instrumentRenderer(sceneEl.renderer);
@@ -1785,7 +1829,7 @@ async function boot() {
     quiz,
     remoteSse,
     lodQueue,
-    vr: { panelRig, vrControls, vrHands, mrOcclusion, quality, vrKeyboard },
+    vr: { panelRig, vrControls, vrHands, mrOcclusion, quality, vrKeyboard, benchmark },
   };
 
   // Optional `?session=CODE` query param auto-connects Quest 3 to a live instructor SSE room.

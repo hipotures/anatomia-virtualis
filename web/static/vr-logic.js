@@ -287,6 +287,26 @@ export class QualityController {
   }
 }
 
+// The window frame loop can stop while an immersive session owns the display.
+// Release the wait on session end too, so the caller can recheck its generation.
+export function waitForLodFrame(session) {
+  if (!session) return new Promise((resolve) => window.requestAnimationFrame(resolve));
+  return new Promise((resolve, reject) => {
+    function done() {
+      session.removeEventListener("end", done);
+      resolve();
+    }
+    session.addEventListener("end", done);
+    try {
+      session.requestAnimationFrame(done);
+    } catch (error) {
+      session.removeEventListener("end", done);
+      if (error.name === "InvalidStateError") resolve();
+      else reject(error);
+    }
+  });
+}
+
 /**
  * Single generational LOD coordinator across desktop prefs, XR quality profiles,
  * and temporary Focus Drill-down LOD0 boosts. Prevents race conditions where an

@@ -9,9 +9,13 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 
 ## 1. P0 — Head Tracking Stability & 72 Hz Frame Pacing (M3)
 
+- [ ] **[On-device performance test](vr-quest3.md#on-device-performance-test)** — Start from Debug in VR and MR separately. Face forward through the countdown. Check seated close-ups, real head tracking, progress and the slowest-stage summary. Confirm 15 VR and 19 MR results, each run ending with `testReason=complete`. Compare active depth and room data across the MR stages.
+- [ ] **Stop and recover** — Interrupt a split with B, repeat with a trigger and with a hand pinch on Stop test. Verify the original pose, visibility, cut, quality, occlusion and undo history. Check session exit and headset removal during a run.
 - [ ] **Full body assembled (`LOD1`, panels hidden):** Walk around and move head side-to-side near the thorax and skull. Confirm rock-solid head tracking with zero translation/rotation jitter.
 - [ ] **Frame budget telemetry:** Inspect the `72 Hz (13.9 ms)` budget bar on the right panel with all systems visible, during continuous radial explosion, and during System Spread. Confirm `Auto 72Hz` maintains comfortable stereoscopic pacing.
+- [ ] **Room and transparency comparison** — At a fixed head distance and gaze, compare Studio, Theatrum and Lab with the same LOD, foveation and panel visibility. Log normal, Ghost Skeleton and X-Ray separately. Check silhouette contrast and look for shimmer at the feet.
 - [ ] **Non-blocking Web Worker loading:** Toggle heavy systems (muscular, vascular, nervous) OFF/ON and trigger `LOD0` drill-down while moving head continuously. Confirm zero tracking freezes or drops to 15 FPS during Meshopt decoding.
+- [ ] **Complete quality transitions** — With all systems visible and no drill-down, switch Balanced → High → Balanced. Check that `pendingLods` empties and all seven `mountedLods` entries reach the requested level each time. Check pacing after the last mount and exit XR mid-transition to verify desktop recovery.
 
 ## 2. P0 — Spatial Panels, Rays & Occlusion (M3)
 
@@ -36,6 +40,7 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 - [ ] **Boundaryless MR walking & wall-aware placement:** In MR, walk around the room without the Guardian "leaving boundary / set up boundary" loop (`XR CAPABILITIES` → `Ref Space: local-floor+unb`). Enter MR facing a nearby wall/corner and confirm the body spawns in open space (closer or rotated, with a `Placed in clear space` toast), never inside a wall.
 - [ ] **WebXR hand tracking gestures:** Set down Touch Plus controllers and confirm `Hands: ACTIVE` + visible hand rays & pinch rings; test 1-hand pinch panel click/slider drag, quick tap select, hold-and-drag body move/rotate (floor-clamped), 2-hand index pinch scale, and 2-hand middle pinch `Explode`.
 - [ ] **Freehand clipping plane & Split-Body frame pacing:** Sweep `Freehand` clip plane with left controller/hand and trigger Right-Trigger sword-swipe `Split-Body`. Confirm smooth `72–90 Hz` frame pacing (no drop to `20 FPS`), dark matte interior cut backfaces without z-fighting, and working `Freeze` / `Flip` / `Rejoin`.
+- [ ] **Split refinement in VR and MR** — Compare opening and steady-state pacing for sagittal and coronal cuts. Check both eyes for missing fragments while scaling and switching Auto/High mid-cut. Repeat in MR with Depth and Off at a fixed pose and record `depthLive`, `tris`, `fps` and `p95` for each interval.
 
 ## 5. P2 — Pin Quizzes & Remote Instructor SSE (M5)
 

@@ -108,3 +108,37 @@ Measured on the live `2,799`-structure `--publishable` dataset (`662,410` `LOD1`
 | Culled structures — Axial mid-cut (`y = 0.5`) / lower (`y = 0.3`) / upper (`y = 0.7`) | `0` (`0%`) | **`1,793` (`64.1%`)** / **`2,307` (`82.4%`)** / **`1,282` (`45.8%`)** |
 | Culled structures — Sagittal (`x = 0.5`) / Coronal (`z = 0.5`) | `0` (`0%`) | **`780` (`27.9%`)** / **`723` (`25.8%`)** |
 | MR depth-only hand occluder geometry (`XRHand`) | Not implemented (`renderOrder = 94` CGI overlay) | **`3` `InstancedMesh` draws** (`renderOrder = -10`, `colorWrite: false, depthWrite: true`) |
+
+## Split rendering and room draw order (2026-12-27)
+
+Tested on AMD Ryzen 9 7950X3D, headless Chromium 141.0.7390.0 with ANGLE SwiftShader, Three.js r184, Z-Anatomy `z-anatomy-master` (`publishable`, Blender 3.6.23, source SHA-256 `4065df6d3cf78aea7fbc4d3f8eb2004a2ada94ae3519c14edae56419d1755f78`). Counts below are submitted anatomy triangles for one camera in Studio with all seven systems and fascia visible, no selection, and 662,410 assembled LOD1 triangles. They exclude the grid and shadow. Compare commit `a711a69` with the completed split refinement. The first three cuts pass through body-local (0, 0.85, 0) m. The oblique cut passes through (0, 1.25, 0) m.
+
+| Plane normal | Previous split | Refined split | Reduction |
+| --- | ---: | ---: | ---: |
+| (1, 0, 0) | 1,130,613 | 779,041 | 31.1% |
+| (0, 1, 0) | 770,142 | 674,786 | 12.4% |
+| (0, 0, 1) | 1,171,726 | 757,798 | 35.3% |
+| (1, 1, -1) | 898,665 | 686,697 | 23.6% |
+
+In a separate 720 × 540 WebGL check with XR material settings, each of the four cuts at LOD1 and LOD0 produced identical RGBA bytes before and after triangle refinement at a fixed 0.44 m local gap. This compares the two stages of the new renderer. The initial sphere pass now includes an 8 mm margin, so its counts can exceed the old baseline. For example, the new initial Z cut at LOD1 submits 1,206,183 triangles. The subsequent refinement retains 757,798. A mid-cut swap to LOD0 on the oblique plane and a fresh cut at that LOD both submitted 2,571,796 triangles.
+
+Run `scripts/verify_browser.mjs` as described in [study tools](study-tools.md#developer-checks) for the Z cut, pixel comparison, X-Ray switch, rejoin and picking regression. The 1366 × 768 browser run submitted 15 calls for the split in normal and X-Ray, and 9 calls for the assembled Studio scene. The Lab and Theatrum opaque room draws followed the anatomy in a separate render-order trace. These tests do not measure Quest GPU time or stereo frame pacing.
+
+## Quest 3 follow-up (2026-12-27)
+
+Session `6b883141` contained 448 snapshots on Adreno 740. The following comparisons use periodic snapshots at 72 Hz, 3360 × 1760, assembled LOD1, shader quality 0, scale 1, horizontal model distance below 0.60 m and gaze angle below 50°. FPS and frame time are separate arithmetic means of the reported windows. Snapshots do not measure compositor timing or GPU execution time.
+
+| Mode | Samples | Mean FPS | Mean frame time (ms) |
+| --- | ---: | ---: | ---: |
+| VR Lab Perf normal | 13 | 69.9 | 14.33 |
+| VR Lab Perf Ghost Skeleton | 9 | 69.8 | 14.38 |
+| VR Lab Perf X-Ray | 5 | 69.2 | 14.50 |
+| VR Lab Perf Freehand | 25 | 53.1 | 19.69 |
+| MR Auto Split Depth | 3 | 30.0 | 33.33 |
+| MR Auto Split Off | 2 | 40.5 | 24.55 |
+| MR Auto Split HandsOnly | 2 | 38.5 | 26.05 |
+| MR Auto Split RoomMesh | 1 | 30.0 | 33.00 |
+
+The previous session `83100856` averaged 41.4 FPS in VR Studio Auto X-Ray (5 samples) under the same distance and gaze limits. Room and profile differed. The new MR session only exercised Off during Split. Small samples and head motion prevent isolating depth cost. Outside the table filters, the first MR split snapshot recorded a 666.2 ms maximum CPU-side render call. The log does not identify which part of the call stalled.
+
+The High readings predate the XR loader fix. With fascia hidden, a Chromium test on the above atlas counted 1,265,118 submitted anatomy triangles across two views at LOD1, 1,655,288 with only the skeleton upgraded and 4,792,714 at full LOD0 (twice the visible index counts divided by three). The change in Quest snapshots 106–107 was 390,170 triangles, exactly the skeletal delta. Suspending window animation callbacks in Chromium reproduced a stall after the first mount. With simulated XR callbacks, all seven upgrades completed while window callbacks remained suspended. Full LOD0 pacing still requires physical verification.

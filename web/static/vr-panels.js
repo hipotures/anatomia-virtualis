@@ -323,7 +323,7 @@ export class VrPanelRig {
   }
 
   getMeshes() {
-    return Object.values(this.panels).map((p) => p.mesh);
+    return Object.values(this.panels).filter((p) => p.mesh.visible).map((p) => p.mesh);
   }
 
   _syncLabelVisibility() {
@@ -857,17 +857,24 @@ export class VrPanelRig {
       { size: 15, font: MONO, color: "#e2e8f0" }
     );
 
-    // Info Panel Mode Switcher: Inspector vs 3D Pin Quiz (zero desktop keyboard needed)
+    // Keep diagnostic controls out of active quizzes.
     const quiz = m.getQuizSummary();
     const quizTab = m.getInfoTab() === "quiz" || quiz.active || quiz.finished;
-    p.addButton("info:tab:inspector", 20, 270, 220, 38, "Inspector", {
-      active: !quizTab,
+    const debug = !quizTab && m.getInfoTab() === "debug";
+    p.addButton("info:tab:inspector", 20, 270, 158, 42, "Inspector", {
+      active: !quizTab && !debug,
       onClick: () => m.setInfoTab("inspector"),
     });
-    p.addButton("info:tab:quiz", 250, 270, 220, 38, "Pin Quiz", {
+    p.addButton("info:tab:quiz", 188, 270, 158, 42, "Pin Quiz", {
       active: quizTab,
       onClick: () => m.setInfoTab("quiz"),
     });
+    if (!quiz.active && !quiz.finished) {
+      p.addButton("info:tab:debug", 356, 270, 158, 42, "Debug", {
+        active: debug,
+        onClick: () => m.setInfoTab("debug"),
+      });
+    }
     const sseCode = m.getSseCode();
     drawText(c, sseCode ? `SSE: ${sseCode}` : "SSE: OFF", p.pw - 20, 296, {
       size: 15,
@@ -876,6 +883,10 @@ export class VrPanelRig {
       color: sseCode ? "#34d399" : "#64748b",
     });
 
+    if (debug) {
+      this._paintBenchmark(c, p);
+      return;
+    }
     if (quizTab) {
       this._paintQuizSection(c, p, quiz);
       return;
@@ -961,6 +972,62 @@ export class VrPanelRig {
       size: 15,
       font: MONO,
       color: "#64748b",
+    });
+  }
+
+  _paintBenchmark(c, p) {
+    const m = this.model, test = m.getBenchmark();
+    const mr = m.getSceneState().passthroughActive;
+    const mono = { size: 16, font: MONO, color: "#94a3b8" };
+    const accent = { ...mono, weight: 700, color: "#38bdf8" };
+    drawText(c, `${mr ? "MR" : "VR"} PERFORMANCE TEST`, 20, 354, accent);
+    const time = Math.floor(test.seconds / 60) + ":" + String(test.seconds % 60).padStart(2, "0");
+    const length = `${test.count} stages / ~${time} + loading`;
+    drawText(c, length, 740, 354, { ...mono, align: "right" });
+    if (test.running) {
+      const countdown = test.phase === "countdown";
+      const title = countdown ? "Face forward" : `${test.index + 1} / ${test.count}   ${test.label}`;
+      drawText(c, title, 20, 404, { size: 26, weight: 700 });
+      drawText(c, test.phase === "settle" ? "Preparing" : `${test.remaining} s`, 740, 404,
+        { size: 20, align: "right", color: "#fbbf24" });
+      c.fillStyle = "#1e293b";
+      c.fillRect(20, 424, 720, 10);
+      c.fillStyle = "#38bdf8";
+      c.fillRect(20, 424, 720 * test.results.length / test.count, 10);
+      drawText(c, "Stay still. Press B or either trigger to stop.", 20, 477, { size: 20 });
+      p.addButton("info:test:stop", 20, 502, 720, 60, "Stop test", {
+        accent: "#fbbf24", onClick: () => m.stopBenchmark(),
+      });
+    } else {
+      drawText(c, "Stay seated or standing. Look straight ahead after Start.", 20, 400, { size: 20 });
+      drawText(c, "The atlas moves. Your view stays head-tracked.", 20, 434, { size: 20 });
+      drawText(c, mr ? "Depth / Off / Hands / Mesh  ·  Same cut and pose"
+                     : "Studio / Lab / Theatrum  ·  Same head close-up", 20, 473, mono);
+      p.addButton("info:test:start", 20, 502, 720, 60, `Start ${mr ? "MR" : "VR"} test`, {
+        active: true, onClick: () => m.startBenchmark(),
+      });
+    }
+    if (test.logError) {
+      drawText(c, "Telemetry upload failed. Check the server log.", 20, 601,
+        { size: 19, color: "#fbbf24" });
+    } else {
+      drawText(c, test.running ? "RECORDING" : test.message || "AUTOMATIC TELEMETRY", 20, 601, accent);
+    }
+    if (test.run) drawText(c, test.run, 740, 601, { ...mono, align: "right" });
+    if (!test.results.length) {
+      ["Full rotation, head and chest close-ups", "Ghost, X-Ray, peeling, radial explode and spread",
+       "Freehand cut, split body and quality profiles", "Stop at any time to restore your scene."]
+        .forEach((line, i) => drawText(c, line, 20, 652 + 40 * i, { size: 19, color: "#cbd5e1" }));
+      return;
+    }
+    drawText(c, test.running ? "LAST STAGES" : "SLOWEST STAGES", 20, 647, mono);
+    drawText(c, "FPS      P95 MS", 740, 647, { ...mono, align: "right" });
+    const rows = test.running ? test.results.slice(-5) : [...test.results].sort((a, b) => a.fps - b.fps).slice(0, 5);
+    rows.forEach((row, i) => {
+      const y = 686 + i * 40;
+      drawText(c, row.label, 20, y, { size: 20 });
+      drawText(c, row.fps.toFixed(1), 620, y, { ...accent, align: "right" });
+      drawText(c, row.p95.toFixed(1), 740, y, { ...mono, align: "right" });
     });
   }
 

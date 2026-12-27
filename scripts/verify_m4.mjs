@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
+  appendSplitTriangles,
   collectDrilldownSet,
   computeDrilldownFraming,
   computeFreehandClippingPlane,
@@ -48,6 +49,27 @@ console.log("[PASS] M4 ES module syntax checks");
   assert.ok(Math.abs(flipped.constant + plane.constant) < 1e-6);
 }
 console.log("[PASS] Freehand oblique clipping plane & flip math");
+
+// Batch indices are global. Preserve preceding geometry, winding, crossings
+// and the near-plane margin used for thin strands expanded in the shader.
+for (const Index of [Uint16Array, Uint32Array]) {
+  const positions = new Float32Array([
+    0, 0, 0,
+    2, 0, 0,  3, 0, 0,  2, 0, 1,
+    0, 0, 0,  0, 1, 0,  0, 0, 1,
+    1, 0, 0,  1.007, 0, 0,
+  ]);
+  const indices = new Index([1, 2, 3, 4, 5, 6, 2, 4, 6, 7, 1, 3, 8, 2, 3]);
+  const a = new Index(18), b = new Index(18);
+  const offsets = { a: 3, b: 0 };
+  const scale = Math.SQRT1_2;
+  appendSplitTriangles(indices, positions, { vertexStart: 1, vertexCount: 8 },
+    { normal: { x: scale, y: -scale, z: 0 }, constant: -scale },
+    new Uint8Array(9), a, b, offsets);
+  assert.deepEqual([...a.slice(0, offsets.a)], [0, 0, 0, 1, 2, 3, 2, 4, 6, 7, 1, 3, 8, 2, 3]);
+  assert.deepEqual([...b.slice(0, offsets.b)], [4, 5, 6, 2, 4, 6, 7, 1, 3, 8, 2, 3]);
+}
+console.log("[PASS] Split triangle partition, winding and margin for both index widths");
 
 // 3. Focus Drill-down set, framing, visibility, and local explosion
 {

@@ -70,6 +70,7 @@ export class TelemetryLogger {
     this.ctrlTiming = new TimingAccumulator();
     this.renderTiming = new TimingAccumulator();
     this.failures = 0;
+    this.failedPosts = 0;
     this._timer = null;
     this._sentUa = false;
   }
@@ -101,7 +102,7 @@ export class TelemetryLogger {
   }
 
   /** Send one snapshot immediately (e.g. on XR enter/exit or mode change). */
-  flush(event = null) {
+  flush(event = null, extra = {}) {
     if (!event && !this.isActive()) {
       this.tickTiming.reset();
       this.occlTiming.reset();
@@ -138,6 +139,7 @@ export class TelemetryLogger {
       renderCpuAvg: render.avg,
       renderCpuMax: render.max,
       ...payload,
+      ...extra,
     };
     if (!this._sentUa) {
       body.ua = navigator.userAgent;
@@ -150,9 +152,11 @@ export class TelemetryLogger {
       keepalive: true,
     })
       .then((r) => {
+        if (!r.ok) this.failedPosts++;
         this.failures = r.ok ? 0 : this.failures + 1;
       })
       .catch(() => {
+        this.failedPosts++;
         this.failures += 1;
       });
   }

@@ -102,6 +102,76 @@ export function createTissuePaletteTexture(THREE) {
   return tex;
 }
 
+// With MSAA the pixel centre can be outside a thin triangle. Interpolate
+// the clip position inside the covered area so a wholly rejected triangle
+// cannot leave stray edge samples when the split index buffer changes.
+function useCentroidClipping(THREE, shader) {
+  for (const stage of ["vertex", "fragment"]) {
+    const chunk = `clipping_planes_pars_${stage}`;
+    const source = THREE.ShaderChunk[chunk].replace(
+      "varying vec3 vClipPosition",
+      "centroid varying vec3 vClipPosition"
+    );
+    const key = `${stage}Shader`;
+    shader[key] = shader[key].replace(`#include <${chunk}>`, source);
+  }
+}
+
+// XR composites many transparent layers. Keep the Fresnel silhouette and
+// system tint, but skip per-layer specular lighting on the headset.
+export function createGhostMaterial(THREE, color, uniforms, clippingPlanes, { xr, batched, splitB }) {
+  const options = {
+    color,
+    transparent: true,
+    opacity: splitB ? 0.24 : 0.18,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    clippingPlanes,
+  };
+  const mat = xr
+    ? new THREE.MeshLambertMaterial(options)
+    : new THREE.MeshStandardMaterial({
+        ...options,
+        roughness: splitB ? 0.42 : 0.65,
+        metalness: splitB ? 0.04 : 0,
+      });
+  mat.customProgramCacheKey = () => batched ? "av-xray-fresnel-v2" : "av-xray-fresnel-fast-v2";
+  mat.onBeforeCompile = (shader) => {
+    useCentroidClipping(THREE, shader);
+    if (!batched) {
+      shader.uniforms.uAvExplodeFactor = uniforms.explodeFactor;
+      shader.uniforms.uAvRadialLiftY = uniforms.radialLiftY;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+attribute vec3 avExplode;
+uniform float uAvExplodeFactor;
+uniform float uAvRadialLiftY;`
+        )
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+if (uAvExplodeFactor > 0.0) {
+  transformed += avExplode * uAvExplodeFactor;
+  transformed.y += uAvRadialLiftY;
+}`
+        );
+    }
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <dithering_fragment>",
+      `#include <dithering_fragment>
+{
+  vec3 xrN = normalize(vNormal);
+  vec3 xrV = normalize(vViewPosition);
+  float xrF = pow(1.0 - clamp(abs(dot(xrN, xrV)), 0.0, 1.0), 2.1);
+  gl_FragColor.a = mix(0.055, 0.34, xrF);
+}`
+    );
+  };
+  return mat;
+}
+
 export function defaultTissueSide(THREE, systemId) {
   // Connective system includes thin sheet membranes/fasciae; the other 6 systems (96% of tris)
   // are outward-wound closed anatomical solids and benefit from hardware backface culling.
@@ -153,8 +223,9 @@ export function createTissueBatchedMaterial(
   // All 7 systems share identical GLSL (per-system color/axes are uniforms), so sharing
   // one cache key per variant collapses 15 PBR shader compilations down to 3 and avoids
   // gl.useProgram() pipeline flushes between systems.
-  mat.customProgramCacheKey = () => `av-tissue-pbr-v4-${variantKey}`;
+  mat.customProgramCacheKey = () => `av-tissue-pbr-v5-${variantKey}`;
   mat.onBeforeCompile = (shader) => {
+    useCentroidClipping(THREE, shader);
     if (batched && sharedUniforms.axes) {
       shader.uniforms.uAvAxes = sharedUniforms.axes;
     }

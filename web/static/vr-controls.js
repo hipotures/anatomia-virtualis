@@ -223,6 +223,16 @@ export class VrControllerManager {
   _bindEvents() {
     const bindHand = (el, hand) => {
       if (!el) return;
+      // Keep tracking and aiming active during a test. Any trigger or B can
+      // stop the run even when the model obscures the debug panel.
+      for (const type of ["triggerdown", "gripdown", "thumbstickdown", "abuttondown",
+                          "bbuttondown", "xbuttondown", "ybuttondown"]) {
+        el.addEventListener(type, (event) => {
+          if (!this.panelRig.model.isBenchmarkRunning?.()) return;
+          event.stopImmediatePropagation();
+          if (type === "triggerdown" || type === "bbuttondown") this.panelRig.model.stopBenchmark();
+        }, true);
+      }
       el.addEventListener("thumbstickmoved", (e) => {
         const d = e.detail || {};
         if (hand === "left") {
@@ -965,7 +975,8 @@ export class VrControllerManager {
     // 1. Locomotion (Left Stick), Smooth Model Orbit & Elevator (Right Stick)
     this.camEl.object3D.getWorldQuaternion(this._tmpQuat);
     this._tmpHeadEuler.setFromQuaternion(this._tmpQuat, "YXZ");
-    if (this.locomotionEnabled) {
+    const testing = this.panelRig.model.isBenchmarkRunning?.();
+    if (this.locomotionEnabled && !testing) {
       const [dx, dz] = computeLocomotionDelta(
         this.leftStick.x,
         this.leftStick.y,
@@ -1041,7 +1052,7 @@ export class VrControllerManager {
     }
 
     // Keep VR viewer inside room floor/ceiling/walls for enclosed environments ("theatrum", "lab").
-    const bounds = this.anatomyScene.getCameraBounds?.();
+    const bounds = !testing && this.anatomyScene.getCameraBounds?.();
     if (bounds) {
       const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
       this.rigEl.object3D.updateMatrixWorld(true);
@@ -1190,6 +1201,7 @@ export class VrControllerManager {
     // 3c. Freehand oblique clipping plane bound to left Touch Plus controller pose
     // (yields automatically when WebXR Hand Tracking owns the left hand)
     if (
+      !testing &&
       this.anatomyScene.state.clipAxis === "freehand" &&
       !this.anatomyScene.state.clipFrozen &&
       !activeHands?.left &&

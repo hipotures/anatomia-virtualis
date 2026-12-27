@@ -355,6 +355,9 @@ export class AnatomyPicker {
       scratchRc.near = 0;
       scratchRc.far = bestLocalDist;
       scratchMesh.geometry = geo;
+      // Match the visible faces in normal, split and transparent modes. An
+      // invisible backface must not intercept a ray aimed at a deeper organ.
+      scratchMesh.material.side = rec.batchedMesh.material.side;
 
       const blocks = geo.userData.faceBounds;
       const hits = [];

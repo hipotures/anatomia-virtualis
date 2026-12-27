@@ -32,9 +32,9 @@ try {
       T = s.THREE,
       r = s.sceneEl.renderer;
     s.sceneEl.pause();
-    const render = () => {
+    const render = (camera = s.sceneEl.camera) => {
       r.info.reset();
-      r.render(s.sceneEl.object3D, s.sceneEl.camera);
+      r.render(s.sceneEl.object3D, camera);
       return [r.info.render.calls, r.info.render.triangles];
     };
     s.setShowFascia(true);
@@ -46,6 +46,49 @@ try {
     s.setEnvironment("studio");
     s.setVisualMode("xray");
     results.xray = render();
+    const systems = [...s.systems.values()];
+    const anatomyTriangles = () => systems.reduce((total, rec) => total +
+      (rec.fastMesh.visible ? rec.fastMesh.geometry.drawRange.count / 3 : 0) +
+      (rec.splitMeshB?.visible ? rec.splitMeshB.geometry.drawRange.count / 3 : 0), 0);
+    results.assembled = anatomyTriangles();
+    s.setImmersiveRendering(true);
+    results.xrGhost = systems.every((rec) =>
+      rec.fastMesh.material.isMeshLambertMaterial && rec.batchedMesh.material.isMeshLambertMaterial);
+    results.xrXray = render();
+    s.setVisualMode("normal");
+    // Hold the view and cut still while the XR index refinement runs.
+    const camera = new T.PerspectiveCamera(50, 1366 / 768, 0.01, 20);
+    camera.position.set(0, 0.85, 2.6);
+    const pixels = () => {
+      const gl = r.getContext();
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+      const data = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      return data;
+    };
+    const point = new T.Vector3(0, 0.85, 0).applyMatrix4(s.pivotGroup.matrixWorld);
+    s.setSplitCut([0, 0, 1], point.toArray());
+    s.splitState.currentGap = s.splitState.targetGap;
+    s.splitState.startMs -= s.splitState.durationMs;
+    s._syncSplitHalves();
+    results.coarse = anatomyTriangles();
+    render(camera);
+    const before = pixels();
+    for (let i = 0; i < systems.length; i++) s._stepFrame(1000 / 72);
+    results.refined = anatomyTriangles();
+    results.split = render(camera);
+    results.sameSplitImage = pixels().every((value, i) => value === before[i]);
+    const versions = systems.map((rec) => rec.fastMesh.geometry.index.version);
+    s.setVisualMode("xray");
+    results.splitXray = render();
+    results.keptIndices = systems.every((rec, i) =>
+      rec.fastMesh.geometry.index.version === versions[i] &&
+      rec.splitMeshB.material.isMeshLambertMaterial &&
+      rec.splitMeshB.material.clippingPlanes[0] === s.splitState.planeB);
+    s.clearSplitCut({ animate: false });
+    results.rejoined = anatomyTriangles();
+    s.setImmersiveRendering(false);
+    results.desktopRestored = systems.every((rec) => rec.fastMesh.material.isMeshStandardMaterial);
     s.setVisualMode("normal");
     let times = [],
       different = 0;
@@ -84,6 +127,11 @@ try {
   });
   console.log(stats);
   assert.equal(stats.different, 0);
+  assert.ok(stats.xrGhost && stats.keptIndices && stats.desktopRestored);
+  assert.deepEqual(stats.xrXray, stats.xray);
+  assert.ok(stats.refined >= stats.assembled && stats.refined < stats.coarse);
+  assert.ok(stats.sameSplitImage);
+  assert.equal(stats.rejoined, stats.assembled);
   assert.ok(stats.error < 0.00001);
   if (stats.multi) assert.ok(stats.hall[0] <= 25);
   const click = (id) => p.evaluate((id) => document.querySelector(id).click(), id);

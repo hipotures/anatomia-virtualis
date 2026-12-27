@@ -2,6 +2,8 @@
 // desktop orbit/pan/zoom camera rig, clipping plane, ghosting, and `batchId` raycast picking.
 
 import {
+  appendSplitTriangles,
+  SPLIT_MARGIN,
   collectDrilldownSet,
   collectLocalExplodeSet,
   computeBodyPoseTransform,
@@ -23,6 +25,7 @@ import { sectionPlanes } from "./sections.js";
 import { DissectionHistory } from "./dissection-history.js";
 import {
   clipTissueSide,
+  createGhostMaterial,
   createTissueBatchedMaterial,
   createTissuePaletteTexture,
   defaultTissueSide,
@@ -208,6 +211,7 @@ export class AnatomyScene {
       standingHeightM: 1.75,
       rawBakedHeightM: 1.7041,
     };
+    this._immersiveRendering = false;
     this._shaderQualityUniform = { value: 1.0 };
     this._tissueUniforms = {
       paletteTex: { value: createTissuePaletteTexture(this.THREE) },
@@ -859,6 +863,33 @@ export class AnatomyScene {
     this._lastFrameTime = performance.now();
   }
 
+  _createGhost(rec, { batched = false, splitB = false } = {}) {
+    return createGhostMaterial(
+      this.THREE,
+      rec.def.default_color || (splitB ? "#7dd3fc" : "#cccccc"),
+      this._tissueUniforms,
+      splitB ? this._splitPlanesB : this.clipPlanes,
+      { xr: this._immersiveRendering, batched, splitB }
+    );
+  }
+
+  setImmersiveRendering(enabled) {
+    if (this._immersiveRendering === enabled) return;
+    this._immersiveRendering = enabled;
+    for (const [systemId, rec] of this.systems) {
+      if (!rec.batchedMesh) continue;
+      rec.ghostMaterial.dispose();
+      rec.fastGhostMaterial.dispose();
+      rec.ghostMaterial = this._createGhost(rec, { batched: true });
+      rec.fastGhostMaterial = this._createGhost(rec);
+      if (rec.splitGhostMatB) {
+        rec.splitGhostMatB.dispose();
+        rec.splitGhostMatB = this._createGhost(rec, { splitB: true });
+      }
+      this._syncSystemRenderMode(systemId);
+    }
+  }
+
   setShaderQuality(level) {
     const q = level >= 0.5 ? 1.0 : 0.0;
     this._shaderQualityUniform.value = q;
@@ -910,10 +941,12 @@ export class AnatomyScene {
     // Step smooth 2-halves Split-Body separation / rejoining animation
     if (this.splitState) {
       const sp = this.splitState;
+      if (!sp.closing && sp.pendingSystems.size) this._refineSplitSystem();
       const rawT = Math.min(1, (now - sp.startMs) / Math.max(1, sp.durationMs));
       const eased = 1 - Math.pow(1 - rawT, 3);
       const nextGap = sp.startGap + (sp.targetGap - sp.startGap) * eased;
-      if (Math.abs(nextGap - sp.currentGap) > 1e-5 || rawT >= 1) {
+      const finish = rawT >= 1 && (sp.closing || sp.currentGap !== sp.targetGap);
+      if (Math.abs(nextGap - sp.currentGap) > 1e-5 || finish) {
         sp.currentGap = rawT >= 1 ? sp.targetGap : nextGap;
         if (sp.closing && rawT >= 1) {
           this._finalizeClearSplit();
@@ -1072,6 +1105,7 @@ export class AnatomyScene {
         splitMeshB: null,
         fastIndexArray: null,
         splitIndexArrayB: null,
+        splitVertexSides: null,
         fastIndexDirty: true,
         fastSkipId: null,
         systemShown: true,
@@ -1147,6 +1181,7 @@ export class AnatomyScene {
       sGeo.dispose();
       rec.splitMeshB = null;
       rec.splitIndexArrayB = null;
+      rec.splitVertexSides = null;
     }
     if (rec.fastMesh) {
       this.pivotGroup.remove(rec.fastMesh);
@@ -1173,7 +1208,6 @@ export class AnatomyScene {
       this.picker.removeSystem(systemId);
     }
 
-    const baseColor = new THREE.Color(rec.def.default_color || "#cccccc");
     const activeClips = this.clipPlanes;
     const solidSide =
       activeClips.length > 0 ? clipTissueSide(THREE, systemId) : defaultTissueSide(THREE, systemId);
@@ -1211,81 +1245,10 @@ export class AnatomyScene {
       rec.fastSolidMaterial.side = solidSide;
     }
 
-    if (!rec.ghostMaterial) {
-      // Single-pass FrontSide Fresnel X-Ray: halves rendered triangles vs DoubleSide
-      // (2.51M vs 5.03M at LOD0) while giving crisp organ silhouettes.
-      rec.ghostMaterial = new THREE.MeshStandardMaterial({
-        color: baseColor,
-        roughness: 0.65,
-        metalness: 0.0,
-        transparent: true,
-        opacity: 0.18,
-        depthWrite: false,
-        side: THREE.FrontSide,
-        clippingPlanes: activeClips,
-      });
-      rec.ghostMaterial.customProgramCacheKey = () => "av-xray-fresnel-v1";
-      rec.ghostMaterial.onBeforeCompile = (shader) => {
-        shader.fragmentShader = shader.fragmentShader.replace(
-          "#include <dithering_fragment>",
-          `#include <dithering_fragment>
-{
-  vec3 xrN = normalize(vNormal);
-  vec3 xrV = normalize(vViewPosition);
-  float xrF = pow(1.0 - clamp(abs(dot(xrN, xrV)), 0.0, 1.0), 2.1);
-  gl_FragColor.a = mix(0.055, 0.34, xrF);
-}`
-        );
-      };
-    } else {
-      rec.ghostMaterial.clippingPlanes = activeClips;
-    }
-
-    if (!rec.fastGhostMaterial) {
-      rec.fastGhostMaterial = new THREE.MeshStandardMaterial({
-        color: baseColor,
-        roughness: 0.65,
-        metalness: 0.0,
-        transparent: true,
-        opacity: 0.18,
-        depthWrite: false,
-        side: THREE.FrontSide,
-        clippingPlanes: activeClips,
-      });
-      rec.fastGhostMaterial.customProgramCacheKey = () => "av-xray-fresnel-fast-v1";
-      rec.fastGhostMaterial.onBeforeCompile = (shader) => {
-        shader.uniforms.uAvExplodeFactor = this._tissueUniforms.explodeFactor;
-        shader.uniforms.uAvRadialLiftY = this._tissueUniforms.radialLiftY;
-        shader.vertexShader = shader.vertexShader
-          .replace(
-            "#include <common>",
-            `#include <common>
-attribute vec3 avExplode;
-uniform float uAvExplodeFactor;
-uniform float uAvRadialLiftY;`
-          )
-          .replace(
-            "#include <begin_vertex>",
-            `#include <begin_vertex>
-if (uAvExplodeFactor > 0.0) {
-  transformed += avExplode * uAvExplodeFactor;
-  transformed.y += uAvRadialLiftY;
-}`
-          );
-        shader.fragmentShader = shader.fragmentShader.replace(
-          "#include <dithering_fragment>",
-          `#include <dithering_fragment>
-{
-  vec3 xrN = normalize(vNormal);
-  vec3 xrV = normalize(vViewPosition);
-  float xrF = pow(1.0 - clamp(abs(dot(xrN, xrV)), 0.0, 1.0), 2.1);
-  gl_FragColor.a = mix(0.055, 0.34, xrF);
-}`
-        );
-      };
-    } else {
-      rec.fastGhostMaterial.clippingPlanes = activeClips;
-    }
+    rec.ghostMaterial ??= this._createGhost(rec, { batched: true });
+    rec.fastGhostMaterial ??= this._createGhost(rec);
+    rec.ghostMaterial.clippingPlanes = activeClips;
+    rec.fastGhostMaterial.clippingPlanes = activeClips;
 
     const maxInstances = Math.max(1, decoded.parts.length);
     const maxVertices = Math.max(3, decoded.totalVertices);
@@ -1345,6 +1308,8 @@ if (uAvExplodeFactor > 0.0) {
       rec.batchIndexByStructureId.set(part.structureId, instanceId);
       rec.partGeometries.set(part.structureId, geo);
       rec.partIndexRanges.set(part.structureId, {
+        vertexStart: range.vertexStart,
+        vertexCount: range.vertexCount,
         indexStart: range.indexStart,
         indexCount: range.indexCount,
       });
@@ -1383,12 +1348,11 @@ if (uAvExplodeFactor > 0.0) {
     this.pivotGroup.add(fastMesh);
 
     this.picker.registerSystem(systemId, rec);
+    // Both destinations must exist before a mid-cut LOD swap rebuilds indices.
+    if (this.splitState) this._ensureSplitMeshB(systemId);
     this.applyDissectionState(systemId);
     this.applyVisibilityAndHighlights(systemId);
-    if (this.splitState) {
-      this._ensureSplitMeshB(systemId);
-      this._syncSplitHalves();
-    }
+    if (this.splitState) this._syncSplitHalves();
   }
 
   setPaletteMode(mode) {
@@ -1522,6 +1486,7 @@ if (uAvExplodeFactor > 0.0) {
     this.rootGroup.rotation.set(xform.rotation[0], xform.rotation[1], xform.rotation[2]);
     this.rootGroup.updateMatrixWorld(true);
     this.refreshAxialClipPlane();
+    if (this.splitState) this._syncSplitHalves();
     return xform;
   }
 
@@ -2108,6 +2073,12 @@ float avNoise3(vec3 x) {
     }
     if(this.lab)this.lab.visible=next==="lab";
     this.theatrum?.setVisible(isTheatrum);
+    // Populate depth with opaque anatomy and panels before shading the room.
+    // Nested furniture groups reset Three.js group order, so order the meshes.
+    const room = isTheatrum ? this.theatrum?.group : next === "lab" ? this.lab : null;
+    room?.traverse((obj) => {
+      if (obj.isMesh) obj.renderOrder = 30;
+    });
     if (this.studioGrid) {
       this.studioGrid.visible = next==="studio";
     }
@@ -2760,7 +2731,8 @@ float avNoise3(vec3 x) {
 
   setVisualMode(mode) {
     this.state.visualMode = mode;
-    this.applyVisibilityAndHighlights();
+    // Ghost and X-Ray change materials only. Keep the existing split indices.
+    for (const id of this.systems.keys()) this._syncSystemRenderMode(id);
   }
 
   _syncPivotAndHeight() {
@@ -2924,25 +2896,9 @@ float avNoise3(vec3 x) {
       rec.splitSolidMatB.clippingPlanes = planeB;
       rec.splitSolidMatB.side = splitSide;
     }
-    if (!rec.splitGhostMatB) {
-      rec.splitGhostMatB = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(rec.def.default_color || "#7dd3fc"),
-        roughness: 0.42,
-        metalness: 0.04,
-        transparent: true,
-        opacity: 0.24,
-        depthWrite: false,
-        side: THREE.FrontSide,
-        clippingPlanes: planeB,
-      });
-      rec.splitGhostMatB.customProgramCacheKey = () => "av-fast-ghost-v1";
-      rec.splitGhostMatB.onBeforeCompile = rec.fastGhostMaterial.onBeforeCompile;
-    } else {
-      rec.splitGhostMatB.clippingPlanes = planeB;
-    }
+    rec.splitGhostMatB ??= this._createGhost(rec, { splitB: true });
     if (!rec.splitMeshB) {
-      // Zero-copy shared GPU VBO with fastMesh + dedicated lightweight index buffer so
-      // Half B only draws structures on its side of the cut (~55% of tris instead of 100%).
+      // Share vertex buffers with half A, but submit a separate range of indices.
       const srcFastGeo = rec.fastMesh.geometry;
       const splitGeoB = new THREE.BufferGeometry();
       splitGeoB.setAttribute("position", srcFastGeo.getAttribute("position"));
@@ -2963,6 +2919,7 @@ float avNoise3(vec3 x) {
       meshB.visible = false;
       rec.splitMeshB = meshB;
       rec.splitIndexArrayB = splitIndexArrayB;
+      rec.splitVertexSides = new Uint8Array(srcFastGeo.getAttribute("position").count);
       this.pivotGroup.add(meshB);
     }
   }
@@ -2972,14 +2929,12 @@ float avNoise3(vec3 x) {
     this._splitCulledIdsB.clear();
     const sp = this.splitState;
     if (!sp) return;
-    const nx = sp.localNormal.x;
-    const ny = sp.localNormal.y;
-    const nz = sp.localNormal.z;
-    const d = -(nx * sp.localPoint.x + ny * sp.localPoint.y + nz * sp.localPoint.z);
+    const { x: nx, y: ny, z: nz } = sp.localPlane.normal;
+    const d = sp.localPlane.constant;
     for (const [structId, sphere] of this._structureSpheres.entries()) {
       const dist = nx * sphere.cx + ny * sphere.cy + nz * sphere.cz + d;
-      if (dist < -sphere.r) this._splitCulledIdsA.add(structId);
-      if (dist > sphere.r) this._splitCulledIdsB.add(structId);
+      if (dist < -sphere.r - SPLIT_MARGIN) this._splitCulledIdsA.add(structId);
+      if (dist > sphere.r + SPLIT_MARGIN) this._splitCulledIdsB.add(structId);
     }
     this.telemetry.clipCulledCount = Math.min(
       this._splitCulledIdsA.size,
@@ -3049,6 +3004,10 @@ float avNoise3(vec3 x) {
     this.splitState = {
       localNormal,
       localPoint,
+      localPlane,
+      // In XR show the sphere-culled cut immediately. Spread the extra index
+      // work over the opening animation, one system per frame.
+      pendingSystems: new Set(this._immersiveRendering ? this.systems.keys() : []),
       targetGap: gapMeters,
       startGap: 0,
       currentGap: 0,
@@ -3346,6 +3305,16 @@ float avNoise3(vec3 x) {
     return true;
   }
 
+  _refineSplitSystem() {
+    const pending = this.splitState.pendingSystems;
+    const id = pending.values().next().value;
+    pending.delete(id);
+    const rec = this.systems.get(id);
+    if (!rec?.fastMesh) return;
+    rec.fastIndexDirty = true;
+    this._syncSystemRenderMode(id);
+  }
+
   _rebuildFastMeshIndex(rec, skipId = null) {
     const batched = rec.batchedMesh;
     const fastMesh = rec.fastMesh;
@@ -3354,10 +3323,11 @@ float avNoise3(vec3 x) {
     const srcIdx = batched.geometry.getIndex()?.array;
     if (!srcIdx) return;
 
-    const isSplit = Boolean(this.splitState);
-    const splitIdxB = isSplit ? rec.splitIndexArrayB : null;
-    let writeOff = 0;
-    let writeOffB = 0;
+    const split = this.splitState;
+    const splitIdxB = split ? rec.splitIndexArrayB : null;
+    const refine = split && !split.pendingSystems.has(rec.def.id);
+    const positions = batched.geometry.getAttribute("position").array;
+    const offsets = { a: 0, b: 0 };
 
     for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
       if (structId === skipId) continue;
@@ -3365,33 +3335,38 @@ float avNoise3(vec3 x) {
       const r = rec.partIndexRanges.get(structId);
       if (!r || r.indexCount <= 0) continue;
       const slice = srcIdx.subarray(r.indexStart, r.indexStart + r.indexCount);
-      if (isSplit) {
-        if (!this._splitCulledIdsA.has(structId)) {
-          fastIdx.set(slice, writeOff);
-          writeOff += r.indexCount;
-        }
-        if (splitIdxB && !this._splitCulledIdsB.has(structId)) {
-          splitIdxB.set(slice, writeOffB);
-          writeOffB += r.indexCount;
-        }
-      } else {
-        fastIdx.set(slice, writeOff);
-        writeOff += r.indexCount;
+      const keepA = !split || !this._splitCulledIdsA.has(structId);
+      const keepB = splitIdxB && !this._splitCulledIdsB.has(structId);
+      if (refine && keepA && keepB) {
+        appendSplitTriangles(
+          slice, positions, r, split.localPlane, rec.splitVertexSides, fastIdx, splitIdxB, offsets
+        );
+        continue;
+      }
+      if (keepA) {
+        fastIdx.set(slice, offsets.a);
+        offsets.a += r.indexCount;
+      }
+      if (keepB) {
+        splitIdxB.set(slice, offsets.b);
+        offsets.b += r.indexCount;
       }
     }
 
-    const idxAttr = fastMesh.geometry.getIndex();
-    fastMesh.geometry.setDrawRange(0, writeOff);
-    idxAttr.needsUpdate = true;
-
-    if (isSplit && rec.splitMeshB && splitIdxB) {
-      const idxAttrB = rec.splitMeshB.geometry.getIndex();
-      rec.splitMeshB.geometry.setDrawRange(0, writeOffB);
-      idxAttrB.needsUpdate = true;
-    }
+    this._updateIndexRange(fastMesh.geometry, offsets.a);
+    if (splitIdxB) this._updateIndexRange(rec.splitMeshB.geometry, offsets.b);
 
     rec.fastIndexDirty = false;
     rec.fastSkipId = skipId;
+  }
+
+  _updateIndexRange(geometry, count) {
+    geometry.setDrawRange(0, count);
+    if (!count) return;
+    const index = geometry.getIndex();
+    index.clearUpdateRanges();
+    index.addUpdateRange(0, count);
+    index.needsUpdate = true;
   }
 
   _syncSystemRenderMode(systemId) {

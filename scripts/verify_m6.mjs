@@ -16,9 +16,31 @@ import { intersectRayAabb } from "../web/static/picking.js";
 import {
   LodQueueCoordinator,
   QualityController,
+  waitForLodFrame,
 } from "../web/static/vr-logic.js";
 
 const BASE_URL = process.env.AV_TEST_URL || "";
+
+// No window frame callbacks are available in this simulated XR session.
+{
+  const session = new EventTarget();
+  let next;
+  session.requestAnimationFrame = (cb) => { next = cb; };
+  let resumed = false;
+  const frame = waitForLodFrame(session).then(() => { resumed = true; });
+  await Promise.resolve();
+  assert.equal(resumed, false);
+  next();
+  await frame;
+  assert.equal(resumed, true);
+
+  const exiting = waitForLodFrame(session);
+  session.dispatchEvent(new Event("end"));
+  await exiting;
+  session.requestAnimationFrame = () => { throw new DOMException("Ended", "InvalidStateError"); };
+  await waitForLodFrame(session);
+  console.log("[PASS] LOD waits follow XR frames and release on session end");
+}
 
 // 1. ES module syntax checks
 for (const f of [

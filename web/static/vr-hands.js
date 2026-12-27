@@ -708,6 +708,7 @@ export class VrHandManager {
 
         // Left-hand closed fist toggles Freeze when palm Freehand Clip is active
         if (
+          !this.panelRig.model.isBenchmarkRunning?.() &&
           side === "left" &&
           h.fistActive &&
           !wasFist &&
@@ -733,7 +734,8 @@ export class VrHandManager {
 
         if (nextCombined && !prevCombined) this._onPinchStart(side, h);
         if (!nextCombined && prevCombined) this._onPinchEnd(side, h);
-        if (mRes.justStarted && this.hands.left.midPinch.active && this.hands.right.midPinch.active) {
+        if (!this.panelRig.model.isBenchmarkRunning?.() &&
+            mRes.justStarted && this.hands.left.midPinch.active && this.hands.right.midPinch.active) {
           const d = Math.hypot(
             this.hands.right.pinchPos[0] - this.hands.left.pinchPos[0],
             this.hands.right.pinchPos[1] - this.hands.left.pinchPos[1],
@@ -804,8 +806,12 @@ export class VrHandManager {
     }
 
     this._updateHandMeshes(useMrOcclusion);
-    this._updateWristDock(headPosArr);
-    this._updateActiveManipulations();
+    if (this.panelRig.model.isBenchmarkRunning?.()) {
+      this.wristVisible = this.wristMesh.visible = false;
+    } else {
+      this._updateWristDock(headPosArr);
+      this._updateActiveManipulations();
+    }
     this._updateHandBeams();
   }
 
@@ -859,6 +865,11 @@ export class VrHandManager {
   }
 
   _onPinchStart(side, h) {
+    if (this.panelRig.model.isBenchmarkRunning?.()) {
+      const closest = this._raycastClosest(h.rayOrigin, h.rayDir);
+      if (closest?.hit?.widget?.id === "info:test:stop") this.panelRig.model.stopBenchmark();
+      return;
+    }
     if (this.organGrab) return;
     // 1. Check 2-hand pinch first (both hands pinching simultaneously, not holding panel/organ)
     const otherSide = side === "left" ? "right" : "left";

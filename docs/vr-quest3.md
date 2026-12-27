@@ -41,10 +41,32 @@ Modeled on FlightShadow's Quest 3 panel discipline:
 
 ## 4. `Auto 72Hz` Adaptive Quality Controller (`web/static/vr-logic.js`)
 
-Tracks a rolling 45-frame window against the `13.9 ms` (`72 Hz`) budget:
-- Starts at `Balanced` (`DPR 1.0`, `LOD1` = `636,178` triangles, `6.32 MiB`).
-- Steps down (`DPR 1.0 → 0.85 → 0.72`, forcing `LOD1`) if rolling average exceeds `14.5 ms` or p90 exceeds `16.5 ms` for `> 1.2 s`.
-- Steps up conservatively (`DPR 1.15`, `LOD0`) only after `> 3.5 s` with rolling average `< 10.5 ms` and p90 `< 12.0 ms`.
+The client requests 72 Hz when supported and uses the reported session rate to set the frame budget. Auto tracks up to 60 frame intervals, starting at Balanced (LOD1, foveation 0.9). Sustained pressure increases foveation to 1.0. After 3.5–4.5 seconds of stable pacing, Auto can probe the next tier, up to High (LOD0, foveation 0.85). A failed probe triggers a 15-second cooldown. The desktop pixel ratio setting does not resize the active XR framebuffer.
+
+Successive shard mounts yield to the active XR session's animation frame. A session ending during a wait releases the loader to recheck the requested generation. In telemetry, `lod` is the requested base level, `mountedLods` reports the actual level per system, and `pendingLods` lists systems still loading. Check all three before comparing profiles, especially when inspecting a drill-down.
+
+Procedural tissue micro-detail stays disabled in XR, including High. X-Ray, Ghost Skeleton and Ghost Others use single-pass Lambert shading for transparent layers in XR and restore the desktop PBR materials on exit. Both paths use the same Fresnel opacity. Opaque Lab and Theatrum meshes draw after opaque anatomy and panels to allow depth rejection of covered room surfaces.
+
+### On-device performance test
+
+Enter VR or MR on the headset. On the right **Telemetry & Inspector** panel, choose **Debug → Start VR test** or **Start MR test**. Finish any quiz, drill-down, grab or open split first. Look straight ahead during the four-second countdown and stay seated or standing in place. The test locks its reference position and heading once. It moves the atlas relative to that point, including vertical adjustment for seated close-ups. The browser continues to track the real headset, controllers and hands. Turning away changes the measured workload.
+
+Run each mode separately. The center control panel hides during the test to keep the lower body visible. The right panel remains available for progress and cancellation. The times below exclude extra waits for assets.
+
+| Session | Stages | Approximate duration | Matched views |
+|---|---:|---:|---|
+| VR | 15 | 3 min 11 s | Head close-up in Studio, Lab and Theatrum |
+| MR | 19 | 3 min 55 s | Head close-up and the same split cut with Depth, Off, Hands and Mesh |
+
+Both runs include a full-body view, a 360° turn, Ghost Skeleton, X-Ray, progressive chest peeling, radial explosion, System Spread, freehand clipping and a split. The test uses Balanced with a 1.75 m standing model, all systems visible and fascia hidden. It finishes with Perf, High and Auto close-ups. Auto may change tiers during measurement. MR uses the session's available features. Check `depthLive`, `hands`, `roomMeshes` and `roomPlanes` before interpreting a requested occlusion mode.
+
+Press **B**, squeeze either trigger or select **Stop test** to cancel. Hiding or ending the session also stops the run. The test restores the previous scene, clipping, quality profile and occlusion setting. It ignores remote commands during the run. The panel shows the five slowest completed stages and warns about telemetry upload failures.
+
+The normal telemetry endpoint receives each run. Set `AV_TELEMETRY_LOG=logs/telemetry.jsonl` when starting the server for file persistence. Recent samples are also available at `GET /api/v1/telemetry/recent?sid=<session-id>&n=300`. Group records by `testRun`, then order by `seq`. Each stage has a `testStep` and separate `test-settle`, `test-measure` and `test-result` events. Allow at least three seconds for transitions and 1.5 seconds of ready geometry before measurement. A load still pending after 30 seconds stops the run. Check `test-end` for `testReason` and `testCompleted`. Interrupted stages have no result.
+
+Use `testStats` on each `test-result` for whole-stage FPS, frame count, duration and frame interval percentiles in milliseconds. `overBudget` counts intervals longer than 108% of the target frame period. These are application frame intervals. Physical checks still cover compositor pacing, tracking jitter and comfort. The regular top-level telemetry fields retain their shorter sampling windows.
+
+`node scripts/verify_xr_benchmark.mjs` checks the plans and statistics. With `AV_TEST_URL`, `AV_CHROME` and `AV_PLAYWRIGHT` configured it also runs both accelerated timelines in Chromium with a simulated session, real atlas shards and intercepted telemetry.
 
 ## 5. Automated M3 Verification Results
 
@@ -84,6 +106,7 @@ Executed via `scripts/verify_m3.mjs` against live `./target/release/av-server`:
   - Auto-switches per hand the instant `inputSource.hand` appears; combines native `targetRaySpace`, `selectstart`/`selectend`, and `22 mm / 35 mm` hysteresis pinch with visible hand rays + pinch rings.
   - 1-hand pinch clicks/drags panels, taps to select/peel, or holds & drags to move/rotate the body (`y >= floorYOffset`); 2-hand index pinch scales; 2-hand middle pinch sculpts zero-CPU `Explode`.
 - **Clipping Plane & 2-Halves Split Optimization (`web/static/anatomy-scene.js`, `web/static/materials.js`):**
+  - Split starts with whole-structure sphere culling. XR refines one system per frame during opening. A body-local plane classifies vertices of overlapping structures, and each half keeps triangles on its side plus those touching or crossing the cut. An 8 mm margin covers shader-expanded nerves and vessels at small scale. The GPU clips both halves using centroid interpolation for MSAA edge samples. Moving the halves or switching X-Ray reuses the indices. See [measured split counts](benchmarks.md#split-rendering-and-room-draw-order-2026-12-27).
   - Persistent `THREE.Plane` arrays (zero per-frame material mutations or `picker.markDirty()`), `FrontSide` preserved on fine tubular systems (`vascular`, `nervous`, `lymphatic` = `44.1%` of `LOD1` tris), `!gl_FrontFacing` fast interior exit on solid systems, and debounced coarse CPU sphere culling (`26–82%` structures culled).
 - **Automated M4 & MR/Hand checks (`scripts/verify_m4.mjs`, `scripts/verify_hands.mjs`):**
   - Freehand oblique plane, Focus Drill-down, central-axis `180°` pivot (`< 1 cm` drift, `minY === 0`), `1.75 m` height normalization, non-scaling organ selection, WebXR AR session feature tiers, depth-to-NDC math, and mocked `XRHand` occlusion/gestures: **PASS**
