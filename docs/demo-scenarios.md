@@ -2,7 +2,7 @@
 
 **Scenario schema 1 · Desktop, touch browsers and immersive VR**
 
-> Start at the place where you can feel your pulse. Follow the vessels from the wrist into the chest. Open the thorax, find the arch, then put the body back together. The final image matches the opening image. This time the viewer knows where to look.
+> Start at the place where you can feel your pulse. Follow the vessels from the wrist into the chest. Open the thorax, find the arch, then put the body back together. The final view reveals the theatre inscription beside the figure. This time the viewer knows where to look.
 
 ## Release stages
 
@@ -13,7 +13,7 @@
 ### Start and stop
 
 - Desktop uses **Demo** in the control deck. Use **Space** to pause or resume and **Esc** to stop.
-- On a phone open **Controls → More → Demo**. Both flat views have touch-sized Pause and Stop controls. They use the perspective orbit camera and adapt to the viewport. Neither enters XR.
+- On a phone open **Controls → More → Demo**. Both flat views use the corner icons for pause, resume and stop. The controls have localized accessible names and stay outside the PNGs. They use the perspective orbit camera and adapt to the viewport. Neither enters XR.
 - In an active VR session open **Demo** on the information panel. Use **A** to pause or resume and **B** to stop. Physical tracking remains live during scripted movement. MR is excluded.
 - Choose the presentation mode and optionally **Test voice**, then select **90 s** or **4 min**. Playback includes automatic motion. Wait for initial atlas loading, finish manipulations, exit drill-down, close split views and finish quizzes or benchmarks first. The player requests the highest available geometry and high shading before starting its clock. This can be demanding on headsets and phones.
 - After playback the menu offers a WebVTT download for completed cues. The browser keeps the run at `window.__AV__.watch.player.run`. For developer inspection await `Promise.all(player.host.pending)` and read `player.host.frames.get(sceneId)`. Each pair contains `clean` and `captioned` blobs. Check `shot.captureError` for failures.
@@ -25,21 +25,21 @@ Scene IDs are stable across editions. The times below are nominal start times in
 | ID | Quick · start | Full · start | Visual payoff |
 |---|---|---|---|
 | `hall` | 00:00 | 00:00 | Theatrum, a whole figure and an invitation |
-| `wrist` | 00:10 | 00:15 | Two parallel vessels and one landmark |
-| `arm` | — | 00:30 | A second line appears beside the artery |
-| `shoulder` | — | 00:45 | Lift the clavicle and follow the vessel beneath |
-| `route` | 00:20 | 01:00 | A single route from wrist to chest |
-| `table` | — | 01:15 | Match the clavicle to the body on the Lab table |
-| `peel` | 00:30 | 01:30 | A window opens over the ribs |
-| `split` | 00:40 | 01:45 | The cut surfaces separate |
-| `question` | — | 02:00 | A real pin, a silent question |
-| `reveal` | 00:50 | 02:15 | The arch and its three branches |
-| `neck` | — | 02:30 | A paired ascent toward the jaw |
-| `skull` | — | 02:45 | The face becomes transparent |
-| `eyes` | — | 03:00 | The eyes and optic nerves seen from above |
-| `gallery` | 01:00 | 03:15 | Seven systems separate side by side |
-| `radial` | 01:10 | 03:30 | One body opens in three dimensions |
-| `return` | 01:20 | 03:45 | The opening composition returns |
+| `wrist` | 00:10 | 00:14 | Two parallel vessels and one landmark |
+| `arm` | — | 00:28 | A second line appears beside the artery |
+| `shoulder` | — | 00:42 | Lift the clavicle and follow the vessel beneath |
+| `route` | 00:18 | 00:56 | A single route from wrist to chest |
+| `table` | — | 01:10 | Match the clavicle to the body on the Lab table |
+| `peel` | 00:26 | 01:24 | A window opens over the ribs |
+| `split` | 00:34 | 01:38 | The cut surfaces separate |
+| `question` | — | 01:52 | A real pin, a silent question |
+| `reveal` | 00:42 | 02:06 | The arch and its three branches |
+| `neck` | — | 02:20 | A paired ascent toward the jaw |
+| `skull` | — | 02:34 | The face becomes transparent |
+| `eyes` | — | 02:48 | The eyes and optic nerves seen from above |
+| `gallery` | 00:50 | 03:02 | Seven systems open, pass through the foreground and return to a single row |
+| `radial` | 01:09.5 | 03:26 | One body opens in three dimensions |
+| `return` | 01:20 | 03:45 | The figure stands beside the theatre inscription |
 
 ### PresentationMode and narration
 
@@ -59,13 +59,13 @@ A `NarrationProvider` exposes synchronous `unlockFromUserGesture()`, `speak(cue,
 
 | Phase | Quick | Full | Exit condition |
 |---|---|---|---|
-| `transition` | 4 s | 6 s | Finish eased framing and actions. |
+| `transition` | 2.5 s | 5 s | Finish eased framing and actions. |
 | `settle` | ≥ 0.5 s | ≥ 0.5 s | At least two consecutive rendered frames with the requested geometry ready, including split refinement. |
-| `present` | ≥ 4.5 s | ≥ 7.5 s | Fade in over 450 ms and start speech together. Require both the minimum hold and a terminal narration result. |
+| `present` | ≥ 4 s | ≥ 7.5 s | Fade in over 450 ms and start speech together. Require both the minimum hold and a terminal narration result. |
 | `capture` | Next frame | Next frame | Copy the fully presented image once before fade-out. PNG encoding continues asynchronously with `toBlob`. |
 | `outro` | 1 s | 1 s | Fade the caption and optionally dip for a change of view. |
 
-Each edition defines `phases`. Scene overrides merge over those defaults. The 25 s watchdog aborts unresponsive speech and records `timeout`. Missing voices return `unavailable` and the minimum hold still applies. Preparation and settling fail after 60 and 30 seconds respectively. Pausing interrupts the current utterance. Resume restarts unfinished speech. A fresh abort token prevents late callbacks from affecting later cues. Scene changes, cancellation and session loss stop audio. Hiding a flat browser tab pauses playback.
+Each edition defines default `phases`. Scene phases override the defaults, then the edition’s `phaseOverrides` apply by scene ID. The table shows defaults. The gallery holds for 15.5 s in Quick and 19 s in Full. Radial holds for 5.5 s and 12 s respectively. Both animate during presentation and settle before capture. The unpaused presentation clock drives motion even when narration restarts. The 25 s watchdog aborts unresponsive speech and records `timeout`. Missing voices return `unavailable` and the minimum hold still applies. Preparation and settling fail after 60 and 30 seconds respectively. Pausing interrupts the current utterance. Resume restarts unfinished speech. A fresh abort token prevents late callbacks from affecting later cues. Scene changes, cancellation and session loss stop audio. Hiding a flat browser tab pauses playback.
 
 The interval in `captions.<lang>.vtt` begins at actual presentation and ends at capture, excluding paused time. Spoken modes export the narration, including in voice-only runs. Text mode exports title and caption. Use these measured intervals for editing.
 
@@ -86,7 +86,7 @@ The **PL** and **EN** lines are storyboard copy. Use the pack for runtime wordin
 
 **EN**  **The red thread** — Where do you usually feel your pulse? Look at the model’s left wrist.
 
-Open in Theatrum. Standing model, 1.75 m preset, realistic palette, fascia hidden. Begin slightly off axis. Settle into a frontal full-length portrait with a small warm accent at the model's left wrist. Save this exact pose for the last frame.
+Open in Theatrum. Standing model, 1.75 m preset, realistic palette, fascia hidden. Begin slightly off axis. Settle into a frontal full-length portrait with a small warm accent at the model's left wrist. Return to this body pose from a slightly different angle at the end.
 
 **Desktop** Ease from a 12° three-quarter offset to the front. Keep feet, head and both hands in frame. **VR** Let the room emerge around a stationary viewer. Frame the whole figure ahead with a level horizon. **Check** The model's left wrist is on the viewer's right in the frontal view.
 
@@ -218,7 +218,7 @@ Match the two orbits to a paired study of the eyes. Dissolve the skull, keep bot
 
 Dip to the full standing atlas in Studio. Switch to the system palette and ease System Spread from zero to the complete gallery. Use the actual system widths. Align the feet and fit the transformed union. Keep the vascular and nervous silhouettes easy to distinguish.
 
-**Desktop** Pull back as the row expands. **VR** Open the row in a shallow arc at a comfortable distance. Keep all seven within the reference camera's frame even if the viewer turns. **Check** No outer figure is cropped. Use a wider fit for portrait windows.
+With `carousel: true`, start on the full row. Zoom toward the leftmost system, pass each specimen through the foreground at a continuous pace, then recover the wide composition for capture. The pass occupies 66% of the hold. On flat screens skip systems entirely outside the camera frustum. In VR move the systems toward a fixed viewer and keep tracking live. Check both outer figures at capture and the clearance below the controls during the pass.
 
 ### 15 · radial — Inside the assembly
 
@@ -228,7 +228,7 @@ Dip to the full standing atlas in Studio. Switch to the system palette and ease 
 
 Close the gallery continuously to zero. At zero switch to Radial and let individual structures separate to a starting factor of 0.50. Use the atlas palette. Frame the moving envelope, including its vertical lift. Keep a recognisable central skeleton. Hold before the return.
 
-**Desktop** Add a restrained side arc to show the depth of the separation. **VR** Keep the viewer still while the anatomy expands. **Check** No part crosses the viewer, floor, caption or screen edge. Treat offsets as a display arrangement.
+During presentation, turn the separated model around its vertical axis by `turnDeg` (60°). Ease to a stop before capture. Keep the viewer still while the anatomy turns. **Check** No part crosses the viewer, floor, caption or screen edge. Treat offsets as a display arrangement.
 
 ### 16 · return — Close the loop
 
@@ -236,7 +236,7 @@ Close the gallery continuously to zero. At zero switch to Radial and let individ
 
 **EN**  **Whole again** — Look back at the wrist. Can you retrace the route to the aortic arch?
 
-Reverse Radial smoothly. Recover the exact opening pose, Theatrum, lighting, palette, wrist accent and camera under a soft dip. Let the last question sit on the image. No credits over anatomy. After the capture, fade out and present the save receipt with source attribution, replay and Practice.
+Reverse Radial smoothly. Recover Theatrum, the standing pose, lighting, palette and wrist accent under a dip. Use the closing view to offset the figure to the right and reveal the theatre inscription. Check the hands, feet and lettering in portrait and landscape.
 
 **Desktop and VR** Reuse the opening reference transform. Preserve live tracking. **Check** With captions excluded, the first and last reference views should match. This is the visual ending and a built-in check for leaked state.
 
@@ -288,7 +288,7 @@ Example scene with the Full timing defaults expanded. The production pack inheri
     "narration": "Spójrz na zakręt naczynia. Czy potrafisz nazwać odcinek wskazany szpilką?"
   },
   "phases": {
-    "transitionSec": 6,
+    "transitionSec": 5,
     "settleSec": 0.5,
     "settleFrames": 2,
     "minHoldSec": 7.5,

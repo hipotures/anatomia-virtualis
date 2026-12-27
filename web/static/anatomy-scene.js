@@ -3239,7 +3239,7 @@ float avNoise3(vec3 x) {
       !this.state.passthroughActive && ["lab", "theatrum"].includes(this.state.environment);
   }
 
-  applyDissectionState(onlySystemId = null, { fastOnly = false } = {}) {
+  applyDissectionState(onlySystemId = null, { fastOnly = false, spreadFocus = null } = {}) {
     const roomSpread = this._roomSpreadActive();
     if (this._roomSpread !== roomSpread || this._spreadEnvironment !== this.state.environment) {
       const changed = Boolean(this._roomSpread) !== roomSpread;
@@ -3259,6 +3259,7 @@ float avNoise3(vec3 x) {
       this.state.explodeFactor,
       {
         layout: this.state.spreadLayout,
+        focus: spreadFocus,
         activeSystemId: this.state.carouselSystemId,
         gapMeters: roomSpread ? 0.16 : 0.24,
         wrapCarousel: roomSpread,

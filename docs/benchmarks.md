@@ -124,6 +124,20 @@ In a separate 720 × 540 WebGL check with XR material settings, each of the four
 
 Run `scripts/verify_browser.mjs` as described in [study tools](study-tools.md#developer-checks) for the Z cut, pixel comparison, X-Ray switch, rejoin and picking regression. The 1366 × 768 browser run submitted 15 calls for the split in normal and X-Ray, and 9 calls for the assembled Studio scene. The Lab and Theatrum opaque room draws followed the anatomy in a separate render-order trace. These tests do not measure Quest GPU time or stereo frame pacing.
 
+## Android Watch playback (2026-12-27)
+
+Samsung SM-S918B, Android Chrome, portrait fullscreen, 411 × 882 CSS pixels and an 822 × 1764 drawing buffer. The mounted experimental atlas uses Z-Anatomy `z-anatomy-master`, Blender 3.6.23 and the publishable source revision listed above. The Full closing sequence ran in Polish with `text-voice`, six Ultra systems and Macro viscera. A temporary browser probe sampled `performance.now()` in animation frame callbacks during presentation. FPS is the number of intervals divided by elapsed time. These measurements cover a single preview.
+
+| Segment | Elapsed (s) | Frame intervals | FPS | p95 (ms) |
+|---|---:|---:|---:|---:|
+| Gallery including both zooms | 19.00 | 939 | 49.4 | 35 |
+| Gallery at maximum zoom | 12.51 | 662 | 52.9 | 34 |
+| Radial turn | 12.00 | 282 | 23.5 | 52 |
+
+During the close pass, system frustum culling reduced the submitted triangle count to between 314,663 and 3,625,625. Radial submitted all 5,274,820 triangles throughout the turn.
+
+A separate Quick run on the same phone kept the viewport, drawing buffer and visual viewport scale constant across 3,935 callbacks. Presentation averaged 55.8 FPS for Gallery, 23.7 FPS for Radial and 14.7 FPS for Split. The probe recorded a 118 ms p95 interval for Split. This run used in-app PNG capture and numerical sampling only. Scaled remote screen previews may affect the observed display.
+
 ## Quest 3 follow-up (2026-12-27)
 
 Session `6b883141` contained 448 snapshots on Adreno 740. The following comparisons use periodic snapshots at 72 Hz, 3360 × 1760, assembled LOD1, shader quality 0, scale 1, horizontal model distance below 0.60 m and gaze angle below 50°. FPS and frame time are separate arithmetic means of the reported windows. Snapshots do not measure compositor timing or GPU execution time.

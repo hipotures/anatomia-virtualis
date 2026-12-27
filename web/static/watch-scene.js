@@ -12,6 +12,9 @@ export class WatchScene {
   constructor({ scene, controls, pack, lockQuality, onFinish }) {
     Object.assign(this, { scene, controls, pack, lockQuality, onFinish });
     this.rig = controls.rigEl.object3D;
+    this.frustum = new scene.THREE.Frustum();
+    this.projection = new scene.THREE.Matrix4();
+    this.bounds = new scene.THREE.Box3();
   }
 
   prepare(run) {
@@ -79,12 +82,14 @@ export class WatchScene {
     }
     this.previous = this.current;
     this.current = scene;
+    this.carouselZoom = 0;
     this.caption = caption;
     this.actionIndex = -1;
     this.brushed = 0;
     this.fallback = false;
     this.scale = this.vr && scene.room !== "lab" ? Math.max(1, Math.min(7, 0.58 / Math.max(...scene.camera.size))) : 1;
     this.overlay.update(this.captionText(), scene.view);
+    this.measureControls();
     this.viewport = [innerWidth, innerHeight];
     // Keep the gallery open until its reverse animation reaches zero.
     if (scene.action === "explode" && this.previous?.action === "spread") return;
@@ -121,6 +126,12 @@ export class WatchScene {
     if (c.action === "lift") this.base = s.getStructureWorldMatrix(this.pack.targets.get(c.target));
   }
 
+  measureControls() {
+    if (this.vr) return;
+    const controls = document.getElementById("watch-controls").getBoundingClientRect();
+    this.controlInset = Math.min(0.2, Math.max(0, controls.bottom / innerHeight - 0.03));
+  }
+
   frame(camera, progress) {
     const s = this.scene, T = s.THREE;
     const target = new T.Vector3(...camera.center).applyMatrix4(s.pivotGroup.matrixWorld);
@@ -130,6 +141,7 @@ export class WatchScene {
     const [w, h] = camera.size;
     if (this.vr) {
       const d = Math.max(0.9, this.scale * Math.max(w * 0.88, h * 1.03));
+      this.viewDistance = d;
       const elevation = this.current.room === "lab" ? 0.32 : -0.07 * d;
       const dest = new T.Vector3(0, elevation, d).applyQuaternion(rotation).add(target);
       rotation.multiply(this.inverseHeading);
@@ -143,13 +155,69 @@ export class WatchScene {
     const card = this.overlay.canvas;
     const right = this.overlay.side ? (card.offsetWidth + 32) / innerWidth : 0;
     const bottom = this.caption && !right ? Math.min(0.4, (card.offsetHeight + 32) / innerHeight) : 0;
-    const distance = Math.max(w / (cam.aspect * (0.88 - right)), h / (0.90 - bottom)) / (2 * tangent);
-    target.add(new T.Vector3(right * cam.aspect, -bottom, 0).multiplyScalar(tangent * distance).applyQuaternion(rotation));
+    const top = this.controlInset * (this.current.action === "close" ? 1 : this.carouselZoom);
+    const fit = width => Math.max(width / (cam.aspect * (0.88 - right)), h / (0.90 - bottom - top)) / (2 * tangent);
+    const wide = fit(w);
+    // Interpolate magnification smoothly even on very tall screens.
+    const distance = this.carouselZoom ? wide * Math.pow(fit(0.94) / wide, this.carouselZoom) : wide;
+    target.add(new T.Vector3(right * cam.aspect, top - bottom, 0).multiplyScalar(tangent * distance).applyQuaternion(rotation));
     const orbit = s.orbit;
     orbit.target.copy(target);
     orbit.goalTarget.copy(target);
     Object.assign(orbit, { yaw, goalYaw: yaw, pitch, goalPitch: pitch, distance, goalDistance: distance });
     s._applyDesktopCamera();
+  }
+
+  presentMotion(t) {
+    if (this.current.turnDeg) {
+      const root = this.scene.rootGroup;
+      root.rotation.y = this.current.turnDeg * DEG * smooth(t / 0.96);
+      root.updateMatrixWorld(true);
+      return;
+    }
+    // Leave the opening overview and the final capture still.
+    const amount = smooth((t - 0.03) / 0.14) * smooth((0.97 - t) / 0.14);
+    if (!amount && !this.carouselZoom) return;
+    this.carouselZoom = amount;
+    this.carouselTime = t;
+    const s = this.scene;
+    // Ease only at the two ends of the pass.
+    const u = Math.max(0, Math.min(1, (t - 0.17) / 0.66));
+    const ramp = 0.09;
+    const edge = Math.min(u, 1 - u);
+    const travel = edge < ramp ? edge * edge / (2 * ramp) : edge - ramp / 2;
+    const progress = u < 0.5 ? travel / (1 - ramp) : 1 - travel / (1 - ramp);
+    // In XR bring the specimens forward while the tracking rig stays fixed.
+    const advance = this.vr ? Math.max(0, this.viewDistance - 2.5) / s.pivotGroup.matrixWorld.getMaxScaleOnAxis() : 0;
+    s.applyDissectionState(null, {
+      fastOnly: amount > 0,
+      spreadFocus: amount ? { progress, amount, advance } : null,
+    });
+    if (!this.vr) {
+      this.frame(this.current.camera, 1);
+      if (amount) this.cullGallery();
+    }
+  }
+
+  // Spread translates each complete system. Its unmodified bounds are valid here,
+  // unlike the shader-displaced vertices in Radial. The next layout restores visibility.
+  cullGallery() {
+    const s = this.scene;
+    const camera = s.sceneEl.camera;
+    camera.updateWorldMatrix(true, false);
+    this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projection);
+    for (const { fastMesh, partGeometries } of s.systems.values()) {
+      if (!fastMesh?.visible) continue;
+      const geometry = fastMesh.geometry;
+      if (!geometry.boundingBox) {
+        geometry.boundingBox = new s.THREE.Box3();
+        for (const part of partGeometries.values()) geometry.boundingBox.union(part.boundingBox);
+      }
+      fastMesh.updateWorldMatrix(true, false);
+      this.bounds.copy(geometry.boundingBox).applyMatrix4(fastMesh.matrixWorld);
+      fastMesh.visible = this.frustum.intersectsBox(this.bounds);
+    }
   }
 
   brush(t) {
@@ -250,7 +318,9 @@ export class WatchScene {
     if (!this.current || this.vr || (this.viewport[0] === innerWidth && this.viewport[1] === innerHeight)) return;
     this.viewport = [innerWidth, innerHeight];
     this.overlay.update(this.captionText(), this.current.view);
-    this.frame(this.current.camera, 1);
+    this.measureControls();
+    if (this.carouselZoom) this.presentMotion(this.carouselTime);
+    else this.frame(this.current.camera, 1);
   }
 
   show(alpha, fade) {

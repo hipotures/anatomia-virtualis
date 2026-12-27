@@ -44,7 +44,7 @@ export function computeSystemSpreadOffset(spreadSlot, totalSystems, factor) {
 export function computeDynamicSpreadOffsets(
   visibleSystems,
   factor,
-  { layout = "gallery", activeSystemId = null, gapMeters = 0.24, wrapCarousel = false } = {}
+  { layout = "gallery", activeSystemId = null, gapMeters = 0.24, wrapCarousel = false, focus = null } = {}
 ) {
   const out = new Map();
   const t = clamp01(factor);
@@ -73,6 +73,11 @@ export function computeDynamicSpreadOffsets(
 
   const totalSpan = positions[n - 1];
   let centerShift = totalSpan * 0.5;
+  // Traverse the whole row at a steady speed, including across unequal widths.
+  if (focus) {
+    const x = totalSpan * clamp01(focus.progress);
+    centerShift += (x - centerShift) * focus.amount;
+  }
   if (layout === "carousel" && activeSystemId) {
     const activeIdx = visibleSystems.findIndex((s) => s.id === activeSystemId);
     if (activeIdx >= 0) {
@@ -85,10 +90,14 @@ export function computeDynamicSpreadOffsets(
     const dx = xRaw * t;
     // Gentle concave bow toward viewer in gallery; in carousel push non-active systems slightly back.
     const distNorm = totalSpan > 0.01 ? Math.abs(xRaw) / Math.max(1.0, totalSpan * 0.5) : 0;
-    const dz =
+    let dz =
       layout === "carousel"
         ? -Math.min(1.4, distNorm * 0.85) * t
         : -Math.min(0.65, distNorm * distNorm * 0.42) * t;
+    if (focus) {
+      const depth = focus.advance - 1.2 * (1 - Math.exp(-xRaw * xRaw));
+      dz += (depth * t - dz) * focus.amount;
+    }
     out.set(visibleSystems[i].id, [dx, 0, dz]);
   }
   return out;

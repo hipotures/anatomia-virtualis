@@ -1,17 +1,23 @@
 {
   "schemaVersion": 1,
   "pack": "red-thread",
-  "revision": 1,
+  "revision": 2,
   "editions": {
     "quick": {
       "phases": {
-        "transitionSec": 4,
+        "transitionSec": 2.5,
         "settleSec": 0.5,
         "settleFrames": 2,
-        "minHoldSec": 4.5,
+        "minHoldSec": 4,
         "watchdogSec": 25,
         "capture": true,
         "outroSec": 1
+      },
+      "phaseOverrides": {
+        "hall": { "transitionSec": 4, "minHoldSec": 4.5 },
+        "gallery": { "minHoldSec": 15.5 },
+        "radial": { "transitionSec": 3.5, "minHoldSec": 5.5 },
+        "return": { "transitionSec": 4, "minHoldSec": 4.5 }
       },
       "order": [
         "hall",
@@ -27,13 +33,18 @@
     },
     "full": {
       "phases": {
-        "transitionSec": 6,
+        "transitionSec": 5,
         "settleSec": 0.5,
         "settleFrames": 2,
         "minHoldSec": 7.5,
         "watchdogSec": 25,
         "capture": true,
         "outroSec": 1
+      },
+      "phaseOverrides": {
+        "gallery": { "transitionSec": 3.5, "minHoldSec": 19 },
+        "radial": { "transitionSec": 5.5, "minHoldSec": 12 },
+        "return": { "transitionSec": 6 }
       },
       "order": [
         "hall",
@@ -193,6 +204,13 @@
       "yawDeg": 0,
       "pitchDeg": 4,
       "arcDeg": 12
+    },
+    "closing": {
+      "center": [-0.21, 1.08, 0],
+      "size": [1.18, 2.38],
+      "yawDeg": -6,
+      "pitchDeg": -8.5,
+      "arcDeg": 5
     },
     "wrist": {
       "center": [
@@ -695,6 +713,7 @@
       "room": "studio",
       "groups": [],
       "action": "spread",
+      "carousel": true,
       "dip": true,
       "en": {
         "title": "Seven systems",
@@ -715,6 +734,7 @@
       "room": "studio",
       "groups": [],
       "action": "explode",
+      "turnDeg": 60,
       "dip": false,
       "en": {
         "title": "Exploded view",
@@ -731,7 +751,7 @@
     },
     {
       "id": "return",
-      "view": "body",
+      "view": "closing",
       "room": "theatrum",
       "groups": [],
       "action": "close",

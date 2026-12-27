@@ -58,6 +58,7 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 
 ## Watch scenarios
 
+- [ ] Follow the seven-system carousel through its return to the wide view. Check the stationary viewer during the pass, the 60° Radial turn, and the closing theatre inscription. Pause and resume during motion.
 - [ ] In an immersive VR session, open Demo. Test the voice in English and Polish. Check that unavailable audio is reported and never stalls playback.
 - [ ] Run both editions, inspect wrist, table, arch, eye and gallery framing, and check both eyes for caption overlap. Check that voice-only hides the caption while retaining the pin.
 - [ ] Confirm that tracking and the horizon remain comfortable throughout the moves. Check peak memory, frame intervals and the left-eye readback at maximum quality.

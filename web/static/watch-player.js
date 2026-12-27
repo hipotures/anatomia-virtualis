@@ -53,6 +53,7 @@ export class WatchPlayer {
   }
 
   speak() {
+    this.speechStart = this.clock();
     const token = this.token = new AbortController();
     const limit = this.scene.phases.watchdogSec * 1000;
     this.voice = null;
@@ -88,7 +89,6 @@ export class WatchPlayer {
       this.since += dt;
       if (this.run.status === "playing") this.origin += dt;
       if (this.phase === "present" && !this.voice) {
-        this.since = now;
         this.speak();
       }
     }
@@ -131,7 +131,10 @@ export class WatchPlayer {
         break;
       case "present":
         this.host.show(clamp(sec / 0.45));
-        if (!this.voice && sec >= p.watchdogSec) this.timeout(this.token);
+        if (this.scene.carousel || this.scene.turnDeg) {
+          this.host.presentMotion(clamp(sec / p.minHoldSec));
+        }
+        if (!this.voice && now - this.speechStart >= p.watchdogSec * 1000) this.timeout(this.token);
         if (!this.voice || sec < p.minHoldSec) return;
         this.phase = "capture";
         break;

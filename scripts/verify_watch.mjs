@@ -17,6 +17,10 @@ for (const edit of [
   p => p.scenes[0].en.audioClip = "../file.ogg",
   p => p.scenes[0].en.compactCaption = "two\nlines",
   p => p.editions.quick.phases.settleFrames = 1,
+  p => p.editions.quick.phaseOverrides.gallery.minHoldSec = -1,
+  p => p.editions.full.phaseOverrides.unknown = { transitionSec: 1 },
+  p => p.scenes[0].carousel = true,
+  p => p.scenes.find(s => s.action === "explode").turnDeg = 360,
   p => p.editions.full.order[0] = "unknown",
   p => p.scenes[0].phases = { minHoldSec: -1 },
   p => p.targets.arch = "missing",
@@ -44,6 +48,7 @@ function fixture() {
   const host = {
     prepare() {}, ready() { return this.stable !== false; }, begin() {}, move() {},
     show(alpha) { this.alpha = alpha; },
+    presentMotion(progress) { this.progress = progress; },
     capture(shot) { assert.equal(this.alpha, 1); shots.push(shot.id); },
     restore() { this.restored = true; },
   };
@@ -68,7 +73,7 @@ function fixture() {
 }
 
 for (const [edition, seconds, count] of [["quick", 90, 9], ["full", 240, 16]]) {
-  const { player, frame, calls, shots, narrator } = fixture();
+  const { player, frame, calls, shots, narrator, host } = fixture();
   player.start(edition, "en", "text-only");
   await frame(0);
   let ms = 0;
@@ -79,11 +84,36 @@ for (const [edition, seconds, count] of [["quick", 90, 9], ["full", 240, 16]]) {
     }
   }
   assert.equal(ms, seconds * 1000);
+  assert.equal(host.progress, 1);
   assert.equal(player.run.status, "complete");
   assert.equal(shots.length, count);
   assert.deepEqual(shots, raw.editions[edition].order);
   assert.equal(calls.length, 0);
   assert.ok(!narrator.unlocked);
+}
+{
+  const { player, frame, calls, host } = fixture();
+  player.start("quick", "pl", "text-voice");
+  player.enter(player.plan.findIndex(s => s.id === "gallery"), 0);
+  player.origin = 0;
+  player.run.status = "playing";
+  const { transitionSec, minHoldSec } = player.scene.phases;
+  await frame(transitionSec * 1000);
+  await frame(250);
+  await frame(250);
+  await frame(minHoldSec * 500);
+  assert.equal(host.progress, 0.5);
+  player.togglePause();
+  await frame(20000);
+  player.togglePause();
+  await frame(0);
+  assert.equal(host.progress, 0.5);
+  calls[1].resolve({ status: "ended", durationMs: 1000 });
+  await frame(0);
+  await frame(minHoldSec * 500);
+  assert.equal(host.progress, 1);
+  assert.equal(player.phase, "capture");
+  player.stop();
 }
 {
   const { player, present, frame, calls, shots } = fixture();

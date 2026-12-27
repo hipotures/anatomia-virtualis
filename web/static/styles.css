@@ -540,15 +540,8 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
   bottom: 50%;
   transform: translateY(50%);
 }
-#watch-controls {
-  position: absolute;
-  top: max(10px, env(safe-area-inset-top));
-  right: max(12px, env(safe-area-inset-right));
-  display: flex;
-  gap: 8px;
-  z-index: 2;
-}
-#watch-controls button, #watch-menu button, #watch-mode { min-height: 44px; }
-#watch-controls button { background: #0b1424ef; color: #e2e8f0; }
+#watch-pause.is-paused .pause-icon,
+#watch-pause:not(.is-paused) .play-icon { display: none; }
+#watch-menu button, #watch-mode { min-height: 44px; }
 #watch-loading { position: relative; color: #f8fafc; }
 #watch-menu a { color: #56c7ff; }

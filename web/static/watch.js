@@ -8,6 +8,7 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
   const result = document.getElementById("watch-result");
   const loading = document.getElementById("watch-loading");
   const pause = document.getElementById("watch-pause");
+  const stopButton = document.getElementById("watch-stop");
   const sample = document.getElementById("watch-preview");
   const vtt = document.getElementById("watch-vtt");
   const buttons = document.querySelectorAll("[data-watch]");
@@ -70,11 +71,16 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
     }
     refresh();
   }
+  function updatePause(paused) {
+    pause.classList.toggle("is-paused", paused);
+    pause.title = ui.t(paused ? "watchResume" : "watchPause");
+    pause.setAttribute("aria-label", pause.title);
+  }
   function toggle() {
     if (!player?.running) return;
     player.togglePause();
-    pause.textContent = ui.t(player.paused ? "watchResume" : "watchPause");
-    if (session) controls.showToast(pause.textContent + " · A");
+    updatePause(player.paused);
+    if (session) controls.showToast(pause.title + " · A");
   }
   function start(edition) {
     if (!player || player.running || busy()) {
@@ -85,7 +91,9 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
       cancelPreview();
       if (!vtt.hidden) URL.revokeObjectURL(vtt.href);
       vtt.hidden = true;
-      pause.textContent = ui.t("watchPause");
+      updatePause(false);
+      stopButton.title = ui.t("watchStop");
+      stopButton.setAttribute("aria-label", stopButton.title);
       loading.textContent = ui.t("watchLoading");
       if (controls.inVr) {
         session = scene.sceneEl.renderer.xr.getSession();
@@ -115,7 +123,7 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
   }).catch(failed);
 
   pause.onclick = toggle;
-  document.getElementById("watch-stop").onclick = stop;
+  stopButton.onclick = stop;
   window.addEventListener("keydown", event => {
     if (event.key === "Escape") cancelPreview();
     if (!player?.running) return;

@@ -45,8 +45,9 @@ html[data-av-layout="mobile"] #hover-pill {
   display: none !important;
 }
 
-/* Safe-area CSS variables (with sensible minimums for non-notched viewports). */
-html[data-av-layout="mobile"] {
+/* Watch shares the mobile corner controls on flat displays. */
+html[data-av-layout="mobile"],
+#watch-controls {
   --av-sa-top: env(safe-area-inset-top, 0px);
   --av-sa-bottom: env(safe-area-inset-bottom, 0px);
   --av-sa-left: env(safe-area-inset-left, 0px);

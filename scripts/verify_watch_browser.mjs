@@ -71,6 +71,9 @@ async function checkInputs() {
   await page.selectOption("#watch-mode", "text-voice");
   await page.tap('[data-watch="quick"]');
   assert.equal(await page.evaluate(() => __AV__.watch.player.run.platform), "mobile");
+  assert.equal(await page.getAttribute("#watch-pause", "aria-label"), "Pauza");
+  assert.equal(await page.getAttribute("#watch-stop", "aria-label"), "Zatrzymaj");
+  assert.equal((await page.locator("#watch-controls").innerText()).trim(), "");
   assert.ok(await page.evaluate(() => cancelled && !document.getElementById("ui-layer").offsetHeight));
   await page.waitForFunction(() => __AV__.watch.player.host.ready(), null, { timeout: 60000 });
   await page.evaluate(() => {
@@ -85,6 +88,8 @@ async function checkInputs() {
     window.cancelled = false;
   });
   await page.tap("#watch-pause");
+  assert.equal(await page.getAttribute("#watch-pause", "aria-label"), "Wznów");
+  assert.ok(await page.isVisible("#watch-pause .play-icon"));
   assert.ok(await page.evaluate(() => cancelled && __AV__.watch.player.paused));
   await page.setViewportSize({ width: 844, height: 390 });
   await page.tap("#watch-pause");
@@ -93,6 +98,41 @@ async function checkInputs() {
   await page.tap("#watch-stop");
   assert.ok(await page.evaluate(() => !__AV__.watch.running && !document.body.classList.contains("watch-active")));
   console.log("PASS mobile Start, voice preview, PL, pause, rotation, resume, stop");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    const { watch, scene } = __AV__;
+    const p = watch.player;
+    watch.start("quick");
+    const gallery = p.plan.findIndex(s => s.action === "spread");
+    p.enter(gallery, performance.now());
+    p.host.move(1);
+    const wide = scene.orbit.distance;
+    const initial = JSON.stringify([...scene._liveSpreadOffsets]);
+    const visited = new Set();
+    for (let i = 0; i <= 100; ++i) {
+      p.host.presentMotion(i / 100);
+      if (p.host.carouselZoom < 1) continue;
+      if (scene.orbit.distance > wide / 3) throw Error("Portrait gallery zoom");
+      for (const [id, [x]] of scene._liveSpreadOffsets) {
+        if (Math.abs(x) > 0.1) continue;
+        if (!scene.systems.get(id).fastMesh.visible) throw Error("Hidden specimen " + id);
+        visited.add(id);
+      }
+    }
+    if ([...visited].join() !== scene.systemOrder.join()) throw Error("Carousel order");
+    if (JSON.stringify([...scene._liveSpreadOffsets]) !== initial || scene.orbit.distance !== wide) {
+      throw Error("Gallery framing changed after tour");
+    }
+    p.enter(gallery + 1, performance.now());
+    p.host.move(1);
+    p.host.presentMotion(0.5);
+    const middle = scene.rootGroup.rotation.y;
+    p.host.presentMotion(1);
+    if (!(middle > 0 && middle < scene.rootGroup.rotation.y)) throw Error("Radial turn");
+    watch.stop();
+  });
+  console.log("PASS portrait carousel order, framing, visibility and radial turn");
 
   await page.evaluate(() => {
     const { watch, scene: s, vr: { vrControls, panelRig, benchmark } } = __AV__;

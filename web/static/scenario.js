@@ -45,6 +45,9 @@ export function validatePack(pack, structures) {
     check(validId(s.id) && !scenes.has(s.id), "id " + s.id);
     check(views.has(s.view) && ["studio","theatrum","lab"].includes(s.room), s.id + ".view");
     check(actions.includes(s.action) && typeof s.dip === "boolean", s.id + ".action");
+    if ("carousel" in s) check(s.action === "spread" && typeof s.carousel === "boolean", s.id + ".carousel");
+    if ("turnDeg" in s) check(s.action === "explode" && Number.isFinite(s.turnDeg) &&
+      Math.abs(s.turnDeg) <= 180, s.id + ".turnDeg");
     check(Array.isArray(s.groups) && s.groups.every(g => groups.has(g)), s.id + ".groups");
     if (s.action === "brush") check(groups.has("muscles") && groups.has("ribs"), "brush groups");
     if (s.action === "trace") check(unique(s.target), s.id + ".target");
@@ -64,13 +67,17 @@ export function validatePack(pack, structures) {
   }
   const editions = {};
   for (const key of ["quick","full"]) {
-    const { order, phases } = pack.editions[key];
+    const { order, phases, phaseOverrides = {} } = pack.editions[key];
     check(unique(order) && order.every(id => scenes.has(id)), key);
+    check(phaseOverrides && typeof phaseOverrides === "object" && !Array.isArray(phaseOverrides) &&
+      Object.entries(phaseOverrides).every(([id, values]) => order.includes(id) && values &&
+        typeof values === "object" && Object.keys(values).every(field => Object.hasOwn(phases, field))),
+      key + ".phaseOverrides");
     editions[key] = order.map((id, i) => {
       const scene = scenes.get(id);
       const previous = scenes.get(order[i - 1]);
       const dip = scene.dip || previous?.room !== scene.room || previous?.action === "split";
-      const timing = { ...phases, ...scene.phases };
+      const timing = { ...phases, ...scene.phases, ...phaseOverrides[id] };
       checkPhases(timing);
       return { ...scene, dip, phases: timing, camera: views.get(scene.view) };
     });
