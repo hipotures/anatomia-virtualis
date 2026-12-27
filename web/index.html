@@ -2,11 +2,20 @@
 <html lang="en" data-tm-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060910">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Anatomia">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  <link rel="apple-touch-icon" href="/static/icon.svg">
   <title>Anatomia Virtualis — 3D &amp; WebXR Human Anatomy Atlas</title>
   <link rel="stylesheet" href="/vendor/the-mechanics/fonts.css">
   <link rel="stylesheet" href="/vendor/the-mechanics/the-mechanics.css">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/mobile.css">
   <script src="/vendor/aframe.min.js"></script>
   <script type="module" src="/vendor/the-mechanics/the-mechanics.js"></script>
 </head>
@@ -65,12 +74,12 @@
         <div id="loading-status" class="av-loading-bar av-mono" hidden></div>
 
         <!-- Environment & Anatomical Nomenclature -->
-        <section class="av-section">
+        <section class="av-section" data-mobile-section="env-lang">
           <span class="av-label" data-i18n="lblEnvironment">Environment</span>
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Environment mode">
             <button type="button" class="tm-segmented__option" data-env-mode="studio" aria-pressed="true" data-i18n="envStudio">Studio</button>
             <button type="button" class="tm-segmented__option" data-env-mode="theatrum" aria-pressed="false" data-i18n="envTheatrum">Theatrum</button>
-            <button type="button" class="tm-segmented__option" data-env-mode="lab">Lab</button>
+            <button type="button" class="tm-segmented__option" data-env-mode="lab" aria-pressed="false">Lab</button>
             <button type="button" class="tm-segmented__option" data-env-mode="mr" aria-pressed="false" data-i18n="envMr" title="Enter Mixed Reality Passthrough (Quest 3) or Theatrum fallback on desktop">MR</button>
           </div>
           <div class="av-label-row">
@@ -87,17 +96,19 @@
 
 
         <!-- Dissection Modes & Continuous Explosion -->
-        <section class="av-section">
-          <div class="av-label-row">
-            <span class="av-label" data-i18n="lblDissection">Dissection Mode</span>
-            <span id="explode-value" class="av-mono av-subtitle">0%</span>
+        <section class="av-section" data-mobile-section="dissection">
+          <div class="av-mobile-slider-unit" data-slider-peek="explode">
+            <div class="av-label-row">
+              <span class="av-label" data-i18n="lblDissection">Dissection Mode</span>
+              <span id="explode-value" class="av-mono av-subtitle">0%</span>
+            </div>
+            <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Dissection mode">
+              <button type="button" class="tm-segmented__option" data-mode="assembled" aria-pressed="true" data-i18n="modeAssembled">Assembled</button>
+              <button type="button" class="tm-segmented__option" data-mode="radial" aria-pressed="false" data-i18n="modeExplode">Explode</button>
+              <button type="button" class="tm-segmented__option" data-mode="spread" aria-pressed="false" data-i18n="modeSpread">Spread</button>
+            </div>
+            <input id="explode-slider" class="av-range" type="range" min="0" max="100" value="0" aria-label="Explosion factor">
           </div>
-          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Dissection mode">
-            <button type="button" class="tm-segmented__option" data-mode="assembled" aria-pressed="true" data-i18n="modeAssembled">Assembled</button>
-            <button type="button" class="tm-segmented__option" data-mode="radial" aria-pressed="false" data-i18n="modeExplode">Explode</button>
-            <button type="button" class="tm-segmented__option" data-mode="spread" aria-pressed="false" data-i18n="modeSpread">Spread</button>
-          </div>
-          <input id="explode-slider" class="av-range" type="range" min="0" max="100" value="0" aria-label="Explosion factor">
           <div id="spread-layout-row" class="av-inline-row" hidden>
             <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Spread layout">
               <button type="button" class="tm-segmented__option" data-spread-layout="gallery" aria-pressed="true" data-i18n="spreadGallery">Gallery</button>
@@ -107,48 +118,55 @@
             <button id="btn-carousel-next" type="button" class="tm-btn tm-btn--sm" title="Next system" hidden>›</button>
           </div>
 
-          <div class="av-layer-head">
-            <span class="av-label" data-i18n="lblLayers">Anatomical Layers</span>
-            <span id="layer-label" class="av-mono av-subtitle av-layer-value">6/6 · Fascia &amp; Adipose</span>
-          </div>
-          <input id="layer-slider" class="av-range" type="range" min="0" max="6" step="1" value="6" aria-label="Anatomical dissection layer depth">
-
-          <div class="av-label-row">
-            <span class="av-label" data-i18n="lblDissectionTools">Dissection Tools</span>
-            <label class="av-switch-label" title="Click or drag to peel structures (Shortcut: P). Shift+H hides group/layer.">
-              <span data-i18n="lblPeel">Peel (P)</span>
-              <input id="toggle-peel" type="checkbox" class="tm-switch" aria-label="Toggle peeling mode">
-            </label>
-          </div>
-          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Peel mode" title="Peel tool mode (Single click, 6 cm AABB Window, or Drag Brush; drag always brushes same layer)">
-            <button type="button" class="tm-segmented__option" data-peel-mode="single" aria-pressed="false" data-i18n="peelSingle">Single</button>
-            <button type="button" class="tm-segmented__option" data-peel-mode="window" aria-pressed="true" data-i18n="peelWindow">Window</button>
-            <button type="button" class="tm-segmented__option" data-peel-mode="brush" aria-pressed="false" data-i18n="peelBrush">Brush</button>
-          </div>
-          <div class="av-btn-row av-btn-row--fill">
-            <button id="btn-undo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnUndo">Undo</button>
-            <button id="btn-redo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnRedo">Redo</button>
-            <button id="btn-return-all" type="button" class="tm-btn tm-btn--sm tm-btn--primary" hidden data-i18n="btnReturnAll">Return All</button>
+          <div class="av-mobile-slider-unit" data-slider-peek="layer">
+            <div class="av-layer-head">
+              <span class="av-label" data-i18n="lblLayers">Anatomical Layers</span>
+              <span id="layer-label" class="av-mono av-subtitle av-layer-value">6/6 · Fascia &amp; Adipose</span>
+            </div>
+            <input id="layer-slider" class="av-range" type="range" min="0" max="6" step="1" value="6" aria-label="Anatomical dissection layer depth">
           </div>
 
-          <span class="av-label" data-i18n="lblPose">Body Pose</span>
-          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Body pose">
-            <button type="button" class="tm-segmented__option" data-pose="standing" aria-pressed="true" data-i18n="poseStanding">Standing</button>
-            <button type="button" class="tm-segmented__option" data-pose="supine" aria-pressed="false" data-i18n="poseSupine">Supine</button>
-            <button type="button" class="tm-segmented__option" data-pose="prone" aria-pressed="false" data-i18n="poseProne">Prone</button>
+          <div class="av-mobile-group" data-mobile-subgroup="peel">
+            <div class="av-label-row">
+              <span class="av-label" data-i18n="lblDissectionTools">Dissection Tools</span>
+              <label class="av-switch-label" title="Click or drag to peel structures (Shortcut: P). Shift+H hides group/layer.">
+                <span data-i18n="lblPeel">Peel (P)</span>
+                <input id="toggle-peel" type="checkbox" class="tm-switch" aria-label="Toggle peeling mode">
+              </label>
+            </div>
+            <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Peel mode" title="Peel tool mode (Single click, 6 cm AABB Window, or Drag Brush; drag always brushes same layer)">
+              <button type="button" class="tm-segmented__option" data-peel-mode="single" aria-pressed="false" data-i18n="peelSingle">Single</button>
+              <button type="button" class="tm-segmented__option" data-peel-mode="window" aria-pressed="true" data-i18n="peelWindow">Window</button>
+              <button type="button" class="tm-segmented__option" data-peel-mode="brush" aria-pressed="false" data-i18n="peelBrush">Brush</button>
+            </div>
+            <div class="av-btn-row av-btn-row--fill">
+              <button id="btn-undo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnUndo">Undo</button>
+              <button id="btn-redo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnRedo">Redo</button>
+              <button id="btn-return-all" type="button" class="tm-btn tm-btn--sm tm-btn--primary" hidden data-i18n="btnReturnAll">Return All</button>
+            </div>
           </div>
 
+          <div class="av-mobile-group" data-mobile-subgroup="pose">
+            <span class="av-label" data-i18n="lblPose">Body Pose</span>
+            <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Body pose">
+              <button type="button" class="tm-segmented__option" data-pose="standing" aria-pressed="true" data-i18n="poseStanding">Standing</button>
+              <button type="button" class="tm-segmented__option" data-pose="supine" aria-pressed="false" data-i18n="poseSupine">Supine</button>
+              <button type="button" class="tm-segmented__option" data-pose="prone" aria-pressed="false" data-i18n="poseProne">Prone</button>
+            </div>
+          </div>
 
-          <span class="av-label" data-i18n="lblPalette">Tissue Palette</span>
-          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Tissue palette">
-            <button type="button" class="tm-segmented__option" data-palette="realistic" aria-pressed="true" data-i18n="palRealistic">Realistic</button>
-            <button type="button" class="tm-segmented__option" data-palette="atlas" aria-pressed="false" data-i18n="palAtlas">Atlas</button>
-            <button type="button" class="tm-segmented__option" data-palette="system" aria-pressed="false" data-i18n="palSystem">Systems</button>
+          <div class="av-mobile-group" data-mobile-subgroup="palette">
+            <span class="av-label" data-i18n="lblPalette">Tissue Palette</span>
+            <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Tissue palette">
+              <button type="button" class="tm-segmented__option" data-palette="realistic" aria-pressed="true" data-i18n="palRealistic">Realistic</button>
+              <button type="button" class="tm-segmented__option" data-palette="atlas" aria-pressed="false" data-i18n="palAtlas">Atlas</button>
+              <button type="button" class="tm-segmented__option" data-palette="system" aria-pressed="false" data-i18n="palSystem">Systems</button>
+            </div>
           </div>
         </section>
 
         <!-- Anatomical Systems -->
-        <section class="av-section">
+        <section class="av-section" data-mobile-section="systems">
           <div class="av-label-row">
             <span class="av-label" data-i18n="lblSystems">Anatomical Systems</span>
             <label class="av-switch-label" title="Toggle deep fascia envelopes wrapping muscles">
@@ -160,30 +178,32 @@
         </section>
 
         <!-- Regional Presets -->
-        <section class="av-section">
+        <section class="av-section" data-mobile-section="regions">
           <span class="av-label" data-i18n="lblRegions">Regional Presets</span>
           <div id="regions-list" class="av-btn-row"></div>
         </section>
 
         <!-- Axis-Aligned Clipping Plane -->
-        <section class="av-section">
-          <div class="av-label-row">
-            <span class="av-label" data-i18n="lblClipping">Clipping Plane</span>
-            <div class="av-inline-row">
-              <label class="av-switch-label">
-                <span data-i18n="clipFlip">Flip</span>
-                <input id="toggle-clip-flip" type="checkbox" class="tm-switch" aria-label="Flip clipping plane">
-              </label>
-              <span id="clip-value" class="av-mono av-subtitle">50%</span>
+        <section class="av-section" data-mobile-section="clipping">
+          <div class="av-mobile-slider-unit" data-slider-peek="clip">
+            <div class="av-label-row">
+              <span class="av-label" data-i18n="lblClipping">Clipping Plane</span>
+              <div class="av-inline-row">
+                <label class="av-switch-label">
+                  <span data-i18n="clipFlip">Flip</span>
+                  <input id="toggle-clip-flip" type="checkbox" class="tm-switch" aria-label="Flip clipping plane">
+                </label>
+                <span id="clip-value" class="av-mono av-subtitle">50%</span>
+              </div>
             </div>
+            <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Clipping plane axis">
+              <button type="button" class="tm-segmented__option" data-clip="off" aria-pressed="true" data-i18n="clipOff">Off</button>
+              <button type="button" class="tm-segmented__option" data-clip="x" aria-pressed="false">Sagittal</button>
+              <button type="button" class="tm-segmented__option" data-clip="y" aria-pressed="false">Axial</button>
+              <button type="button" class="tm-segmented__option" data-clip="z" aria-pressed="false">Coronal</button>
+            </div>
+            <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
           </div>
-          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Clipping plane axis">
-            <button type="button" class="tm-segmented__option" data-clip="off" aria-pressed="true" data-i18n="clipOff">Off</button>
-            <button type="button" class="tm-segmented__option" data-clip="x" aria-pressed="false">Sagittal</button>
-            <button type="button" class="tm-segmented__option" data-clip="y" aria-pressed="false">Axial</button>
-            <button type="button" class="tm-segmented__option" data-clip="z" aria-pressed="false">Coronal</button>
-          </div>
-          <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
         </section>
 
         <details class="av-tools">
@@ -394,5 +414,6 @@
 
   <div id="hover-pill" class="av-hover-pill av-mono" hidden></div>
   <script type="module" src="/static/app.js"></script>
+  <script type="module" src="/static/mobile-ui.js"></script>
 </body>
 </html>

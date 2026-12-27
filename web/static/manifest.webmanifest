@@ -1,0 +1,18 @@
+{
+  "name": "Anatomia Virtualis",
+  "short_name": "Anatomia",
+  "description": "Open-source 3D, VR, and Mixed Reality human anatomy atlas.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#060910",
+  "theme_color": "#060910",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

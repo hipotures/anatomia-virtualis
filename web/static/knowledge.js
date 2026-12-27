@@ -65,7 +65,9 @@ export function renderStudyCard(scene, ui, part, body) {
   const text = (en, polish) => (pl ? polish : en);
   const container = document.createElement("section");
   container.className = "av-section";
-  body.querySelector("#inspector-hierarchy").before(container);
+  const hier = body.querySelector("#inspector-hierarchy");
+  if (hier) hier.before(container);
+  else body.append(container);
   function add(tag, content) {
     const node = document.createElement(tag);
     node.textContent = content;

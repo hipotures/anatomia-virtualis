@@ -1,0 +1,918 @@
+/* Anatomia Virtualis Mobile View — touch-first overlay built on The Mechanics tokens.
+ * Scoped strictly to html[data-av-layout="mobile"] so Desktop and WebXR remain untouched.
+ */
+
+/* Hide mobile-only chrome on Desktop and during active WebXR sessions. */
+html:not([data-av-layout="mobile"]) .av-mobile-only,
+html[data-av-layout="xr"] .av-mobile-only,
+html[data-av-layout="desktop"] .av-mobile-only {
+  display: none !important;
+}
+
+/* Keep scroll chaining and browser pull-to-refresh disabled on touch devices. */
+html[data-av-layout="mobile"],
+html[data-av-layout="mobile"] body.av-body {
+  height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-av-layout="mobile"] a-scene,
+html[data-av-layout="mobile"] a-scene canvas {
+  height: 100vh;
+  height: 100dvh;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* Hide A-Frame's oversized default AR/VR overlay buttons on mobile. */
+html[data-av-layout="mobile"] .a-enter-vr,
+html[data-av-layout="mobile"] .a-enter-ar,
+html[data-av-layout="mobile"] .a-enter-vr-button,
+html[data-av-layout="mobile"] .a-enter-ar-button,
+html[data-av-layout="mobile"] .a-orientation-modal {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* Hide desktop floating bars and raw desktop sidebars when mobile sheet UX is active. */
+html[data-av-layout="mobile"] #control-panel,
+html[data-av-layout="mobile"] #inspector-panel,
+html[data-av-layout="mobile"] #view-tools,
+html[data-av-layout="mobile"] #hover-pill {
+  display: none !important;
+}
+
+/* Safe-area CSS variables (with sensible minimums for non-notched viewports). */
+html[data-av-layout="mobile"] {
+  --av-sa-top: env(safe-area-inset-top, 0px);
+  --av-sa-bottom: env(safe-area-inset-bottom, 0px);
+  --av-sa-left: env(safe-area-inset-left, 0px);
+  --av-sa-right: env(safe-area-inset-right, 0px);
+  --av-m-pad: 12px;
+  --av-vv-h: 100dvh;
+  --av-m-bg: rgba(11, 15, 23, 0.92);
+  --av-m-bg-glass: rgba(11, 15, 23, 0.84);
+  --av-m-border: var(--tm-border, rgba(148, 163, 184, 0.28));
+  --av-m-accent: var(--tm-accent, #38bdf8);
+  --av-m-touch: 44px;
+}
+
+/* ── Minimal Corner Chrome ────────────────────────────────────────────────── */
+
+.av-m-corner-btn {
+  position: fixed;
+  z-index: 24;
+  min-width: var(--av-m-touch);
+  min-height: var(--av-m-touch);
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: auto;
+  background: var(--av-m-bg-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--av-m-border);
+  border-radius: var(--tm-radius-control, 2px);
+  color: #f1f5f9;
+  font-family: var(--tm-font-mono, "IBM Plex Mono", monospace);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.av-m-corner-btn:active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--av-m-accent);
+}
+
+.av-m-corner-btn[aria-expanded="true"],
+.av-m-corner-btn.is-active {
+  border-color: var(--av-m-accent);
+  color: #e0f2fe;
+}
+
+.av-m-icon-btn {
+  width: var(--av-m-touch);
+  height: var(--av-m-touch);
+  padding: 0;
+}
+
+.av-m-corner-tl {
+  top: calc(var(--av-sa-top) + var(--av-m-pad));
+  left: calc(var(--av-sa-left) + var(--av-m-pad));
+}
+
+.av-m-corner-tr {
+  position: fixed;
+  top: calc(var(--av-sa-top) + var(--av-m-pad));
+  right: calc(var(--av-sa-right) + var(--av-m-pad));
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.av-m-corner-tr .av-m-corner-btn {
+  position: static;
+  pointer-events: auto;
+}
+
+.av-m-badge-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(11, 15, 23, 0.95);
+}
+
+.av-m-cam-wrap {
+  position: fixed;
+  bottom: calc(var(--av-sa-bottom) + var(--av-m-pad));
+  right: calc(var(--av-sa-right) + var(--av-m-pad));
+  z-index: 23;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.av-m-cam-wrap .av-m-corner-btn {
+  position: static;
+  pointer-events: auto;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0 13px;
+}
+
+.av-m-cam-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 112px;
+  padding: 6px;
+  pointer-events: auto;
+  background: var(--av-m-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--av-m-border);
+  border-radius: var(--tm-radius-control, 2px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.av-m-cam-popover[hidden] {
+  display: none !important;
+}
+
+.av-m-cam-popover button {
+  min-height: 44px;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0 12px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Hide corner Camera button while a bottom sheet occupies bottom-right in portrait. */
+html[data-av-layout="mobile"][data-av-orientation="portrait"][data-av-sheet="controls"] .av-m-cam-wrap,
+html[data-av-layout="mobile"][data-av-orientation="portrait"][data-av-sheet="inspector"] .av-m-cam-wrap {
+  display: none !important;
+}
+
+/* Hide top-right buttons while Search overlay is open so header stays single-row. */
+html[data-av-layout="mobile"][data-av-sheet="search"] .av-m-corner-tr,
+html[data-av-layout="mobile"][data-av-sheet="search"] .av-m-corner-tl {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Contextual Active-Tool Pill (e.g. Peel mode) ─────────────────────────── */
+
+.av-m-tool-pill {
+  position: fixed;
+  left: calc(var(--av-sa-left) + var(--av-m-pad));
+  right: calc(var(--av-sa-right) + 104px);
+  bottom: calc(var(--av-sa-bottom) + var(--av-m-pad));
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 6px 4px 10px;
+  pointer-events: auto;
+  background: rgba(11, 15, 23, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: var(--tm-radius-control, 2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  color: #e2e8f0;
+  font-family: var(--tm-font-mono, "IBM Plex Mono", monospace);
+  font-size: 11px;
+  box-sizing: border-box;
+}
+
+.av-m-tool-pill[hidden] {
+  display: none !important;
+}
+
+.av-m-tool-pill__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.av-m-tool-pill__text {
+  font-weight: 700;
+  color: #e0f2fe;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.av-m-tool-pill__hint {
+  font-size: 10px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.av-m-tool-pill__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.av-m-tool-pill .tm-btn {
+  min-height: 36px;
+  padding: 0 9px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+html[data-av-layout="mobile"][data-av-sheet="controls"] .av-m-tool-pill,
+html[data-av-layout="mobile"][data-av-sheet="inspector"] .av-m-tool-pill {
+  display: none !important;
+}
+
+/* ── Search Overlay (reuses #global-search directly, zero duplicate IDs) ──── */
+
+html[data-av-layout="mobile"] #global-search {
+  display: none;
+}
+
+html[data-av-layout="mobile"][data-av-sheet="search"] #global-search {
+  display: block;
+  position: fixed;
+  top: calc(var(--av-sa-top) + 8px);
+  left: calc(var(--av-sa-left) + var(--av-m-pad));
+  right: calc(var(--av-sa-right) + var(--av-m-pad));
+  width: auto;
+  transform: none;
+  z-index: 32;
+  padding: 8px;
+  background: var(--av-m-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--av-m-accent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+}
+
+html[data-av-layout="mobile"] #global-search .av-section {
+  gap: 6px;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+html[data-av-layout="mobile"] .av-m-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-av-layout="mobile"] .av-m-search-row .tm-clearable {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+html[data-av-layout="mobile"] #search-input {
+  min-height: 44px;
+  font-size: 16px; /* Prevents iOS/Android auto-zoom on focus. */
+}
+
+html[data-av-layout="mobile"] #search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+/* Hide the duplicate auto-injected clear button from the-mechanics.js on mobile. */
+html[data-av-layout="mobile"] #global-search .tm-input-clear:not(:has(#btn-search-clear)) {
+  display: none !important;
+}
+
+html[data-av-layout="mobile"] #btn-search-clear {
+  min-width: 38px;
+  min-height: 38px;
+}
+
+html[data-av-layout="mobile"] .av-m-search-close {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 18px;
+}
+
+/* Keep TA2 search results comfortably visible above Android virtual keyboard. */
+html[data-av-layout="mobile"] #search-results {
+  max-height: clamp(120px, calc(var(--av-vv-h, 100dvh) - var(--av-sa-top) - 96px), 340px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+html[data-av-layout="mobile"] .av-search-item {
+  min-height: 48px;
+  justify-content: center;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+
+html[data-av-layout="mobile"] .av-search-item__sub {
+  font-size: 11px;
+}
+
+/* ── Shared Sheet Surface (Bottom Sheet in Portrait, Side Sheet in Landscape) */
+
+.av-m-sheet {
+  position: fixed;
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  background: var(--av-m-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--av-m-border);
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.6);
+  color: #f1f5f9;
+  transition: height 180ms ease, transform 180ms ease, opacity 140ms ease, background 120ms ease;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.av-m-sheet[hidden] {
+  display: none !important;
+}
+
+.av-m-sheet.is-dragging {
+  transition: none;
+}
+
+/* Portrait bottom sheets */
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--controls,
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--inspector {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  border-bottom: none;
+  border-left: none;
+  border-right: none;
+  padding-bottom: var(--av-sa-bottom);
+  padding-left: var(--av-sa-left);
+  padding-right: var(--av-sa-right);
+}
+
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--controls[data-detent="half"] {
+  height: min(52dvh, 480px);
+}
+
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--controls[data-detent="full"] {
+  height: min(85dvh, calc(100dvh - var(--av-sa-top) - 56px));
+}
+
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--inspector[data-detent="peek"] {
+  height: auto;
+  min-height: 126px;
+  max-height: 26dvh;
+}
+
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--inspector[data-detent="mid"] {
+  height: min(56dvh, 520px);
+}
+
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--inspector[data-detent="full"] {
+  height: min(82dvh, calc(100dvh - var(--av-sa-top) - 56px));
+}
+
+/* Landscape side drawers */
+html[data-av-layout="mobile"][data-av-orientation="landscape"] .av-m-sheet--controls {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(328px, 46vw);
+  height: 100dvh;
+  border-top: none;
+  border-bottom: none;
+  border-left: none;
+  padding-top: var(--av-sa-top);
+  padding-bottom: var(--av-sa-bottom);
+  padding-left: var(--av-sa-left);
+}
+
+html[data-av-layout="mobile"][data-av-orientation="landscape"] .av-m-sheet--inspector {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: min(324px, 46vw);
+  height: 100dvh;
+  border-top: none;
+  border-bottom: none;
+  border-right: none;
+  padding-top: var(--av-sa-top);
+  padding-bottom: var(--av-sa-bottom);
+  padding-right: var(--av-sa-right);
+}
+
+html[data-av-layout="mobile"][data-av-orientation="landscape"] .av-m-sheet__handle {
+  display: none;
+}
+
+html[data-av-layout="mobile"][data-av-orientation="landscape"] .av-m-sheet__head {
+  padding: 10px 12px;
+}
+
+/* Drag handle */
+.av-m-sheet__handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.av-m-sheet__handle::before {
+  content: "";
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.55);
+}
+
+.av-m-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 12px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  flex-shrink: 0;
+}
+
+.av-m-sheet__title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.av-m-close-btn {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  flex-shrink: 0;
+  font-size: 18px;
+}
+
+/* ── 4-Tab Controls Bar ───────────────────────────────────────────────────── */
+
+.av-m-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  flex-shrink: 0;
+  background: rgba(8, 12, 20, 0.65);
+}
+
+.av-m-tab {
+  min-height: 44px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  font-family: var(--tm-font-mono, "IBM Plex Mono", monospace);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+}
+
+.av-m-tab[aria-selected="true"] {
+  color: #e0f2fe;
+  border-bottom-color: var(--av-m-accent);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.av-m-sheet__body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 10px 12px 16px;
+}
+
+.av-m-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.av-m-tabpanel[hidden] {
+  display: none !important;
+}
+
+/* ── Touch-Sized Controls Inside Mobile Sheets (zero overlap guarantee) ───── */
+
+html[data-av-layout="mobile"] .av-m-sheet .av-section {
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-label {
+  font-size: 0.72rem;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .tm-btn,
+html[data-av-layout="mobile"] .av-m-sheet .tm-select,
+html[data-av-layout="mobile"] .av-m-sheet .tm-input {
+  min-height: 42px;
+  font-size: 13px;
+}
+
+/* Make segmented controls readable and non-overlapping across 360px+ widths. */
+html[data-av-layout="mobile"] .av-m-sheet .tm-segmented {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .tm-segmented__option {
+  flex: 1 1 auto;
+  min-width: 68px;
+  min-height: 44px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.15;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+
+/* Keep 3-item / 4-item rows crisp on 360px phones without awkward single orphans. */
+html[data-av-layout="mobile"] .av-m-sheet [aria-label="Environment mode"] > .tm-segmented__option,
+html[data-av-layout="mobile"] .av-m-sheet [aria-label="Clipping plane axis"] > .tm-segmented__option {
+  flex: 1 1 24%;
+  min-width: 0;
+  padding: 4px 5px;
+  font-size: 11px;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-range {
+  min-height: 36px;
+  margin: 2px 0;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-switch-label {
+  min-height: 40px;
+  font-size: 12px;
+  gap: 8px;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-sys-row {
+  min-height: 44px;
+  padding: 4px 6px;
+  font-size: 13px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-sys-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-tools summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  font-size: 12px;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-tools .av-section {
+  padding-top: 8px;
+}
+
+html[data-av-layout="mobile"] .av-m-sheet .av-tools label {
+  min-height: 40px;
+  font-size: 12px;
+}
+
+/* Quick camera preset grid inside View tab */
+.av-m-view-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.av-m-view-grid .tm-btn {
+  padding: 0 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+/* Quick All / None bar inside Systems tab */
+.av-m-sys-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.av-m-sys-actions .tm-btn {
+  flex: 1 1 0;
+}
+
+/* ── Live Slider Peek UX (keeps active <input type="range"> in-place!) ──── */
+/* CRITICAL: never reparent the active range input or set display:none on its
+ * ancestor during pointerdown — Android Chrome cancels the active touch drag. */
+
+.av-m-sheet--controls.is-slider-peek {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  pointer-events: none !important;
+}
+
+.av-m-sheet--controls.is-slider-peek .av-m-sheet__handle,
+.av-m-sheet--controls.is-slider-peek .av-m-sheet__head,
+.av-m-sheet--controls.is-slider-peek .av-m-tabs,
+.av-m-sheet--controls.is-slider-peek .av-m-tabpanel > *:not(.is-peek-owner),
+.av-m-sheet--controls.is-slider-peek .av-m-tabpanel > .is-peek-owner > *:not(.is-peek-active),
+.av-m-sheet--controls.is-slider-peek .is-peek-active > *:not(.av-label-row):not(.av-layer-head):not(input[type="range"]) {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.av-m-sheet--controls.is-slider-peek .av-m-sheet__body {
+  overflow: visible !important;
+  pointer-events: none !important;
+}
+
+.av-m-sheet--controls.is-slider-peek .is-peek-active {
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  background: rgba(11, 15, 23, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  border-radius: var(--tm-radius-control, 2px);
+  padding: 8px 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+
+.av-m-sheet--controls.is-slider-peek .is-peek-active input[type="range"] {
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+/* Hide corner chrome during Live Slider Peek so Done never collides with Reset. */
+html[data-av-slider-peek="true"] .av-m-corner-tl,
+html[data-av-slider-peek="true"] .av-m-corner-tr {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.av-m-peek-done {
+  position: fixed;
+  top: calc(var(--av-sa-top) + 12px);
+  right: calc(var(--av-sa-right) + 12px);
+  z-index: 35;
+  min-height: 40px;
+  padding: 0 14px;
+  background: rgba(11, 15, 23, 0.92);
+  border: 1px solid var(--av-m-accent);
+  color: #e0f2fe;
+  font-family: var(--tm-font-mono, "IBM Plex Mono", monospace);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.av-m-peek-done[hidden] {
+  display: none !important;
+}
+
+/* ── Inspector Bottom Sheet (Peek + Expanded) ─────────────────────────────── */
+
+.av-m-insp-peek {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 12px 10px;
+  flex-shrink: 0;
+}
+
+.av-m-insp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.av-m-insp-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.av-m-insp-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.av-m-insp-badges {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.av-m-insp-badges .av-tag {
+  white-space: nowrap;
+  font-size: 10px;
+  padding: 2px 5px;
+}
+
+.av-m-insp-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.av-m-insp-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.av-m-insp-chips .tm-btn {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Full inspector body visible only in mid/full portrait or landscape drawer. */
+html[data-av-layout="mobile"][data-av-orientation="portrait"] .av-m-sheet--inspector[data-detent="peek"] .av-m-insp-expanded {
+  display: none;
+}
+
+html[data-av-layout="mobile"] .av-m-insp-expanded .av-btn-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+html[data-av-layout="mobile"] .av-m-insp-expanded .av-btn-row > button {
+  width: 100%;
+  min-height: 44px;
+  white-space: normal;
+  height: auto;
+  padding: 6px 8px;
+  text-align: center;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+html[data-av-layout="mobile"] .av-m-insp-expanded #inspector-body {
+  padding: 0;
+}
+
+html[data-av-layout="mobile"] .av-m-insp-expanded #quiz-hud {
+  padding: 0 0 10px;
+}
+
+/* In landscape the Inspector side drawer is already full-height expanded, so More… isn't needed. */
+html[data-av-layout="mobile"][data-av-orientation="landscape"] [data-m-chip="more"] {
+  display: none !important;
+}
+
+html[data-av-layout="mobile"][data-av-orientation="landscape"] .av-m-insp-chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow-x: visible;
+  gap: 5px;
+}
+
+html[data-av-layout="mobile"][data-av-orientation="landscape"] .av-m-insp-chips .tm-btn {
+  padding: 0 4px;
+  font-size: 11px;
+  width: 100%;
+}
+
+/* Keep modal usable on narrow phones */
+html[data-av-layout="mobile"] .av-modal {
+  width: calc(100vw - var(--av-sa-left) - var(--av-sa-right) - 24px);
+  max-height: calc(100dvh - var(--av-sa-top) - var(--av-sa-bottom) - 24px);
+  overflow-y: auto;
+}
+
+/* Conditional XR section inside More tab */
+.av-m-xr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.av-m-xr-card[hidden] {
+  display: none !important;
+}
+
+.av-m-xr-btns {
+  display: flex;
+  gap: 8px;
+}
+
+.av-m-xr-btns .tm-btn {
+  flex: 1 1 0;
+  min-height: 44px;
+}
+
+/* Subtle loading status toast when Controls sheet is closed */
+.av-m-loading-toast {
+  position: fixed;
+  top: calc(var(--av-sa-top) + var(--av-m-pad) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  max-width: calc(100vw - 32px);
+  padding: 6px 10px;
+  background: rgba(11, 15, 23, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  font-family: var(--tm-font-mono, "IBM Plex Mono", monospace);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.av-m-loading-toast[hidden] {
+  display: none !important;
+}

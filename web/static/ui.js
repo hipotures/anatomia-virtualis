@@ -89,6 +89,10 @@ export class AtlasUI {
     return tUi(this.uiLang, key);
   }
 
+  _emitState(kind, payload = {}) {
+    document.dispatchEvent(new CustomEvent("av:state-updated", { detail: { kind, ...payload } }));
+  }
+
   _bindEvents() {
     for (const btn of this.els.envModeButtons) {
       btn.addEventListener("click", () => {
@@ -310,10 +314,12 @@ export class AtlasUI {
       this.els.clipSlider.value=state.clipPos*100;
       this.els.clipValue.textContent=Math.round(state.clipPos*100)+"%";
       this._setGroupActive(this.els.clipButtons,b=>b.dataset.clip===activeClip);
+      this._emitState("clip", { clipAxis: activeClip, clipPos: state.clipPos, clipFlip });
     };
     const emitClip = () => {
       const pos = Number(this.els.clipSlider.value) / 100;
       this.els.clipValue.textContent = `${Math.round(pos * 100)}%`;
+      this._emitState("clip", { clipAxis: activeClip, clipPos: pos, clipFlip });
       this.handlers.onClipChange?.(activeClip, pos, clipFlip);
     };
 
@@ -438,16 +444,20 @@ export class AtlasUI {
       this.els.layerLabel.textContent = text;
       this.els.layerLabel.title = text;
     }
+    this._emitState("layer", { maxLayer: clamped });
   }
 
   setPeelingState(enabled) {
+    const on = Boolean(enabled);
     if (this.els.togglePeel) {
-      this.els.togglePeel.checked = Boolean(enabled);
+      this.els.togglePeel.checked = on;
     }
+    this._emitState("peel", { peelingMode: on });
   }
 
   setPeelModeState(mode) {
     this._setGroupActive(this.els.peelModeButtons, (b) => b.dataset.peelMode === mode);
+    this._emitState("peelMode", { peelMode: mode });
   }
 
   showDepthPickPill(structure, index, total, pointerPos) {
@@ -477,6 +487,7 @@ export class AtlasUI {
     if (this.els.btnReturnAll) {
       this.els.btnReturnAll.hidden = detachedCount <= 0;
     }
+    this._emitState("history", { canUndo: Boolean(summary?.canUndo), detachedCount });
   }
 
   setExamMode(enabled) {
@@ -540,6 +551,7 @@ export class AtlasUI {
         }
       }
     }
+    this._emitState("dissection", { mode, factor });
   }
 
   setEnvironmentState(env) {
@@ -551,6 +563,7 @@ export class AtlasUI {
     if (!this.els.loadingStatus) return;
     this.els.loadingStatus.textContent = text;
     this.els.loadingStatus.hidden = !text;
+    this._emitState("loading", { text: text || "" });
   }
 
   updateTelemetry(tel) {
@@ -660,6 +673,7 @@ export class AtlasUI {
   }
 
   renderQuizHud(summary) {
+    document.dispatchEvent(new CustomEvent("av:quiz-updated", { detail: { summary } }));
     const hud = this.els.quizHud;
     if (!hud) return;
     if (!summary || (!summary.active && !summary.finished)) {
@@ -814,6 +828,7 @@ export class AtlasUI {
       btn.addEventListener("click", () => {
         this.handlers.onSelectResult?.(hit.id);
         box.hidden = true;
+        document.dispatchEvent(new CustomEvent("av:search-selected", { detail: { id: hit.id } }));
       });
       box.appendChild(btn);
     }
@@ -854,6 +869,11 @@ export class AtlasUI {
       body.querySelector("#btn-reset-empty")?.addEventListener("click", () => {
         this.handlers.onResetAll?.();
       });
+      document.dispatchEvent(
+        new CustomEvent("av:inspector-updated", {
+          detail: { hasDetail: false, structureId: null, examMode: this.examMode },
+        })
+      );
       return;
     }
 
@@ -965,6 +985,23 @@ export class AtlasUI {
       }
       hierEl.appendChild(crumbs);
     }
+
+    document.dispatchEvent(
+      new CustomEvent("av:inspector-updated", {
+        detail: {
+          hasDetail: true,
+          structureId: s.id,
+          primary,
+          ta2Tag,
+          systemId: s.system_id,
+          laterality: s.laterality,
+          isolated,
+          ghosted,
+          peelingMode: Boolean(sceneState.peelingMode),
+          examMode: this.examMode,
+        },
+      })
+    );
   }
 }
 

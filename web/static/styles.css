@@ -16,6 +16,21 @@ a-scene {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+a-scene canvas {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+.av-mobile-slider-unit,
+.av-mobile-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .av-ui {
@@ -452,7 +467,7 @@ a-scene {
 
 .av-ui [hidden], .av-quizzing #global-search, .av-quizzing .av-tools,
 .av-quizzing #panel-body > section:has(#btn-quiz-find),
-#inspector-panel:has(#quiz-hud[hidden]):has(#btn-reset-empty) { display:none !important; }
+html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(#btn-reset-empty) { display:none !important; }
 #global-search, .av-toolbar {
   position:fixed; left:50%; transform:translateX(-50%); top:12px;
   width:min(440px, calc(100vw - 676px)); padding:6px; box-sizing:border-box; z-index:4;
@@ -485,9 +500,10 @@ a-scene {
 .av-btn-row {flex-wrap:wrap}
 .av-section .tm-segmented__option {min-width:0;padding-inline:5px;font-size:12px}
 @media (max-width:960px) {
-  #global-search {top:5px;width:calc(100vw - 24px)}
-  .av-panel--left,.av-panel--right {top:66px;max-height:calc(100vh - 150px);width:min(310px,44vw)}
-  .av-toolbar {max-width:98vw;bottom:4px;}
+  html:not([data-av-layout="mobile"]) #global-search {top:5px;width:calc(100vw - 24px)}
+  html:not([data-av-layout="mobile"]) .av-panel--left,
+  html:not([data-av-layout="mobile"]) .av-panel--right {top:66px;max-height:calc(100vh - 150px);width:min(310px,44vw)}
+  html:not([data-av-layout="mobile"]) .av-toolbar {max-width:98vw;bottom:4px;}
 }
 #inspector-body .av-section button {white-space:normal;height:auto;overflow-wrap:anywhere}
 #inspector-body .av-section {font-size:13px;line-height:1.45}

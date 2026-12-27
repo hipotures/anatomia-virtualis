@@ -609,9 +609,128 @@ export class AnatomyScene {
     this._depthStack = null; // { clientX, clientY, pickerVersion, hits, index }
     this._depthPickGhosted = false;
     this._lastPickRay = null; // cloned { origin, direction } for VR "Next Behind"
+    this._touchPoints = new Map(); // pointerId -> { x, y }
+    this._touchGesture = null;
+
+    const getTouchMetrics = () => {
+      const pts = [...this._touchPoints.values()];
+      if (pts.length < 2) return null;
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return {
+        midX: (pts[0].x + pts[1].x) * 0.5,
+        midY: (pts[0].y + pts[1].y) * 0.5,
+        dist: Math.max(12, Math.hypot(dx, dy)),
+      };
+    };
+
+    const getZoomMax = () => {
+      const aspect = this.sceneEl.camera?.aspect || (window.innerWidth / Math.max(1, window.innerHeight));
+      return aspect < 1.0 || this.state.mode === "spread" ? 22.0 : 7.5;
+    };
+
+    const handleTouchEnd = (e) => {
+      if (!this._touchPoints.has(e.pointerId)) return;
+      this._touchPoints.delete(e.pointerId);
+      const tg = this._touchGesture;
+      if (!tg) return;
+
+      if (this._touchPoints.size === 1) {
+        const [rem] = this._touchPoints.values();
+        tg.lastX = rem.x;
+        tg.lastY = rem.y;
+        tg.multiTouchUsed = true;
+        return;
+      }
+
+      if (this._touchPoints.size > 1) {
+        const m = getTouchMetrics();
+        if (m) {
+          tg.lastMidX = m.midX;
+          tg.lastMidY = m.midY;
+          tg.lastDist = m.dist;
+        }
+        return;
+      }
+
+      // All fingers lifted.
+      this._touchGesture = null;
+      const durationMs = performance.now() - tg.startMs;
+      const isQuickTap = !tg.multiTouchUsed && durationMs < 250 && tg.maxTravel < 8;
+
+      if (tg.mode === "brush-peel") {
+        if (tg.strokeStarted) {
+          const peeled = this.endPeelStroke();
+          if (peeled > 0) this.callbacks.onPeelBatch?.(peeled, "brush");
+        } else if (isQuickTap) {
+          const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+          if (hitId !== null) {
+            const count = this.peelAtHit(hitId, this.lastHit?.point || null, { mode: "single" });
+            if (count > 0) this.callbacks.onPeelBatch?.(count, "brush");
+          }
+        }
+        return;
+      }
+
+      if (isQuickTap) {
+        const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+        if (this.state.peelingMode && !this.state.examMode && hitId !== null) {
+          const count = this.peelAtHit(hitId, this.lastHit?.point || null, {
+            mode: this.state.peelMode,
+          });
+          if (count > 0) this.callbacks.onPeelBatch?.(count, this.state.peelMode);
+        } else {
+          if (!this.callbacks.onPick?.(hitId, this.lastHit)) this.selectStructure(hitId);
+        }
+      }
+    };
 
     canvas.addEventListener("pointerdown", (e) => {
       if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
+
+      if (e.pointerType === "touch") {
+        window.__AV_MOBILE_UI__?.setCamPopover?.(false);
+        this._touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        canvas.setPointerCapture?.(e.pointerId);
+
+        if (this._touchPoints.size === 1) {
+          const isBrush =
+            this.state.peelingMode && !this.state.examMode && this.state.peelMode === "brush";
+          this._touchGesture = {
+            mode: isBrush ? "brush-peel" : "tap-or-orbit",
+            startX: e.clientX,
+            startY: e.clientY,
+            lastX: e.clientX,
+            lastY: e.clientY,
+            startMs: performance.now(),
+            maxTravel: 0,
+            multiTouchUsed: false,
+            strokeStarted: false,
+            peelLastMs: 0,
+            lastMidX: e.clientX,
+            lastMidY: e.clientY,
+            lastDist: 0,
+          };
+        } else {
+          // Second finger landed: cancel any pending tap/peel and switch to 2-finger gesture.
+          if (this._touchGesture?.mode === "brush-peel" && this._touchGesture.strokeStarted) {
+            const peeled = this.endPeelStroke();
+            if (peeled > 0) this.callbacks.onPeelBatch?.(peeled, "brush");
+          }
+          const m = getTouchMetrics();
+          this._touchGesture = {
+            ...(this._touchGesture || {}),
+            mode: "two-finger",
+            multiTouchUsed: true,
+            strokeStarted: false,
+            lastMidX: m?.midX ?? e.clientX,
+            lastMidY: m?.midY ?? e.clientY,
+            lastDist: m?.dist ?? 12,
+          };
+        }
+        return;
+      }
+
       // In active Peel mode, LPM (without Shift) runs Click-Window/Single or Drag-Peel
       // without rotating the orbit camera; camera orbit stays on RMB / MMB / Shift+LMB.
       if (this.state.peelingMode && !this.state.examMode && e.button === 0 && !e.shiftKey) {
@@ -655,6 +774,83 @@ export class AnatomyScene {
     });
 
     canvas.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") {
+        if (!this._touchPoints.has(e.pointerId) || !this._touchGesture) return;
+        this._touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const tg = this._touchGesture;
+
+        if (this._touchPoints.size >= 2) {
+          const m = getTouchMetrics();
+          if (!m) return;
+          const dmx = m.midX - tg.lastMidX;
+          const dmy = m.midY - tg.lastMidY;
+          const scale = tg.lastDist / m.dist;
+          tg.lastMidX = m.midX;
+          tg.lastMidY = m.midY;
+          tg.lastDist = m.dist;
+
+          // Pinch zoom
+          if (Math.abs(1 - scale) > 0.002 && Number.isFinite(scale)) {
+            this.orbit.goalDistance = Math.max(
+              0.25,
+              Math.min(getZoomMax(), this.orbit.goalDistance * Math.max(0.75, Math.min(1.33, scale)))
+            );
+          }
+          // In Brush Peel mode, 2-finger drag orbits so the user never needs to exit Peel.
+          if (this.state.peelingMode && this.state.peelMode === "brush") {
+            this.orbit.goalYaw -= dmx * 0.0065;
+            this.orbit.goalPitch = Math.max(
+              -1.35,
+              Math.min(1.35, this.orbit.goalPitch + dmy * 0.0065)
+            );
+          } else {
+            const panSpeed = this.orbit.distance * 0.0014;
+            const rightX = Math.cos(this.orbit.goalYaw);
+            const rightZ = -Math.sin(this.orbit.goalYaw);
+            this.orbit.goalTarget.x -= dmx * panSpeed * rightX;
+            this.orbit.goalTarget.z -= dmx * panSpeed * rightZ;
+            this.orbit.goalTarget.y += dmy * panSpeed;
+          }
+          this._constrainOrbitGoals();
+          return;
+        }
+
+        // Single-finger drag
+        if (tg.multiTouchUsed) return;
+        const dx = e.clientX - tg.lastX;
+        const dy = e.clientY - tg.lastY;
+        tg.lastX = e.clientX;
+        tg.lastY = e.clientY;
+        tg.maxTravel = Math.max(tg.maxTravel, Math.hypot(e.clientX - tg.startX, e.clientY - tg.startY));
+
+        if (tg.mode === "brush-peel") {
+          if (tg.maxTravel < 6) return;
+          if (!tg.strokeStarted) {
+            this.beginPeelStroke();
+            tg.strokeStarted = true;
+            const firstHit = this._pickAtClientPos(tg.startX, tg.startY);
+            if (firstHit !== null) this.stepPeelStroke(firstHit);
+          }
+          const now = performance.now();
+          if (now - tg.peelLastMs >= 33) {
+            tg.peelLastMs = now;
+            const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+            if (hitId !== null) this.stepPeelStroke(hitId);
+          }
+          return;
+        }
+
+        if (tg.maxTravel >= 5) {
+          this.orbit.goalYaw -= dx * 0.0072;
+          this.orbit.goalPitch = Math.max(
+            -1.35,
+            Math.min(1.35, this.orbit.goalPitch + dy * 0.0072)
+          );
+          this._constrainOrbitGoals();
+        }
+        return;
+      }
+
       if (this._desktopPeel) {
         const dp = this._desktopPeel;
         const moved = Math.hypot(e.clientX - dp.startX, e.clientY - dp.startY);
@@ -767,8 +963,15 @@ export class AnatomyScene {
       this.dragPart=null;
       this.commitDetachedOrganHistory(selected,original);
     };
-    canvas.addEventListener("lostpointercapture",finishPart);
+    canvas.addEventListener("lostpointercapture", (e) => {
+      if (e.pointerType === "touch") return handleTouchEnd(e);
+      finishPart();
+    });
+    canvas.addEventListener("pointercancel", (e) => {
+      if (e.pointerType === "touch") return handleTouchEnd(e);
+    });
     canvas.addEventListener("pointerup", (e) => {
+      if (e.pointerType === "touch") return handleTouchEnd(e);
       if (this._desktopPeel) return finishPeel();
       if (this.dragPart) return finishPart();
       const wasClick = this.orbit.dragging && this.orbit.movedDist < 5 && e.button === 0;
@@ -2301,8 +2504,42 @@ float avNoise3(vec3 x) {
     };
   }
 
+  _getViewportAspect() {
+    const cam = this.sceneEl.camera;
+    const fallback = window.innerWidth / Math.max(1, window.innerHeight);
+    return Math.max(0.35, cam?.aspect || fallback || 1.6);
+  }
+
+  _computeAspectFitDistance(width, height, depth = 0.45, pad = 1.24) {
+    const cam = this.sceneEl.camera;
+    const fovRad = ((cam?.fov || 46) * Math.PI) / 180;
+    const tanHalf = Math.tan(fovRad * 0.5);
+    const aspect = this._getViewportAspect();
+    const fitV = (Math.max(0.18, height) * pad) / (2 * tanHalf);
+    const fitH = (Math.max(0.18, width) * pad) / (2 * tanHalf * aspect);
+    return Math.max(fitV, fitH) + depth * 0.5;
+  }
+
+  _computeSpreadEnvelope(factor = this.state.explodeFactor) {
+    let minX = -0.4;
+    let maxX = 0.4;
+    let count = 0;
+    for (const [sysId, off] of this._liveSpreadOffsets.entries()) {
+      if (!this.state.systemVisible.get(sysId)) continue;
+      const halfW = (this._systemBaseWidths.get(sysId) ?? 0.68) * 0.5;
+      minX = Math.min(minX, off[0] - halfW);
+      maxX = Math.max(maxX, off[0] + halfW);
+      count += 1;
+    }
+    const width = count > 0 ? maxX - minX : 0.78 + factor * 4.4;
+    return { width, height: 1.84 + factor * 0.16, depth: 0.55 };
+  }
+
   _frameDesktopForDissection(mode, factor, { allowZoomIn = false } = {}) {
     if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
+    const aspect = this._getViewportAspect();
+    const isPortrait = aspect < 1.0;
+
     if (mode === "assembled" || factor <= 0.005) {
       if (mode === "assembled" && this.state.bodyPose !== "standing" && this.getCameraBounds()) {
         this.setBodyPose(this.state.bodyPose, { frameDesktop: true, recordHistory: false });
@@ -2310,7 +2547,9 @@ float avNoise3(vec3 x) {
       }
       this.orbit.goalTarget.set(0, 0.88, 0);
       this.orbit.goalPitch = 0.08;
-      this.orbit.goalDistance = 2.72;
+      this.orbit.goalDistance = isPortrait
+        ? this._computeAspectFitDistance(0.78, 1.82, 0.45, 1.24)
+        : 2.72;
       return;
     }
     if (mode === "spread") {
@@ -2321,7 +2560,13 @@ float avNoise3(vec3 x) {
       } else {
         this.orbit.goalPitch = 0.08 + factor * 0.04;
       }
-      const desired = 2.72 + factor * 2.85;
+      let desired;
+      if (isPortrait) {
+        const env = this._computeSpreadEnvelope(factor);
+        desired = Math.min(21.0, this._computeAspectFitDistance(env.width, env.height, env.depth, 1.12));
+      } else {
+        desired = 2.72 + factor * 2.85;
+      }
       this.orbit.goalDistance = allowZoomIn
         ? Math.min(this.orbit.goalDistance, desired)
         : Math.max(this.orbit.goalDistance, desired);
@@ -2332,7 +2577,17 @@ float avNoise3(vec3 x) {
       // keep camera in the open front bay of the Theatrum looking straight at the burst.
       this.orbit.goalTarget.set(0, 0.88 + factor * 0.42, 0);
       this.orbit.goalPitch = 0.08 + factor * 0.03;
-      const desired = 2.72 + factor * 2.05;
+      const desired = isPortrait
+        ? Math.min(
+            12.5,
+            this._computeAspectFitDistance(
+              0.78 + factor * 1.75,
+              1.82 + factor * 1.0,
+              0.45 + factor * 0.85,
+              1.16
+            )
+          )
+        : 2.72 + factor * 2.05;
       this.orbit.goalDistance = allowZoomIn
         ? Math.min(this.orbit.goalDistance, desired)
         : Math.max(this.orbit.goalDistance, desired);
@@ -2916,16 +3171,42 @@ float avNoise3(vec3 x) {
   }
 
   focusRegion(preset) {
+    const aspect = this._getViewportAspect();
+    const isPortrait = aspect < 1.0;
     if (!preset) {
       this.orbit.goalTarget.set(0, 0.88, 0);
       this.orbit.goalYaw = 0;
       this.orbit.goalPitch = 0.08;
-      this.orbit.goalDistance =
-        this.state.mode === "spread"
-          ? 2.72 + this.state.explodeFactor * 2.85
-          : this.state.mode === "radial"
-            ? 2.72 + this.state.explodeFactor * 2.05
-            : 2.72;
+      const f = this.state.explodeFactor;
+      if (isPortrait) {
+        if (this.state.mode === "spread" && f > 0.01) {
+          const env = this._computeSpreadEnvelope(f);
+          this.orbit.goalDistance = Math.min(
+            21.0,
+            this._computeAspectFitDistance(env.width, env.height, env.depth, 1.12)
+          );
+        } else if (this.state.mode === "radial" && f > 0.01) {
+          this.orbit.goalTarget.set(0, 0.88 + f * 0.42, 0);
+          this.orbit.goalDistance = Math.min(
+            12.5,
+            this._computeAspectFitDistance(
+              0.78 + f * 1.75,
+              1.82 + f * 1.0,
+              0.45 + f * 0.85,
+              1.16
+            )
+          );
+        } else {
+          this.orbit.goalDistance = this._computeAspectFitDistance(0.78, 1.82, 0.45, 1.24);
+        }
+      } else {
+        this.orbit.goalDistance =
+          this.state.mode === "spread"
+            ? 2.72 + f * 2.85
+            : this.state.mode === "radial"
+              ? 2.72 + f * 2.05
+              : 2.72;
+      }
       return;
     }
     const { center, size } = this._computeRegionFocusBounds(preset);
@@ -2941,16 +3222,13 @@ float avNoise3(vec3 x) {
     this.orbit.goalTarget.copy(worldCenter);
 
     const worldScale = this.pivotGroup.matrixWorld.getMaxScaleOnAxis() || 1.0;
-    const cam = this.sceneEl.camera;
-    const fovRad = ((cam?.fov || 46) * Math.PI) / 180;
-    const tanHalf = Math.tan(fovRad * 0.5);
-    const aspect = Math.max(0.6, cam?.aspect || 1.6);
-    const pad = 1.45;
-    const boxW = Math.max(0.18, size[0] * worldScale) * pad;
-    const boxH = Math.max(0.18, size[1] * worldScale) * pad;
-    const boxD = Math.max(0.1, size[2] * worldScale);
-    const dist = Math.max(boxH / (2 * tanHalf), boxW / (2 * tanHalf * aspect)) + boxD * 0.5;
-    this.orbit.goalDistance = Math.max(0.38, Math.min(2.8, dist));
+    const dist = this._computeAspectFitDistance(
+      size[0] * worldScale,
+      size[1] * worldScale,
+      size[2] * worldScale,
+      1.45
+    );
+    this.orbit.goalDistance = Math.max(0.38, Math.min(isPortrait ? 12.0 : 2.8, dist));
   }
 
   _roomSpreadActive() {
