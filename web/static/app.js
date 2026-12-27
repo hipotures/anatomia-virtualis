@@ -754,6 +754,7 @@ async function boot() {
       persistPrefs({ uiLang });
       renderCurrentInspector();
       ui.renderQuizHud(quiz.summary());
+      panelRig?.markDirty();
     },
     onLanguageChange: (anatLang) => {
       applyAnatLang(anatLang);
@@ -1227,6 +1228,9 @@ async function boot() {
 
   panelRig = new VrPanelRig(window.AFRAME.THREE, panelsEl.object3D, {
     formatName: (rec) => ui.formatName(rec),
+    t: (key) => ui.t(key),
+    getUiLang: () => ui.uiLang,
+    setUiLang: (lang) => ui.chooseUiLang(lang),
     getLang: () => ui.lang,
     setLang: (lang) => {
       applyAnatLang(lang);

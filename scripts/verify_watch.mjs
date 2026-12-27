@@ -182,6 +182,13 @@ for (const [edition, seconds, count] of [["quick", 90, 9], ["full", 240, 16]]) {
     assert.equal(result.status, "ended");
     assert.equal(spoken[0].text, cue.speechOverride);
     assert.equal(spoken[0].voice.lang, "en-US");
+    const polish = { ...raw.scenes[0].pl, lang: "pl" };
+    assert.equal((await audio.speak(polish, controller)).status, "ended");
+    assert.equal(spoken[1].voice.lang, "pl-PL");
+    assert.equal(spoken[1].text, polish.narration);
+    globalThis.speechSynthesis.getVoices = () => [{ lang: "en-US", localService: true }];
+    assert.equal((await audio.speak(polish, controller)).status, "unavailable");
+    assert.equal(spoken.length, 2);
   } finally {
     globalThis.fetch = original;
     delete globalThis.speechSynthesis;

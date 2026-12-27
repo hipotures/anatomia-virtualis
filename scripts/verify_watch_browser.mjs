@@ -41,9 +41,8 @@ async function open(mobile) {
 async function checkInputs() {
   const page = await open(true);
   await page.evaluate(() => {
-    const { scene, ui } = __AV__;
+    const { scene } = __AV__;
     scene.sceneEl.renderer.setAnimationLoop(null);
-    ui.setUiLang("pl");
     window.spoken = [];
     Object.defineProperty(window, "speechSynthesis", { value: {
       getVoices: () => [], cancel() { window.cancelled = true; },
@@ -51,10 +50,24 @@ async function checkInputs() {
     } });
   });
   await page.tap("#av-m-controls-btn");
+  await page.tap('[data-m-tab="view"]');
+  await page.tap('[data-lang="la"]');
+  await page.tap('[data-mobile-section="env-lang"] [data-ui-lang="pl"]');
+  assert.equal(await page.textContent('[data-m-tab="more"]'), "Więcej");
   await page.tap('[data-m-tab="more"]');
   await page.tap("#av-m-tab-more #watch-menu summary");
+  await page.tap('#watch-menu [data-ui-lang="en"]');
+  assert.equal(await page.textContent("#watch-preview"), "Test voice");
+  await page.tap('#watch-menu [data-ui-lang="pl"]');
+  assert.equal(await page.textContent("#watch-preview"), "Sprawdź głos");
+  assert.equal(await page.getAttribute('#settings-modal [data-ui-lang="pl"]', "aria-pressed"), "true");
+  assert.deepEqual(await page.evaluate(() => {
+    const prefs = JSON.parse(localStorage.getItem("av.prefs.v1"));
+    return [prefs.uiLang, prefs.anatLang, document.documentElement.dataset.avSheet];
+  }), ["pl", "la", "controls"]);
   await page.tap("#watch-preview");
   assert.equal(await page.evaluate(() => spoken[0].lang), "pl-PL");
+  assert.match(await page.evaluate(() => spoken[0].text), /Gdzie wyczuwasz/);
   await page.selectOption("#watch-mode", "text-voice");
   await page.tap('[data-watch="quick"]');
   assert.equal(await page.evaluate(() => __AV__.watch.player.run.platform), "mobile");
@@ -64,6 +77,7 @@ async function checkInputs() {
     const { scene, watch } = __AV__;
     for (let i = 0; i < 6; i++) scene.callbacks.afterFrame();
     if (watch.player.phase !== "present") throw Error(watch.player.phase);
+    if (spoken[1].lang !== "pl-PL" || spoken[1].text !== spoken[0].text) throw Error("Speech language");
     const card = watch.player.host.overlay;
     if (card.text.body !== watch.player.cue.compactCaption || card.canvas.offsetWidth > innerWidth) {
       throw Error("Unexpected compact caption");
@@ -97,10 +111,13 @@ async function checkInputs() {
     }
     window.beforeRig = vrControls.rigEl.object3D.position.clone();
     click("info:tab:watch");
+    click("info:watch:ui:en");
+    if (__AV__.ui.uiLang !== "en" || __AV__.ui.lang !== "la") throw Error("VR language");
+    click("info:watch:ui:pl");
     click("info:watch:voice-only");
     click("info:watch:quick");
     if (watch.player.run.platform !== "vr" || !watch.running || panelRig.group.visible) throw Error("VR start");
-    if (watch.player.run.presentationMode !== "voice-only") throw Error("VR mode");
+    if (watch.player.run.presentationMode !== "voice-only" || watch.player.run.lang !== "pl") throw Error("VR mode");
     click("info:tab:debug");
     click("info:test:start");
     if (benchmark.running) throw Error("Concurrent benchmark");

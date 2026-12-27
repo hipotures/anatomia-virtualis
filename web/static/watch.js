@@ -45,6 +45,11 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
     }
   }
   const stop = () => { cancelPreview(); player?.stop(); };
+  document.addEventListener("av:state-updated", event => {
+    if (event.detail.kind !== "uiLang") return;
+    cancelPreview();
+    message("");
+  });
   const exit = () => player?.stop("exit");
   const hidden = () => {
     if (session?.visibilityState === "hidden") exit();

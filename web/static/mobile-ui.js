@@ -4,12 +4,15 @@
 // Keeps zero duplicate IDs, zero duplicate event handlers, and zero regression
 // to Desktop layout or Meta Quest 3 WebXR.
 
+import { tUi } from "./i18n.js";
+
+const t = key => tUi(document.documentElement.lang, key);
 const MQ_PORTRAIT = window.matchMedia("(max-width: 820px) and (pointer: coarse)");
 const MQ_NARROW = window.matchMedia("(max-width: 640px)");
 const MQ_LANDSCAPE = window.matchMedia("(max-height: 500px) and (pointer: coarse)");
 
 const VIEW_PRESETS = ["Front", "Back", "Left", "Right", "Top", "Bottom", "Fit"];
-const PEEL_LABELS = { single: "Single", window: "Window", brush: "Brush" };
+const PEEL_LABELS = { single: "peelSingle", window: "peelWindow", brush: "peelBrush" };
 
 const FS_ENTER_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></svg>`;
 const FS_EXIT_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square" aria-hidden="true"><path d="M3 8h5V3M21 8h-5V3M8 21v-5H3M16 21v-5h5"/></svg>`;
@@ -53,6 +56,7 @@ class MobileUI {
     };
 
     this.buildChrome();
+    this.syncLanguage();
     this.bindMediaAndXr();
     this.bindAppEvents();
     this.bindVisualViewport();
@@ -130,7 +134,7 @@ class MobileUI {
       b.type = "button";
       b.className = "tm-btn tm-btn--sm";
       b.dataset.mobileView = preset;
-      b.textContent = preset;
+      b.dataset.i18n = "view" + preset;
       b.addEventListener("click", () => {
         this.triggerCameraView(preset);
         this.setCamPopover(false);
@@ -144,7 +148,7 @@ class MobileUI {
     camBtn.className = "av-m-corner-btn";
     camBtn.setAttribute("aria-label", "Camera presets");
     camBtn.setAttribute("aria-expanded", "false");
-    camBtn.textContent = "Front";
+    camBtn.dataset.i18n = "viewFront";
     camBtn.addEventListener("click", () => {
       this.setCamPopover(!this.camPopoverOpen);
     });
@@ -158,11 +162,11 @@ class MobileUI {
     toolPill.innerHTML = `
       <div class="av-m-tool-pill__meta">
         <span id="av-m-tool-pill-text" class="av-m-tool-pill__text">Peel: Window</span>
-        <span class="av-m-tool-pill__hint">2 fingers to orbit</span>
+        <span class="av-m-tool-pill__hint" data-i18n="mobileOrbit">2 fingers to orbit</span>
       </div>
       <div class="av-m-tool-pill__btns">
-        <button id="av-m-pill-undo" type="button" class="tm-btn tm-btn--sm" disabled>Undo</button>
-        <button id="av-m-pill-done" type="button" class="tm-btn tm-btn--sm tm-btn--primary">Done</button>
+        <button id="av-m-pill-undo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnUndo">Undo</button>
+        <button id="av-m-pill-done" type="button" class="tm-btn tm-btn--sm tm-btn--primary" data-i18n="quizDoneBtn">Done</button>
       </div>
     `;
 
@@ -177,7 +181,7 @@ class MobileUI {
     peekDoneBtn.id = "av-m-peek-done";
     peekDoneBtn.type = "button";
     peekDoneBtn.className = "tm-btn tm-btn--sm av-m-peek-done av-mobile-only";
-    peekDoneBtn.textContent = "Done";
+    peekDoneBtn.dataset.i18n = "quizDoneBtn";
     peekDoneBtn.hidden = true;
     peekDoneBtn.addEventListener("click", () => this.endSliderPeek());
 
@@ -210,26 +214,26 @@ class MobileUI {
     controlsSheet.innerHTML = `
       <div class="av-m-sheet__handle" data-handle="controls" aria-hidden="true"></div>
       <header class="av-m-sheet__head">
-        <h2 class="av-m-sheet__title av-mono">Controls</h2>
+        <h2 class="av-m-sheet__title av-mono" data-i18n="mobileControls">Controls</h2>
         <button id="av-m-controls-close" type="button" class="tm-btn tm-btn--sm av-m-close-btn" aria-label="Close controls">×</button>
       </header>
       <div class="av-m-tabs" role="tablist" aria-label="Control categories">
-        <button type="button" class="av-m-tab" role="tab" data-m-tab="dissect" aria-selected="true">Dissect</button>
-        <button type="button" class="av-m-tab" role="tab" data-m-tab="systems" aria-selected="false">Systems</button>
-        <button type="button" class="av-m-tab" role="tab" data-m-tab="view" aria-selected="false">View</button>
-        <button type="button" class="av-m-tab" role="tab" data-m-tab="more" aria-selected="false">More</button>
+        <button type="button" class="av-m-tab" role="tab" data-m-tab="dissect" aria-selected="true" data-i18n="mobileDissect">Dissect</button>
+        <button type="button" class="av-m-tab" role="tab" data-m-tab="systems" aria-selected="false" data-i18n="mobileSystems">Systems</button>
+        <button type="button" class="av-m-tab" role="tab" data-m-tab="view" aria-selected="false" data-i18n="mobileView">View</button>
+        <button type="button" class="av-m-tab" role="tab" data-m-tab="more" aria-selected="false" data-i18n="mobileMore">More</button>
       </div>
       <div class="av-m-sheet__body">
         <div id="av-m-tab-dissect" class="av-m-tabpanel" role="tabpanel" data-m-panel="dissect"></div>
         <div id="av-m-tab-systems" class="av-m-tabpanel" role="tabpanel" data-m-panel="systems" hidden>
           <div class="av-m-sys-actions">
-            <button id="av-m-sys-all" type="button" class="tm-btn tm-btn--sm">All</button>
-            <button id="av-m-sys-none" type="button" class="tm-btn tm-btn--sm">None</button>
+            <button id="av-m-sys-all" type="button" class="tm-btn tm-btn--sm" data-i18n="mobileAll">All</button>
+            <button id="av-m-sys-none" type="button" class="tm-btn tm-btn--sm" data-i18n="mobileNone">None</button>
           </div>
         </div>
         <div id="av-m-tab-view" class="av-m-tabpanel" role="tabpanel" data-m-panel="view">
           <div class="av-section" data-m-cam-grid>
-            <span class="av-label">Camera Presets</span>
+            <span class="av-label" data-i18n="mobileCamera">Camera Presets</span>
             <div class="av-m-view-grid"></div>
           </div>
         </div>
@@ -237,8 +241,8 @@ class MobileUI {
           <div id="av-m-xr-card" class="av-m-xr-card" hidden>
             <span class="av-label">WebXR</span>
             <div class="av-m-xr-btns">
-              <button id="av-m-enter-ar" type="button" class="tm-btn tm-btn--sm tm-btn--primary" hidden>Enter AR</button>
-              <button id="av-m-enter-vr" type="button" class="tm-btn tm-btn--sm" hidden>Enter VR</button>
+              <button id="av-m-enter-ar" type="button" class="tm-btn tm-btn--sm tm-btn--primary" hidden data-i18n="mobileEnterAr">Enter AR</button>
+              <button id="av-m-enter-vr" type="button" class="tm-btn tm-btn--sm" hidden data-i18n="mobileEnterVr">Enter VR</button>
             </div>
           </div>
         </div>
@@ -251,7 +255,7 @@ class MobileUI {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "tm-btn tm-btn--sm";
-      b.textContent = preset;
+      b.dataset.i18n = "view" + preset;
       b.addEventListener("click", () => {
         this.triggerCameraView(preset);
       });
@@ -277,10 +281,10 @@ class MobileUI {
           <button id="av-m-insp-close" type="button" class="tm-btn tm-btn--sm av-m-close-btn" aria-label="Close inspector">×</button>
         </div>
         <div id="av-m-insp-chips" class="av-m-insp-chips" role="toolbar" aria-label="Quick actions">
-          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="isolate">Isolate</button>
-          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="hide">Hide</button>
-          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="peel">Peel</button>
-          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="ghost">Ghost</button>
+          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="isolate" data-i18n="btnIsolate">Isolate</button>
+          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="hide" data-i18n="btnHidePart">Hide</button>
+          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="peel" data-i18n="mobilePeel">Peel</button>
+          <button type="button" class="tm-btn tm-btn--sm" data-m-chip="ghost" data-i18n="mobileGhost">Ghost</button>
           <button type="button" class="tm-btn tm-btn--sm" data-m-chip="more">More…</button>
         </div>
       </div>
@@ -322,6 +326,11 @@ class MobileUI {
     };
 
     // Controls sheet listeners
+    document.getElementById("watch-menu")?.addEventListener("toggle", ({ target }) => {
+      if (!target.open || this.layout !== "mobile" || this.activeSheet !== "controls") return;
+      this.controlsDetent = controlsSheet.dataset.detent = "full";
+      target.scrollIntoView({ block: "start" });
+    });
     document.getElementById("av-m-controls-close")?.addEventListener("click", () => this.closeAllSheets());
     for (const tabBtn of this.els.tabButtons) {
       tabBtn.addEventListener("click", () => this.setControlsTab(tabBtn.dataset.mTab));
@@ -415,6 +424,22 @@ class MobileUI {
     }
   }
 
+  syncMoreLabel() {
+    const button = this.els.inspChips.querySelector('[data-m-chip="more"]');
+    button.textContent = this.inspectorDetent === "peek" ? t("mobileMore") + "…" : t("mobileLess");
+  }
+
+  syncLanguage() {
+    // The mobile controls can mount after the first atlas translation pass.
+    for (const node of document.querySelectorAll(".av-mobile-only [data-i18n], .av-mobile-only[data-i18n]")) {
+      node.textContent = t(node.dataset.i18n);
+    }
+    this.els.controlsSheet.setAttribute("aria-label", t("mobileControls"));
+    this.els.controlsBtn.setAttribute("aria-label", t("mobileControls"));
+    this.els.camBtn.setAttribute("aria-label", t("mobileCamera"));
+    this.syncMoreLabel();
+  }
+
   bindAppEvents() {
     document.addEventListener("av:inspector-updated", (e) => {
       const info = e.detail || {};
@@ -426,8 +451,8 @@ class MobileUI {
       if (this.layout === "mobile" && this.hasQuizHud) {
         this.openSheet("inspector");
         this.setInspectorDetent("mid");
-        this.els.inspTitle.textContent = summary.finished ? "Pin Quiz Complete" : "3D Pin Quiz";
-      } else if (this.layout === "mobile" && !this.hasQuizHud && !this.lastSelectedId) {
+        this.els.inspTitle.textContent = t(summary.finished ? "quizDoneTitle" : "lblQuiz");
+      } else if (this.activeSheet === "inspector" && !this.hasQuizHud && !this.lastSelectedId) {
         this.closeAllSheets();
       }
     });
@@ -438,7 +463,8 @@ class MobileUI {
     });
     document.addEventListener("av:state-updated", (e) => {
       const d = e.detail || {};
-      if (d.kind === "clip") this.state.clipAxis = d.clipAxis;
+      if (d.kind === "uiLang") this.syncLanguage();
+      else if (d.kind === "clip") this.state.clipAxis = d.clipAxis;
       else if (d.kind === "dissection") this.state.explodeFactor = Number(d.factor || 0);
       else if (d.kind === "peel") this.state.peelingMode = Boolean(d.peelingMode);
       else if (d.kind === "peelMode") this.state.peelMode = d.peelMode;
@@ -600,8 +626,9 @@ class MobileUI {
     if (palGrp) this.moveNode(palGrp, view);
     if (camGrid) view.appendChild(camGrid); // keep Camera presets after View controls
 
-    // More tab: Regions, tools accordions, Quiz, Settings footer, conditional WebXR card
+    // Keep Demo and its language selector at the start of More.
     const xrCard = this.els.xrCard;
+    this.moveNode(document.getElementById("watch-menu"), more);
     this.moveNode(document.querySelector('[data-mobile-section="regions"]'), more);
     const panelBody = document.getElementById("panel-body");
     if (panelBody) {
@@ -690,6 +717,7 @@ class MobileUI {
   setInspectorDetent(detent) {
     this.inspectorDetent = detent;
     this.els.inspSheet.dataset.detent = detent;
+    this.syncMoreLabel();
   }
 
   setCamPopover(open) {
@@ -701,7 +729,8 @@ class MobileUI {
   triggerCameraView(preset) {
     if (preset !== "Fit") {
       this.activeCameraView = preset;
-      if (this.els.camBtn) this.els.camBtn.textContent = preset;
+      this.els.camBtn.dataset.i18n = "view" + preset;
+      this.els.camBtn.textContent = t("view" + preset);
     }
     const desktopBtn = document.querySelector(`#view-tools [data-view="${preset}"]`);
     if (desktopBtn) {
@@ -735,7 +764,7 @@ class MobileUI {
     this.lastSelectedId = info.structureId;
 
     if (this.els.inspTitle) {
-      this.els.inspTitle.textContent = info.primary || "Selected structure";
+      this.els.inspTitle.textContent = info.primary || t("mobileSelected");
     }
     if (this.els.inspBadges) {
       this.els.inspBadges.innerHTML = "";
@@ -756,10 +785,7 @@ class MobileUI {
       const btn = this.els.inspChips?.querySelector(`[data-m-chip="${chip}"]`);
       btn?.classList.toggle("tm-btn--primary", Boolean(active));
     }
-    const moreBtn = this.els.inspChips?.querySelector('[data-m-chip="more"]');
-    if (moreBtn) {
-      moreBtn.textContent = this.inspectorDetent === "peek" ? "More…" : "Less";
-    }
+    this.syncMoreLabel();
 
     if (this.layout !== "mobile") return;
 
@@ -771,7 +797,7 @@ class MobileUI {
       this.openSheet("inspector");
     } else if (this.activeSheet === "inspector") {
       this.els.inspSheet.dataset.detent = this.inspectorDetent;
-    } else if (this.dismissedStructureId !== info.structureId && !this.hasQuizHud) {
+    } else if (this.activeSheet === "none" && this.dismissedStructureId !== info.structureId && !this.hasQuizHud) {
       this.inspectorDetent = "peek";
       this.openSheet("inspector");
     }
@@ -790,8 +816,8 @@ class MobileUI {
     const showPill = this.layout === "mobile" && this.state.peelingMode && this.activeSheet === "none";
     if (this.els.toolPill) this.els.toolPill.hidden = !showPill;
     if (this.els.toolPillText) {
-      const modeLabel = PEEL_LABELS[this.state.peelMode] || "Window";
-      this.els.toolPillText.textContent = `Peel: ${modeLabel}`;
+      const modeLabel = t(PEEL_LABELS[this.state.peelMode] || "peelWindow");
+      this.els.toolPillText.textContent = `${t("mobilePeel")}: ${modeLabel}`;
     }
     if (this.els.pillUndo) {
       this.els.pillUndo.disabled = !this.state.canUndo;
@@ -906,10 +932,6 @@ class MobileUI {
           this.setInspectorDetent("mid");
         } else {
           this.setInspectorDetent("peek");
-        }
-        const moreBtn = this.els.inspChips?.querySelector('[data-m-chip="more"]');
-        if (moreBtn) {
-          moreBtn.textContent = this.inspectorDetent === "peek" ? "More…" : "Less";
         }
       }
     };

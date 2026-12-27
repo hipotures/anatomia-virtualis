@@ -43,7 +43,7 @@ Scene IDs are stable across editions. The times below are nominal start times in
 
 ### PresentationMode and narration
 
-Freeze the Settings interface language and `presentationMode` at Start. Anatomical naming preferences are independent. Include both fields in the future `run.json` and comparison key.
+Choose English or Polish in Demo, View or Settings. In VR use Demo or the Menu + voice selector on the navigation panel. All selectors share one browser preference for the interface, captions, voice preview and narration. The LA/PL/EN row changes anatomical names only. Freeze the interface language and `presentationMode` at Start. Include both fields in the future `run.json` and comparison key.
 
 | Mode | On screen | Sound |
 |---|---|---|

@@ -491,12 +491,20 @@ export class VrPanelRig {
   _paintNav(c, p) {
     const m = this.model;
     // Language switcher row
-    drawText(c, "LANGUAGE", 20, 92, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, m.t("namesOnly"), 20, 92, { size: 15, font: MONO, color: "#94a3b8" });
     const langs = ["la", "pl", "en"];
     langs.forEach((lang, i) => {
       p.addButton(`nav:lang:${lang}`, 140 + i * 92, 68, 84, 34, lang.toUpperCase(), {
         active: m.getLang() === lang,
         onClick: () => m.setLang(lang),
+      });
+    });
+
+    drawText(c, m.t("languageShort"), 428, 92, { size: 15, font: MONO, color: "#94a3b8" });
+    ["en", "pl"].forEach((lang, i) => {
+      p.addButton("nav:ui:" + lang, 562 + i * 92, 68, 84, 34, lang.toUpperCase(), {
+        active: m.getUiLang() === lang,
+        onClick: () => m.setUiLang(lang),
       });
     });
 
@@ -899,16 +907,22 @@ export class VrPanelRig {
       const { mode, options, start, select, title, pause, message, previewLabel, preview } = m.watchMenu();
       drawText(c, title, 20, 375, { size: 26, weight: 700 });
       p.addButton("info:watch:preview", 508, 337, 232, 54, previewLabel, { onClick: preview });
+      drawText(c, m.t("settingsMenuLang"), 20, 446, { size: 20 });
+      ["en", "pl"].forEach((lang, i) => {
+        p.addButton("info:watch:ui:" + lang, 414 + i * 166, 408, 158, 54, i ? "Polski" : "English", {
+          active: m.getUiLang() === lang, onClick: () => m.setUiLang(lang),
+        });
+      });
       options.forEach(({ value, label }, i) => {
-        p.addButton("info:watch:" + value, 20 + i * 243, 417, 232, 60, label,
+        p.addButton("info:watch:" + value, 20 + i * 243, 486, 232, 60, label,
           { active: value === mode, onClick: () => select(value) });
       });
       for (const [i, id] of ["quick", "full"].entries()) {
-        p.addButton("info:watch:" + id, 20 + i * 365, 510, 355, 68, i ? "▶ 4 min" : "▶ 90 s",
+        p.addButton("info:watch:" + id, 20 + i * 365, 570, 355, 68, i ? "▶ 4 min" : "▶ 90 s",
           { active: true, onClick: () => start(id) });
       }
-      drawText(c, "A · " + pause + "       B · Stop", 20, 631, { size: 22, color: "#fbbf24" });
-      drawText(c, message, 20, 692, { size: 18 });
+      drawText(c, "A · " + pause + "       B · Stop", 20, 695, { size: 22, color: "#fbbf24" });
+      drawText(c, message, 20, 750, { size: 18 });
       return;
     }
     if (debug) {

@@ -131,10 +131,7 @@ export class AtlasUI {
     });
 
     for (const btn of this.els.uiLangButtons) {
-      btn.addEventListener("click", () => {
-        this.setUiLang(btn.dataset.uiLang);
-        this.handlers.onUiLangChange?.(this.uiLang);
-      });
+      btn.addEventListener("click", () => this.chooseUiLang(btn.dataset.uiLang));
     }
     for (const btn of this.els.prefAnatButtons) {
       btn.addEventListener("click", () => {
@@ -390,6 +387,12 @@ export class AtlasUI {
     document.documentElement.lang = this.uiLang;
     this._setGroupActive(this.els.uiLangButtons, (b) => b.dataset.uiLang === this.uiLang);
     this.applyUiTranslations();
+    this._emitState("uiLang", { uiLang: this.uiLang });
+  }
+
+  chooseUiLang(lang) {
+    this.setUiLang(lang);
+    this.handlers.onUiLangChange?.(this.uiLang);
   }
 
   setLodState(lod) {

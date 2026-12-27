@@ -55,7 +55,11 @@ export class BrowserSpeechProvider extends InterruptibleProvider {
       if (!synth) return finish("unavailable");
       const utterance = new SpeechSynthesisUtterance(cue.speechOverride || cue.narration);
       utterance.lang = cue.lang === "pl" ? "pl-PL" : "en-US";
-      const voices = synth.getVoices().filter(v => v.lang.toLowerCase().startsWith(cue.lang));
+      const available = synth.getVoices();
+      const voices = available.filter(v => v.lang.toLowerCase().split(/[-_]/)[0] === cue.lang);
+      // Some engines expose no list and resolve utterance.lang themselves.
+      // With a populated list, avoid reading Polish with an English default.
+      if (available.length && !voices.length) return finish("unavailable");
       utterance.voice = voices.find(v => v.localService) || voices[0] || null;
       utterance.onend = () => finish("ended");
       utterance.onerror = () => finish("unavailable");

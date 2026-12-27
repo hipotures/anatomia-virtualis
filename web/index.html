@@ -58,7 +58,7 @@
         </section></div>
     <div class="av-panel av-toolbar" id="view-tools">
       <canvas id="view-cube" width="120" height="120" aria-label="Orientation cube"></canvas>
-      <button type="button" class="tm-btn tm-btn--sm" data-view="Front">Front</button><button type="button" class="tm-btn tm-btn--sm" data-view="Back">Back</button><button type="button" class="tm-btn tm-btn--sm" data-view="Left">Left</button><button type="button" class="tm-btn tm-btn--sm" data-view="Right">Right</button><button type="button" class="tm-btn tm-btn--sm" data-view="Top">Top</button><button type="button" class="tm-btn tm-btn--sm" data-view="Bottom">Bottom</button><button type="button" class="tm-btn tm-btn--sm" data-view="Fit">Fit</button>
+      <button type="button" class="tm-btn tm-btn--sm" data-view="Front" data-i18n="viewFront">Front</button><button type="button" class="tm-btn tm-btn--sm" data-view="Back" data-i18n="viewBack">Back</button><button type="button" class="tm-btn tm-btn--sm" data-view="Left" data-i18n="viewLeft">Left</button><button type="button" class="tm-btn tm-btn--sm" data-view="Right" data-i18n="viewRight">Right</button><button type="button" class="tm-btn tm-btn--sm" data-view="Top" data-i18n="viewTop">Top</button><button type="button" class="tm-btn tm-btn--sm" data-view="Bottom" data-i18n="viewBottom">Bottom</button><button type="button" class="tm-btn tm-btn--sm" data-view="Fit" data-i18n="viewFit">Fit</button>
     </div>
     <!-- Left Control Deck (The Mechanics) -->
     <aside id="control-panel" class="tm-panel av-panel av-panel--left">
@@ -82,6 +82,11 @@
             <button type="button" class="tm-segmented__option" data-env-mode="lab" aria-pressed="false">Lab</button>
             <button type="button" class="tm-segmented__option" data-env-mode="mr" aria-pressed="false" data-i18n="envMr" title="Enter Mixed Reality Passthrough (Quest 3) or Theatrum fallback on desktop">MR</button>
           </div>
+          <span class="av-label av-mobile-only" id="atlas-language" data-i18n="settingsMenuLang">Interface, captions and voice</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill av-mobile-only" role="group" aria-labelledby="atlas-language">
+            <button type="button" class="tm-segmented__option" data-ui-lang="en" aria-pressed="true">English</button>
+            <button type="button" class="tm-segmented__option" data-ui-lang="pl" aria-pressed="false">Polski</button>
+          </div>
           <div class="av-label-row">
             <span class="av-label" data-i18n="lblNomenclature">Anatomical Nomenclature</span>
             <span class="av-subtitle av-mono">L</span>
@@ -93,11 +98,14 @@
           </div>
         </section>
 
-
-
         <details class="av-tools" id="watch-menu">
           <summary>Demo</summary>
           <div class="av-section">
+            <span class="av-label" id="watch-language" data-i18n="settingsMenuLang">Interface, captions and voice</span>
+            <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-labelledby="watch-language">
+              <button type="button" class="tm-segmented__option" data-ui-lang="en" aria-pressed="true">English</button>
+              <button type="button" class="tm-segmented__option" data-ui-lang="pl" aria-pressed="false">Polski</button>
+            </div>
             <label for="watch-mode" data-i18n="watchMode">Presentation</label>
             <select class="tm-select" id="watch-mode">
               <option value="text-only" data-i18n="watchText">Text only</option>
@@ -217,16 +225,16 @@
             </div>
             <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Clipping plane axis">
               <button type="button" class="tm-segmented__option" data-clip="off" aria-pressed="true" data-i18n="clipOff">Off</button>
-              <button type="button" class="tm-segmented__option" data-clip="x" aria-pressed="false">Sagittal</button>
-              <button type="button" class="tm-segmented__option" data-clip="y" aria-pressed="false">Axial</button>
-              <button type="button" class="tm-segmented__option" data-clip="z" aria-pressed="false">Coronal</button>
+              <button type="button" class="tm-segmented__option" data-clip="x" aria-pressed="false" data-i18n="clipSagittal">Sagittal</button>
+              <button type="button" class="tm-segmented__option" data-clip="y" aria-pressed="false" data-i18n="clipAxial">Axial</button>
+              <button type="button" class="tm-segmented__option" data-clip="z" aria-pressed="false" data-i18n="clipCoronal">Coronal</button>
             </div>
             <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
           </div>
         </section>
 
         <details class="av-tools">
-          <summary>Section lab</summary>
+          <summary data-i18n="sectionLab">Section lab</summary>
           <div class="av-section">
           <label>Slab thickness (mm) <input type="number" id="slab" min="0" max="1700" value="0" class="tm-input"></label>
           <label>Second plane <select id="plane2" class="tm-select"><option value="off">Off</option><option value="x">Sagittal</option><option value="y">Axial</option><option value="z">Coronal</option></select></label>
@@ -242,7 +250,7 @@
           </div>
         </details>
         <details class="av-tools">
-          <summary>Study tools</summary>
+          <summary data-i18n="studyTools">Study tools</summary>
           <div class="av-section">
           <label>Measure <select id="measure" class="tm-select"><option value="0">Off</option><option value="2">Distance</option><option value="3">Angle</option></select></label>
           <output id="measurement" class="av-mono"></output>
@@ -254,7 +262,7 @@
           </div>
         </details>
         <details class="av-tools">
-          <summary>Registered reference</summary>
+          <summary data-i18n="reference">Registered reference</summary>
           <div class="av-section">
             <label for="reference-file">CT / MRI · joint / cardiac frames</label>
             <input id="reference-file" type="file" accept=".json">
@@ -264,7 +272,7 @@
           </div>
         </details>
         <details class="av-tools">
-          <summary>My preparations</summary>
+          <summary data-i18n="preparations">My preparations</summary>
           <div class="av-section">
           <input id="prep-name" class="tm-input" maxlength="64" placeholder="Preparation name" aria-label="Preparation name">
           <textarea id="notes" class="tm-input" maxlength="8192" placeholder="Study notes" aria-label="Study notes"></textarea>
@@ -289,7 +297,7 @@
         </section>
 
 
-        <details class="av-tools"><summary>Technical settings</summary><div class="av-section">
+        <details class="av-tools"><summary data-i18n="technicalSettings">Technical settings</summary><div class="av-section">
                     <span class="av-label" data-i18n="lblGeometry">Geometry Detail</span>
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Geometry detail">
             <button type="button" class="tm-segmented__option" data-lod="lod1" aria-pressed="true" data-i18n="lod1">LOD1 (Quest)</button>
@@ -334,7 +342,7 @@
         </div>
       </details>
           </div></details>
-        <details class="av-tools"><summary>Instructor session</summary>
+        <details class="av-tools"><summary data-i18n="instructor">Instructor session</summary>
           <input id="instructor-key" class="tm-input" type="password" placeholder="Instructor token" aria-label="Instructor token" autocomplete="off">
           <button id="point" class="tm-btn tm-btn--sm">Point at selected part</button>
                   <!-- M5: Remote Instructor SSE Channel -->
@@ -392,7 +400,7 @@
       </header>
       <div class="av-stack">
         <section class="av-section">
-          <span class="av-label" data-i18n="settingsMenuLang">Menu Language</span>
+          <span class="av-label" data-i18n="settingsMenuLang">Interface, captions and voice</span>
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Menu language">
             <button type="button" class="tm-segmented__option" data-ui-lang="en" aria-pressed="true">English (EN)</button>
             <button type="button" class="tm-segmented__option" data-ui-lang="pl" aria-pressed="false">Polski (PL)</button>
