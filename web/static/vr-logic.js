@@ -718,3 +718,38 @@ export function computePanelArcLayout(headPos, headYawRad) {
     info: place(40, 1.36, -0.04, 0),
   };
 }
+
+/**
+ * Choose a wall-free MR placement for the standing body. `clearanceFn(yawRad)` returns the
+ * horizontal distance (meters) from the viewer to the nearest real obstacle (wall/furniture
+ * from WebXR room mesh/planes) along that yaw, or `Infinity` if nothing was detected.
+ * Prefers the current gaze yaw at `preferredM`; pulls the body closer if a wall is near;
+ * if the gaze direction is too cramped, tries alternate yaws and picks the most open one.
+ * Returns `{ yaw, distanceM, adjusted }`.
+ */
+export function chooseClearMrPlacement(
+  headYawRad,
+  clearanceFn,
+  { preferredM = 1.5, minM = 0.8, bodyRadiusM = 0.35, marginM = 0.1 } = {}
+) {
+  const baseYaw = Number(headYawRad) || 0;
+  const need = bodyRadiusM + marginM;
+  const fitDistance = (clear) => {
+    if (!Number.isFinite(clear)) return preferredM;
+    return Math.min(preferredM, clear - need);
+  };
+  const offsets = [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3, Math.PI / 2, -Math.PI / 2, Math.PI];
+  let best = null;
+  for (const off of offsets) {
+    const yaw = baseYaw + off;
+    const clear = Number(clearanceFn?.(yaw));
+    const d = fitDistance(Number.isNaN(clear) ? Infinity : clear);
+    if (d >= minM) {
+      // The gaze direction (or the closest-to-gaze alternative) that fits wins immediately.
+      return { yaw, distanceM: d, adjusted: off !== 0 || d < preferredM };
+    }
+    if (!best || d > best.distanceM) best = { yaw, distanceM: d };
+  }
+  // Nothing fits at minM: use the most open direction, never closer than 0.6 m.
+  return { yaw: best.yaw, distanceM: Math.max(0.6, best.distanceM), adjusted: true };
+}

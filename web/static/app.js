@@ -1580,6 +1580,7 @@ async function boot() {
 
   mrOcclusion = new MrOcclusionManager(window.AFRAME.THREE, sceneEl, rigEl);
   vrHands.setMrOcclusion(mrOcclusion);
+  vrControls.mrOcclusion = mrOcclusion;
 
   // Seamless Desktop <-> VR lifecycle
   sceneEl.addEventListener("enter-vr", () => {

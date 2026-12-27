@@ -32,13 +32,15 @@ export function envOcclusionModeLabel(mode) {
 
 /**
  * Pure helper to build resilient WebXR `immersive-ar` session request tiers so Meta Quest 3
- * requests `hand-tracking`, `depth-sensing`, `mesh-detection`, `plane-detection`, `hit-test`,
- * and `local-floor` while falling back cleanly if a browser rejects any optional feature.
+ * requests `local-floor`, `unbounded` (boundaryless MR walking — explicitly omitting
+ * `bounded-floor` which triggers Quest's Guardian boundary circle/prompt loop),
+ * `hand-tracking`, `depth-sensing`, `mesh-detection`, `plane-detection`, and `hit-test`,
+ * falling back cleanly if a browser rejects any optional feature.
  */
 export function buildMrSessionInitTiers() {
   const fullOptional = [
     "local-floor",
-    "bounded-floor",
+    "unbounded",
     "hand-tracking",
     "depth-sensing",
     "mesh-detection",
@@ -74,7 +76,7 @@ export function buildMrSessionInitTiers() {
         requiredFeatures: ["local-floor"],
         optionalFeatures: [
           "local-floor",
-          "bounded-floor",
+          "unbounded",
           "hand-tracking",
           "mesh-detection",
           "plane-detection",
@@ -628,6 +630,44 @@ export class MrOcclusionManager {
     this.capabilities.roomPlaneCount = planeCount;
   }
 
+  /** True once WebXR room mesh/planes have been received for this MR session. */
+  hasRoomGeometry() {
+    return this.inMr && this._roomEntries.size > 0;
+  }
+
+  /**
+   * Horizontal clearance (meters) from world-space `origin` along yaw `yawRad` to the nearest
+   * detected room mesh/plane, probed at knee, hip, and chest height above `floorY`.
+   * Returns `Infinity` when no room geometry is available or nothing is hit within `maxM`.
+   */
+  horizontalClearance(origin, yawRad, floorY = 0, maxM = 6) {
+    if (!this.hasRoomGeometry()) return Infinity;
+    const THREE = this.THREE;
+    if (!this._clearRay) this._clearRay = new THREE.Raycaster();
+    const ray = this._clearRay;
+    ray.near = 0;
+    ray.far = maxM;
+    const dir = new THREE.Vector3(-Math.sin(yawRad), 0, -Math.cos(yawRad));
+    const meshes = [];
+    for (const entry of this._roomEntries.values()) {
+      entry.mesh.updateMatrixWorld(true);
+      meshes.push(entry.mesh);
+    }
+    let nearest = Infinity;
+    const hits = [];
+    for (const h of [0.4, 0.9, 1.4]) {
+      ray.set(new THREE.Vector3(origin[0], floorY + h, origin[2]), dir);
+      for (const mesh of meshes) {
+        hits.length = 0;
+        mesh.raycast(ray, hits);
+        for (const hit of hits) {
+          if (hit.distance > 0.05 && hit.distance < nearest) nearest = hit.distance;
+        }
+      }
+    }
+    return nearest;
+  }
+
   /**
    * Live runtime diagnostic summary displayed on the right VR/MR telemetry panel (`info`).
    */
@@ -661,11 +701,15 @@ export class MrOcclusionManager {
     const heightM = anatomyScene?.getStandingHeightMeters?.() ?? 1.75;
     const floorTrimCm = Math.round((anatomyScene?.getFloorYOffset?.() ?? 0) * 100);
 
+    const refSpaceLabel = c.enabledFeatures.includes("unbounded")
+      ? `${this.refSpaceType}+unb`
+      : this.refSpaceType;
+
     return {
       handsText,
       depthText,
       roomMeshText,
-      refSpace: this.refSpaceType,
+      refSpace: refSpaceLabel,
       heightM,
       floorTrimCm,
       mode: this.mode,

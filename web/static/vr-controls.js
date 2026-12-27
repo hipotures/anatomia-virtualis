@@ -15,6 +15,7 @@ import {
   computeSwipeCutPlane,
   computeTwoHandExplode,
   computeTwoHandScale,
+  chooseClearMrPlacement,
   cycleUiVisibility,
 } from "./vr-logic.js";
 import { computeObserverFacingLocalQuat } from "./vr-panels.js";
@@ -57,6 +58,8 @@ export class VrControllerManager {
     this._rightChordUsed = false;
     this._leftChordUsed = false;
     this._pendingMrFloorPlace = false;
+    this._mrPlaceDeadlineMs = 0;
+    this.mrOcclusion = null;
     this._calibratingFloor = false;
     this.activeHand = "right";
     this.locomotionEnabled = true;
@@ -365,6 +368,8 @@ export class VrControllerManager {
     this.anatomyScene.setWorldPose([0, floorY, -1.5], 1.0, { yaw: 0, floorClamp: true });
     this.anatomyScene.setTheatrumCenter(0, 0, -1.5);
     this._pendingMrFloorPlace = isMr;
+    // Give WebXR room mesh/planes up to 1.5 s to arrive so the body is not placed inside a wall.
+    this._mrPlaceDeadlineMs = performance.now() + 1500;
     this._calibratingFloor = false;
 
     this._applyUiVisibility();
@@ -424,11 +429,27 @@ export class VrControllerManager {
     camObj.getWorldPosition(this._tmpHeadPos);
     camObj.getWorldQuaternion(this._tmpQuat);
     this._tmpHeadEuler.setFromQuaternion(this._tmpQuat, "YXZ");
+    let yaw = this._tmpHeadEuler.y;
+    let dist = distanceM;
+    let adjusted = false;
+    if (this.anatomyScene.state.passthroughActive && this.mrOcclusion?.hasRoomGeometry?.()) {
+      const head = [this._tmpHeadPos.x, this._tmpHeadPos.y, this._tmpHeadPos.z];
+      const floorY = this.anatomyScene.getFloorYOffset?.() || 0;
+      const choice = chooseClearMrPlacement(
+        yaw,
+        (y) => this.mrOcclusion.horizontalClearance(head, y, floorY),
+        { preferredM: distanceM, bodyRadiusM: 0.35 * Math.max(1, scale) }
+      );
+      yaw = choice.yaw;
+      dist = choice.distanceM;
+      adjusted = choice.adjusted;
+    }
     const pose = this.anatomyScene.placeOnFloorInFrontOfViewer(
       [this._tmpHeadPos.x, this._tmpHeadPos.y, this._tmpHeadPos.z],
-      this._tmpHeadEuler.y,
-      { distanceM, scale }
+      yaw,
+      { distanceM: dist, scale }
     );
+    if (adjusted) this.showToast(`Placed in clear space (${dist.toFixed(1)} m)`);
     if (!this.anatomyScene.state.passthroughActive) {
       this.anatomyScene.setTheatrumCenter(pose.pos[0], 0, pose.pos[2]);
     }
@@ -930,7 +951,11 @@ export class VrControllerManager {
       const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
       this.rigEl.object3D.updateMatrixWorld(true);
       camObj.getWorldPosition(this._tmpHeadPos);
-      if (this._tmpHeadPos.y > 0.35) {
+      const roomReady =
+        !this.mrOcclusion?.capabilities?.hasMeshDetection && !this.mrOcclusion?.capabilities?.hasPlaneDetection
+          ? true
+          : this.mrOcclusion.hasRoomGeometry() || performance.now() > this._mrPlaceDeadlineMs;
+      if (this._tmpHeadPos.y > 0.35 && roomReady) {
         this._pendingMrFloorPlace = false;
         this.placeBodyOnFloor({ distanceM: 1.5, scale: 1.0 });
         this.recenterPanels();

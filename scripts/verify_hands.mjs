@@ -30,6 +30,7 @@ import {
   computeCanonicalAnatomyPivot,
   computeFloorStandingPose,
   computeHeightNormalizationScale,
+  chooseClearMrPlacement,
   cycleHeightPreset,
 } from "../web/static/vr-logic.js";
 import {
@@ -289,8 +290,12 @@ console.log("[PASS] Canonical central-axis pivot (180 deg < 1 cm drift, minY ===
   const tiers = buildMrSessionInitTiers();
   assert.equal(tiers.length, 3);
   const opt = tiers[0].init.optionalFeatures;
-  for (const feat of ["local-floor", "bounded-floor", "hand-tracking", "depth-sensing", "mesh-detection", "plane-detection", "hit-test"]) {
+  for (const feat of ["local-floor", "unbounded", "hand-tracking", "depth-sensing", "mesh-detection", "plane-detection", "hit-test"]) {
     assert.ok(opt.includes(feat), `Tier 0 optionalFeatures missing '${feat}'`);
+  }
+  for (const tier of tiers) {
+    assert.ok(tier.init.optionalFeatures.includes("unbounded"), `Tier '${tier.label}' must request 'unbounded' for boundaryless MR`);
+    assert.ok(!tier.init.optionalFeatures.includes("bounded-floor"), `Tier '${tier.label}' must NOT request 'bounded-floor' in immersive-ar (triggers Quest Guardian loop)`);
   }
   assert.deepEqual(tiers[0].init.depthSensing.usagePreference, ["gpu-optimized", "cpu-optimized"]);
   assert.equal(tiers[2].init.depthSensing, undefined, "Final fallback tier must omit depthSensing");
@@ -314,3 +319,27 @@ console.log("[PASS] Canonical central-axis pivot (180 deg < 1 cm drift, minY ===
   assert.equal(sanitizePrefs({}).heightPreset, "1.75");
 }
 console.log("[PASS] WebXR MR session feature tiers, depth-to-NDC math & envOcclusion prefs");
+
+// 11. Wall-aware MR initial placement (never spawn the body inside a real wall)
+{
+  // No room geometry -> unchanged 1.5 m along gaze
+  let c = chooseClearMrPlacement(0.3, () => Infinity);
+  assert.equal(c.yaw, 0.3);
+  assert.equal(c.distanceM, 1.5);
+  assert.equal(c.adjusted, false);
+  // Wall 1.2 m ahead -> pulled closer to 0.75? (1.2 - 0.45 = 0.75 < 0.8) -> rotate to open side
+  const wallAhead = (yaw) => (Math.abs(yaw) < 1e-6 ? 1.2 : 4.0);
+  c = chooseClearMrPlacement(0, wallAhead);
+  assert.ok(Math.abs(c.yaw) > 0.1, "Expected alternate yaw when gaze direction is blocked");
+  assert.equal(c.distanceM, 1.5);
+  // Wall 1.6 m ahead -> stay on gaze, pull in to 1.15 m
+  c = chooseClearMrPlacement(0, () => 1.6);
+  assert.equal(c.yaw, 0);
+  assert.ok(Math.abs(c.distanceM - 1.15) < 1e-9);
+  assert.equal(c.adjusted, true);
+  // Corner: everything cramped -> most open direction, >= 0.6 m
+  c = chooseClearMrPlacement(0, (yaw) => (Math.abs(yaw - Math.PI) < 1e-6 ? 1.1 : 0.7));
+  assert.ok(Math.abs(c.yaw - Math.PI) < 1e-6);
+  assert.ok(c.distanceM >= 0.6);
+}
+console.log("[PASS] Wall-aware MR placement (pull-in, alternate yaw, corner fallback)");
