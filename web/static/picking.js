@@ -10,38 +10,30 @@
 //   reused scratch `THREE.Mesh`, early-terminating as soon as `candidate.tMin > bestDist`
 //   and rejecting clipped faces while continuing to search interior triangles.
 
-const EPS = 1e-8;
+
 
 /**
  * Pure ray-AABB slab intersection returning entry distance `tMin >= 0` or `-1` on miss.
  * Returns `0` when the ray origin lies inside the box.
  */
 export function intersectRayAabb(ox, oy, oz, invDx, invDy, invDz, minX, minY, minZ, maxX, maxY, maxZ, maxDist) {
-  let t1 = (minX - ox) * invDx;
-  let t2 = (maxX - ox) * invDx;
-  let tmin = t1 < t2 ? t1 : t2;
-  let tmax = t1 < t2 ? t2 : t1;
-
-  t1 = (minY - oy) * invDy;
-  t2 = (maxY - oy) * invDy;
-  const tymin = t1 < t2 ? t1 : t2;
-  const tymax = t1 < t2 ? t2 : t1;
-  if (tmin > tymax || tymin > tmax) return -1;
-  if (tymin > tmin) tmin = tymin;
-  if (tymax < tmax) tmax = tymax;
-
-  t1 = (minZ - oz) * invDz;
-  t2 = (maxZ - oz) * invDz;
-  const tzmin = t1 < t2 ? t1 : t2;
-  const tzmax = t1 < t2 ? t2 : t1;
-  if (tmin > tzmax || tzmin > tmax) return -1;
-  if (tzmin > tmin) tmin = tzmin;
-  if (tzmax < tmax) tmax = tzmax;
-
-  if (tmax < 0) return -1;
-  const entry = tmin > 0 ? tmin : 0;
-  if (entry > maxDist) return -1;
-  return entry;
+  let enter = 0;
+  let exit = maxDist;
+  for (let axis = 0; axis < 3; axis++) {
+    const o = axis === 0 ? ox : axis === 1 ? oy : oz;
+    const inv = axis === 0 ? invDx : axis === 1 ? invDy : invDz;
+    const min = axis === 0 ? minX : axis === 1 ? minY : minZ;
+    const max = axis === 0 ? maxX : axis === 1 ? maxY : maxZ;
+    if (!Number.isFinite(inv)) {
+      if (o < min || o > max) return -1;
+      continue;
+    }
+    const a = (min - o) * inv, b = (max - o) * inv;
+    enter = Math.max(enter, Math.min(a, b));
+    exit = Math.min(exit, Math.max(a, b));
+    if (enter > exit) return -1;
+  }
+  return enter;
 }
 
 export class AnatomyPicker {
@@ -156,7 +148,7 @@ export class AnatomyPicker {
     bucket.dirty = false;
 
     const batched = rec?.batchedMesh;
-    bucket.systemVisible = Boolean(batched && batched.visible);
+    bucket.systemVisible = Boolean(batched && (rec.systemShown ?? batched.visible));
     if (!bucket.systemVisible) {
       bucket.sysMinX = Infinity;
       return;
@@ -271,9 +263,9 @@ export class AnatomyPicker {
     const ox = localOrigin.x;
     const oy = localOrigin.y;
     const oz = localOrigin.z;
-    const invDx = Math.abs(localDir.x) > EPS ? 1 / localDir.x : 1e12;
-    const invDy = Math.abs(localDir.y) > EPS ? 1 / localDir.y : 1e12;
-    const invDz = Math.abs(localDir.z) > EPS ? 1 / localDir.z : 1e12;
+    const invDx = 1 / localDir.x;
+    const invDy = 1 / localDir.y;
+    const invDz = 1 / localDir.z;
 
     const candidates = this._candidates;
     candidates.length = 0;
@@ -361,10 +353,48 @@ export class AnatomyPicker {
 
       scratchRc.ray.copy(this._partRay);
       scratchRc.near = 0;
-      scratchRc.far = Infinity;
+      scratchRc.far = bestLocalDist;
       scratchMesh.geometry = geo;
 
-      const hits = scratchRc.intersectObject(scratchMesh, false);
+      const blocks = geo.userData.faceBounds;
+      const hits = [];
+      if (!blocks) {
+        scratchMesh.raycast(scratchRc, hits);
+      } else {
+        const { origin: o, direction: d } = scratchRc.ray;
+        const bInvDx = 1 / d.x;
+        const bInvDy = 1 / d.y;
+        const bInvDz = 1 / d.z;
+        const { start, count } = geo.drawRange;
+        try {
+          for (let offset = 0; offset < blocks.length; offset += 6) {
+            if (
+              intersectRayAabb(
+                o.x,
+                o.y,
+                o.z,
+                bInvDx,
+                bInvDy,
+                bInvDz,
+                blocks[offset],
+                blocks[offset + 1],
+                blocks[offset + 2],
+                blocks[offset + 3],
+                blocks[offset + 4],
+                blocks[offset + 5],
+                bestLocalDist
+              ) < 0
+            ) {
+              continue;
+            }
+            geo.setDrawRange(offset * 32, 192);
+            scratchMesh.raycast(scratchRc, hits);
+          }
+        } finally {
+          geo.setDrawRange(start, count);
+        }
+      }
+      hits.sort((a,b)=>a.distance-b.distance);
       if (hits.length === 0) continue;
 
       this._worldMat.multiplyMatrices(rootGroup.matrixWorld, this._partMat);
@@ -373,7 +403,7 @@ export class AnatomyPicker {
       for (let h = 0; h < hits.length; h++) {
         const hit = hits[h];
         this._tmpPoint.copy(hit.point).applyMatrix4(this._worldMat);
-        if (clipPlane && clipPlane.distanceToPoint(this._tmpPoint) < 0) {
+        if (clipPlane && clipPlane.some(p => p.distanceToPoint(this._tmpPoint) < 0)) {
           continue;
         }
         const worldDist = this._tmpPoint.distanceTo(worldRay.origin);

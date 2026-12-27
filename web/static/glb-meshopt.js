@@ -23,7 +23,7 @@ export function ensureMeshoptReady() {
  * Returns `{ parts, totalVertices, totalIndices, decodeMs }` where each part has
  * `{ structureId, batchIndex, zaName, positions, normals, indices }`.
  */
-export async function decodeShardGlb(arrayBuffer) {
+export async function decodeShardGlb(arrayBuffer,schemaVersion=1) {
   const t0 = performance.now();
   await ensureMeshoptReady();
 
@@ -85,6 +85,8 @@ export async function decodeShardGlb(arrayBuffer) {
     const nrmAcc = accessors[prim.attributes.NORMAL];
     const tisAcc =
       prim.attributes._AV_TISSUE !== undefined ? accessors[prim.attributes._AV_TISSUE] : null;
+    if(schemaVersion===2 && (!tisAcc||tisAcc.type!=="VEC4"||tisAcc.componentType!==5121||tisAcc.count!==posAcc.count))
+      throw new Error("Invalid v2 tissue attribute");
     const idxAcc = accessors[prim.indices];
 
     const posRaw = decodeBufferView(bufferViews[posAcc.bufferView], binBytes);

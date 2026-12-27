@@ -6,16 +6,22 @@ export const PREFS_STORAGE_KEY = "av.prefs.v1";
 export const DEFAULT_PREFS = Object.freeze({
   uiLang: "en", // "en" | "pl" (interface menus & settings)
   anatLang: "en", // "la" | "pl" | "en" (anatomical nomenclature)
-  environment: "studio", // "studio" | "theatrum"
+  environment: "studio", // "studio" | "theatrum" | "lab"
   lod: "lod1", // "lod1" | "lod0"
   palette: "realistic", // "realistic" | "atlas" | "system"
+  showLabels: true, // VR 3D callout labels on/off
+  handOcclusion: true, // Depth-only real hand occlusion in MR passthrough
+  envOcclusionMode: "depth", // "depth" | "mesh" | "hands" | "off"
+  heightPreset: "1.75", // "1.65" | "1.75" | "1.85" | "raw"
 });
 
 const VALID_UI_LANGS = new Set(["en", "pl"]);
 const VALID_ANAT_LANGS = new Set(["la", "pl", "en"]);
-const VALID_ENVS = new Set(["studio", "theatrum"]);
+const VALID_ENVS = new Set(["studio", "theatrum", "lab"]);
 const VALID_LODS = new Set(["lod1", "lod0"]);
 const VALID_PALETTES = new Set(["realistic", "atlas", "system"]);
+const VALID_ENV_OCCL = new Set(["depth", "mesh", "hands", "off"]);
+const VALID_HEIGHTS = new Set(["1.65", "1.75", "1.85", "raw"]);
 
 export const ANAT_LANG_CYCLE = ["la", "pl", "en"];
 
@@ -32,6 +38,15 @@ export function sanitizePrefs(raw) {
     environment: VALID_ENVS.has(src.environment) ? src.environment : DEFAULT_PREFS.environment,
     lod: VALID_LODS.has(src.lod) ? src.lod : DEFAULT_PREFS.lod,
     palette: VALID_PALETTES.has(src.palette) ? src.palette : DEFAULT_PREFS.palette,
+    showLabels: typeof src.showLabels === "boolean" ? src.showLabels : DEFAULT_PREFS.showLabels,
+    handOcclusion:
+      typeof src.handOcclusion === "boolean" ? src.handOcclusion : DEFAULT_PREFS.handOcclusion,
+    envOcclusionMode: VALID_ENV_OCCL.has(src.envOcclusionMode)
+      ? src.envOcclusionMode
+      : DEFAULT_PREFS.envOcclusionMode,
+    heightPreset: VALID_HEIGHTS.has(String(src.heightPreset))
+      ? String(src.heightPreset)
+      : DEFAULT_PREFS.heightPreset,
   };
 }
 

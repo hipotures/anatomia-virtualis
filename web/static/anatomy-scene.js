@@ -13,18 +13,45 @@ import {
   computeSystemSpreadOffset,
   isStructureVisible,
 } from "./dissection.js";
+import {
+  clampPointToBounds,
+  constrainOrbitPose,
+  getEnvironmentCameraBounds,
+} from "./camera-bounds.js";
+import { buildLab, installLighting } from "./lighting.js";
+import { sectionPlanes } from "./sections.js";
 import { DissectionHistory } from "./dissection-history.js";
 import {
+  clipTissueSide,
   createTissueBatchedMaterial,
   createTissuePaletteTexture,
+  defaultTissueSide,
   paletteModeIndex,
 } from "./materials.js";
 import { AnatomyPicker } from "./picking.js";
 import { TheatrumAnatomicum } from "./theatrum.js";
+import {
+  clampModelPoseToFloor,
+  computeCanonicalAnatomyPivot,
+  computeFloorStandingPose,
+  computeHeightNormalizationScale,
+} from "./vr-logic.js";
 
 const COLOR_WHITE = 0xffffff;
 const COLOR_HOVER = 0x5eead4; // Crisp retro-tech teal hover sentinel
 const COLOR_SELECT = 0x22d3ee; // High-contrast cyan selection sentinel (triggers cyan Fresnel rim)
+
+// Front-to-back opaque draw order: superficial muscles populate depth buffer first so
+// mobile tiled GPUs (Adreno LRZ / Early-Z) reject occluded interior bones/organs/vessels/nerves.
+const SYSTEM_RENDER_ORDER = Object.freeze({
+  muscular: 1,
+  connective: 2,
+  skeletal: 3,
+  visceral: 4,
+  vascular: 5,
+  nervous: 6,
+  lymphatic: 7,
+});
 
 export class AnatomyScene {
   constructor(sceneEl, callbacks = {}) {
@@ -34,6 +61,12 @@ export class AnatomyScene {
 
     this.rootGroup = new this.THREE.Group();
     this.rootGroup.name = "anatomy-root";
+    // Inner canonical pivot container: offsets skeletal X/Z center to (0, 0) and feet minY to 0,
+    // and applies uniform height normalization (default 1.75 m) so ALL user rotation, scaling,
+    // grabbing, and floor placement on `rootGroup` spin cleanly around the central vertical axis.
+    this.pivotGroup = new this.THREE.Group();
+    this.pivotGroup.name = "anatomy-pivot";
+    this.rootGroup.add(this.pivotGroup);
 
     this.systems = new Map(); // systemId -> system runtime record
     this.structuresById = new Map();
@@ -69,6 +102,7 @@ export class AnatomyScene {
       environment: "studio", // "studio" | "theatrum"
       palette: "realistic", // "realistic" | "atlas" | "system"
       showFascia: false, // Hide deep fascia envelopes by default to reveal red muscles + cream tendons
+      heightPreset: "1.75", // "1.65" | "1.75" | "1.85" | "raw"
     };
 
     // Direct organ grab overrides (`structureId -> { matrix: THREE.Matrix4, space: "world" | "body" }`)
@@ -80,7 +114,26 @@ export class AnatomyScene {
     this.guideLines = null;
 
     // Shared real-time sectioning plane across all anatomical materials.
+    // Persistent plane arrays prevent per-frame material mutations and shader recompiles.
     this.clipPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 100);
+    this._singleClipArray = [this.clipPlane];
+    this.clipPlanes = [];
+    this._materialsClipMode = "off"; // "off" | "single" | "multi" | "split"
+    this._materialsClipCount = 0;
+    this._modelFootLocalY = 0;
+    this._canonicalPivot = { pivotX: 0, pivotY: 0, pivotZ: 0, rawHeight: 1.7041, fullMinY: 0, fullMaxY: 1.7041 };
+    this._heightNormScale = 1.0;
+    this._activeStandingHeightM = 1.75;
+    this.floorYOffset = 0;
+    this._preDrilldownPose = null;
+    this._structureSpheres = new Map(); // structureId -> { cx, cy, cz, r }
+    this._clipCulledIds = new Set();
+    this._splitCulledIdsA = new Set();
+    this._splitCulledIdsB = new Set();
+    this._lastCullPlane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, -1), 1e9);
+    this._cullPlaneValid = false;
+    this._cullTmpLocalPlane = new this.THREE.Plane();
+    this._cullTmpMat = new this.THREE.Matrix4();
     this.clipHelper = null;
     this.studioGrid = null;
     this.contactShadow = null;
@@ -98,6 +151,10 @@ export class AnatomyScene {
       side: this.THREE.DoubleSide,
       clippingPlanes: [],
     });
+    // Single-draw selected-structure highlight mesh used alongside the static fast-path
+    // so selecting a part keeps all 7 systems on 1-draw non-batched meshes.
+    this.selectedHighlightMesh = null;
+    this.selectedHighlightMat = null;
 
     // Desktop orbit camera state (spherical coords around target in meters).
     this.orbit = {
@@ -107,8 +164,8 @@ export class AnatomyScene {
       goalYaw: 0.0,
       pitch: 0.08,
       goalPitch: 0.08,
-      distance: 2.45,
-      goalDistance: 2.45,
+      distance: 2.72,
+      goalDistance: 2.72,
       dragging: false,
       panning: false,
       downX: 0,
@@ -146,14 +203,21 @@ export class AnatomyScene {
       shaderQuality: 1,
       scaleFactor: 1.0,
       pickMsP95: 0,
+      clipCulledCount: 0,
+      clipTotalCount: 0,
+      standingHeightM: 1.75,
+      rawBakedHeightM: 1.7041,
     };
     this._shaderQualityUniform = { value: 1.0 };
     this._tissueUniforms = {
       paletteTex: { value: createTissuePaletteTexture(this.THREE) },
       paletteMode: { value: paletteModeIndex("realistic") },
       shaderQuality: this._shaderQualityUniform,
+      pca:{value:1}, transmission:{value:0},depth:{value:null},viewport:{value:new this.THREE.Vector4()},
       aoStrength: { value: 0.72 },
       curvStrength: { value: 0.65 },
+      explodeFactor: { value: 0.0 },
+      radialLiftY: { value: 0.0 },
     };
     this._fpsFrames = 0;
     this._fpsWindowStart = performance.now();
@@ -167,6 +231,23 @@ export class AnatomyScene {
 
     // Smooth animated dissection transition state
     this._dissectionAnim = null; // { startMs, durationMs, fromFactor, toFactor, activeMode, endMode }
+    // Smooth 2-halves split-body cut state (plane stored in body-local space so move/scale tracks rigidly)
+    this.splitState = null;
+    this._splitPlaneA = new this.THREE.Plane();
+    this._splitPlaneB = new this.THREE.Plane();
+    this._splitPlanesA = [this._splitPlaneA];
+    this._splitPlanesB = [this._splitPlaneB];
+    this._lastPickedSplitHalf = null;
+    this.selectedHighlightMeshB = null;
+    this.selectedHighlightMatB = null;
+    this._splitTmpN = new this.THREE.Vector3();
+    this._splitTmpP = new this.THREE.Vector3();
+    this._splitTmpShift = new this.THREE.Vector3();
+    this._splitTmpLocalPlane = new this.THREE.Plane();
+    this._splitRayA = new this.THREE.Ray();
+    this._splitRayB = new this.THREE.Ray();
+    this._splitClipA = new this.THREE.Plane();
+    this._splitClipB = new this.THREE.Plane();
   }
 
   init() {
@@ -191,6 +272,7 @@ export class AnatomyScene {
     worldEl.object3D.add(this.rootGroup);
 
     this._setupLightingAndStudio();
+    installLighting(this);
     this.theatrum = new TheatrumAnatomicum(this.THREE);
     worldEl.object3D.add(this.theatrum.group);
     this._setupClipHelper();
@@ -268,6 +350,7 @@ export class AnatomyScene {
     const sc = this.rootGroup.scale.x;
     const show =
       !this.state.passthroughActive &&
+      !this.splitState &&
       this.state.explodeFactor <= 0.02 &&
       Math.abs(rp.y) < 0.05 &&
       Math.abs(this.rootGroup.rotation.x) < 0.1 &&
@@ -351,7 +434,7 @@ export class AnatomyScene {
     group.visible = false;
     group.renderOrder = 16;
     this.pinMarker = group;
-    this.rootGroup.add(group);
+    this.pivotGroup.add(group);
   }
 
   _setupGuideLines() {
@@ -370,13 +453,14 @@ export class AnatomyScene {
     lines.frustumCulled = false;
     lines.renderOrder = 12;
     this.guideLines = lines;
-    this.rootGroup.add(lines);
+    this.pivotGroup.add(lines);
   }
 
   _syncGuideLines() {
     if (!this.guideLines) return;
     const segments = [];
-    const invRoot = this._tmpWorldMat.copy(this.rootGroup.matrixWorld).invert();
+    this.pivotGroup.updateMatrixWorld(true);
+    const invRoot = this._tmpWorldMat.copy(this.pivotGroup.matrixWorld).invert();
     const cHome = this._tmpVec3;
     const cLive = new this.THREE.Vector3();
 
@@ -444,12 +528,13 @@ export class AnatomyScene {
     const s = this.structuresById.get(structureId);
     if (!s || !this.pinMarker) return;
     if (ghostOthers) {
-      this.state.selectedId = structureId;
+      if (this.state.compareIds && !this.state.compareIds.has(structureId)) { this.state.compareIds=null;this.applyVisibilityAndHighlights(); }
+    this.state.selectedId = structureId;
       this.state.ghostOthers = true;
       this.applyVisibilityAndHighlights();
     }
+    this._pinChoice = null;
     this._syncPinPosition();
-    this.pinMarker.visible = true;
   }
 
   clearPin() {
@@ -461,61 +546,47 @@ export class AnatomyScene {
     if (this.pinnedStructureId === null || !this.pinMarker) return;
     const s = this.structuresById.get(this.pinnedStructureId);
     if (!s) return;
-    const off = this.getStructureWorldOffset(s.id);
+    const T = this.THREE;
     const rec = this.systems.get(s.system_id);
-    const activeLod = rec?.loadedLod || "lod1";
-    const anchors =
-      s.pin_anchors?.[activeLod] ||
-      s.pin_anchors?.lod1 ||
-      s.pin_anchors?.lod0 ||
-      null;
-
-    if (anchors && anchors.length > 0) {
-      // Pick the surface anchor whose normal best faces the active camera.
-      const camObj =
-        this.sceneEl.camera || document.getElementById("cam")?.object3D || null;
-      let chosen = anchors[0];
-      if (camObj && anchors.length > 1) {
-        const camPos = new this.THREE.Vector3();
-        camObj.getWorldPosition(camPos);
-        let bestDot = -Infinity;
-        for (const a of anchors) {
-          const ax = a.position[0] + off[0];
-          const ay = a.position[1] + off[1];
-          const az = a.position[2] + off[2];
-          const vx = camPos.x - ax;
-          const vy = camPos.y - ay;
-          const vz = camPos.z - az;
-          const vlen = Math.hypot(vx, vy, vz) || 1;
-          const dot =
-            (a.normal[0] * vx + a.normal[1] * vy + a.normal[2] * vz) / vlen;
-          if (dot > bestDot) {
-            bestDot = dot;
-            chosen = a;
-          }
-        }
-      }
-      this.pinMarker.position.set(
-        chosen.position[0] + off[0],
-        chosen.position[1] + off[1],
-        chosen.position[2] + off[2]
-      );
-      const nVec = new this.THREE.Vector3(
-        chosen.normal[0],
-        chosen.normal[1],
-        chosen.normal[2]
-      ).normalize();
-      this.pinMarker.quaternion.setFromUnitVectors(this._upVec, nVec);
-      return;
-    }
-
-    // Legacy v1 manifest fallback
-    this.pinMarker.position.set(
-      s.centroid[0] + off[0],
-      s.bbox_max[1] + off[1],
-      s.centroid[2] + off[2]
+    const index = rec?.batchIndexByStructureId.get(s.id);
+    const marker = this.pinMarker;
+    marker.visible = Boolean(
+      rec?.batchedMesh &&
+        (rec.systemShown ?? rec.batchedMesh.visible) &&
+        index !== undefined &&
+        rec.batchedMesh.getVisibleAt(index)
     );
-    this.pinMarker.quaternion.identity();
+    if (!marker.visible) return;
+    const world = this.getStructureWorldMatrix(s.id);
+    this.pivotGroup.updateMatrixWorld(true);
+    const local = this.pivotGroup.matrixWorld.clone().invert().multiply(world);
+    const candidates = s.pin_anchors?.[rec.loadedLod];
+    const camera = this.sceneEl.camera.getWorldPosition(new T.Vector3());
+    const normal = new T.Matrix3().getNormalMatrix(world);
+    const points = candidates?.length ? candidates : [{
+      position: [s.centroid[0], s.bbox_max[1], s.centroid[2]], normal: [0,1,0],
+    }];
+    const key = [s.id, rec.loadedLod, this.picker.version];
+    const refresh = !this._pinChoice || this._pinChoice.key !== key.join("/");
+    let best = -Infinity;
+    let chosen;
+    for (const a of points) {
+      const point = new T.Vector3(...a.position).applyMatrix4(world);
+      if (this.clipPlanes.some(p => p.distanceToPoint(point) < 0)) continue;
+      const view = camera.clone().sub(point);
+      const distance = view.length();
+      const alignment = view.normalize().dot(new T.Vector3(...a.normal).applyNormalMatrix(normal));
+      if (!refresh && a !== this._pinChoice.anchor) continue;
+      const obscured = refresh && !this.state.ghostOthers &&
+        this.pickWithRay(new T.Raycaster(camera, view.negate()), {maxDistance:distance-0.0005});
+      const score = alignment - (obscured ? 3 : 0);
+      if (score > best) { best = score; chosen = a; }
+    }
+    if (!chosen) { marker.visible = false; this._pinChoice = null; return; }
+    this._pinChoice = {key:key.join("/"), anchor:chosen};
+    marker.position.set(...chosen.position).applyMatrix4(local);
+    marker.quaternion.setFromUnitVectors(this._upVec,
+      new T.Vector3(...chosen.normal).applyNormalMatrix(new T.Matrix3().getNormalMatrix(local)));
   }
 
   _bindPointerControls() {
@@ -526,6 +597,17 @@ export class AnatomyScene {
 
     canvas.addEventListener("pointerdown", (e) => {
       if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
+      const selected = this.state.selectedId;
+      if (!this.state.examMode && !this.state.peelingMode && this.isOrganDetached(selected) &&
+          !this.state.lockedIds.has(selected) && this._pickAtClientPos(e.clientX,e.clientY) === selected) {
+        const T=this.THREE, camera=this.sceneEl.camera;
+        const center=new T.Vector3(...this.structuresById.get(selected).centroid).applyMatrix4(this.getStructureWorldMatrix(selected));
+        const plane = new T.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new T.Vector3()),this.lastHit.point);
+        this.dragPart={selected,plane,center,contact:this.lastHit.point.clone(),matrix:this.getStructureWorldMatrix(selected),
+          original:this.detachedTransforms.get(selected),x:e.clientX,y:e.clientY,rotate:e.button===2 || e.shiftKey};
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
       this.orbit.dragging = true;
       this.orbit.panning = e.button === 2 || e.shiftKey;
       this.orbit.downX = e.clientX;
@@ -537,6 +619,26 @@ export class AnatomyScene {
     });
 
     canvas.addEventListener("pointermove", (e) => {
+      if (this.dragPart) {
+        const {selected,plane,contact,center,matrix,x,y,rotate}=this.dragPart;
+        const T=this.THREE;
+        let delta=new T.Matrix4();
+        if (rotate) {
+          const q=this.sceneEl.camera.getWorldQuaternion(new T.Quaternion());
+          const turn=new T.Quaternion().setFromEuler(new T.Euler((e.clientY-y)*0.01,(e.clientX-x)*0.01,0));
+          turn.premultiply(q).multiply(q.invert());
+          delta.makeTranslation(...center.toArray()).multiply(new T.Matrix4().makeRotationFromQuaternion(turn))
+            .multiply(new T.Matrix4().makeTranslation(...center.clone().negate().toArray()));
+        } else {
+          const rect=canvas.getBoundingClientRect();
+          this.raycaster.setFromCamera({x:(e.clientX-rect.left)*2/rect.width-1,y:1-(e.clientY-rect.top)*2/rect.height},this.sceneEl.camera);
+          const point=this.raycaster.ray.intersectPlane(plane,new T.Vector3());
+          if (!point) return;
+          delta.makeTranslation(...point.sub(contact).toArray());
+        }
+        this.setDetachedOrganMatrix(selected,delta.multiply(matrix));
+        return;
+      }
       if (this.orbit.dragging) {
         const dx = e.clientX - this.orbit.lastX;
         const dy = e.clientY - this.orbit.lastY;
@@ -558,6 +660,7 @@ export class AnatomyScene {
             Math.min(1.35, this.orbit.goalPitch + dy * 0.0065)
           );
         }
+        this._constrainOrbitGoals();
         return;
       }
 
@@ -577,7 +680,15 @@ export class AnatomyScene {
       }
     });
 
+    const finishPart = () => {
+      if (!this.dragPart) return;
+      const {selected,original}=this.dragPart;
+      this.dragPart=null;
+      this.commitDetachedOrganHistory(selected,original);
+    };
+    canvas.addEventListener("lostpointercapture",finishPart);
     canvas.addEventListener("pointerup", (e) => {
+      if (this.dragPart) return finishPart();
       const wasClick = this.orbit.dragging && this.orbit.movedDist < 5 && e.button === 0;
       this.orbit.dragging = false;
       this.orbit.panning = false;
@@ -586,7 +697,7 @@ export class AnatomyScene {
         if (this.state.peelingMode && !this.state.examMode && hitId !== null) {
           this.peelStructure(hitId);
         } else {
-          this.selectStructure(hitId);
+          if (!this.callbacks.onPick?.(hitId, this.lastHit)) this.selectStructure(hitId);
         }
       }
     });
@@ -603,8 +714,31 @@ export class AnatomyScene {
       (e) => {
         e.preventDefault();
         if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
+        const bounds = this.getCameraBounds();
         const scale = Math.exp(e.deltaY * 0.0011);
-        this.orbit.goalDistance = Math.max(0.25, Math.min(7.5, this.orbit.goalDistance * scale));
+        const curEff = this._effectiveOrbitDistance ?? this.orbit.goalDistance;
+        const baseDist =
+          e.deltaY < 0 ? Math.min(this.orbit.goalDistance, curEff) : this.orbit.goalDistance;
+        let nextDist = Math.max(0.25, Math.min(7.5, baseDist * scale));
+        if (bounds) {
+          const constrained = constrainOrbitPose(
+            [this.orbit.goalTarget.x, this.orbit.goalTarget.y, this.orbit.goalTarget.z],
+            this.orbit.goalYaw,
+            this.orbit.goalPitch,
+            nextDist,
+            bounds
+          );
+          if (e.deltaY > 0) {
+            nextDist = Math.min(nextDist, Math.max(curEff, constrained.maxWallDistance));
+          }
+          this.orbit.goalTarget.set(
+            constrained.target[0],
+            constrained.target[1],
+            constrained.target[2]
+          );
+          this.orbit.goalPitch = constrained.pitch;
+        }
+        this.orbit.goalDistance = nextDist;
       },
       { passive: false }
     );
@@ -621,23 +755,69 @@ export class AnatomyScene {
     });
   }
 
+  getCameraBounds() {
+    const env = this.state.environment;
+    const center =
+      env === "theatrum" && this.theatrum?.group
+        ? [
+            this.theatrum.group.position.x,
+            this.theatrum.group.position.y,
+            this.theatrum.group.position.z,
+          ]
+        : env === "lab" && this.lab
+          ? [this.lab.position.x, this.lab.position.y, this.lab.position.z]
+          : [0, 0, 0];
+    return getEnvironmentCameraBounds(env, {
+      passthroughActive: this.state.passthroughActive,
+      center,
+    });
+  }
+
+  _constrainOrbitGoals() {
+    const bounds = this.getCameraBounds();
+    if (!bounds) return;
+    const target = clampPointToBounds(
+      [this.orbit.goalTarget.x, this.orbit.goalTarget.y, this.orbit.goalTarget.z],
+      bounds,
+      { forTarget: true }
+    );
+    const pose = constrainOrbitPose(
+      target,
+      this.orbit.goalYaw,
+      this.orbit.goalPitch,
+      this.orbit.goalDistance,
+      bounds
+    );
+    this.orbit.goalTarget.set(pose.target[0], pose.target[1], pose.target[2]);
+    this.orbit.goalPitch = pose.pitch;
+  }
+
   _applyDesktopCamera() {
     if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
     const camEl = document.getElementById("cam");
     if (!camEl?.object3D) return;
 
-    const cp = Math.cos(this.orbit.pitch);
-    const cx = this.orbit.target.x + this.orbit.distance * cp * Math.sin(this.orbit.yaw);
-    const cy = this.orbit.target.y + this.orbit.distance * Math.sin(this.orbit.pitch);
-    const cz = this.orbit.target.z + this.orbit.distance * cp * Math.cos(this.orbit.yaw);
+    const bounds = this.getCameraBounds();
+    const pose = constrainOrbitPose(
+      [this.orbit.target.x, this.orbit.target.y, this.orbit.target.z],
+      this.orbit.yaw,
+      this.orbit.pitch,
+      this.orbit.distance,
+      bounds
+    );
+    this._effectiveOrbitDistance = pose.distance;
+    if (bounds) {
+      this.orbit.target.set(pose.target[0], pose.target[1], pose.target[2]);
+      this.orbit.pitch = pose.pitch;
+    }
 
     // Note: camEl.object3D is a THREE.Group (not a THREE.Camera), so Object3D.lookAt()
     // would point +Z toward the target and turn the child PerspectiveCamera (-Z) 180° away.
     // Matrix4.lookAt(eye, target, up) produces the proper camera-facing (-Z) orientation.
-    camEl.object3D.position.set(cx, cy, cz);
+    camEl.object3D.position.set(pose.eye[0], pose.eye[1], pose.eye[2]);
     this._lookMat.lookAt(camEl.object3D.position, this.orbit.target, this._upVec);
     camEl.object3D.quaternion.setFromRotationMatrix(this._lookMat);
-    this.telemetry.scaleFactor = Number((2.45 / this.orbit.distance).toFixed(2));
+    this.telemetry.scaleFactor = Number((2.72 / Math.max(0.25, pose.distance)).toFixed(2));
   }
 
   _registerTickLoop() {
@@ -704,7 +884,7 @@ export class AnatomyScene {
       const curFactor = anim.fromFactor + (anim.toFactor - anim.fromFactor) * eased;
       this.state.mode = rawT >= 1 ? anim.endMode : anim.activeMode;
       this.state.explodeFactor = rawT >= 1 ? anim.toFactor : curFactor;
-      this.applyDissectionState();
+      this.applyDissectionState(null, { fastOnly: rawT < 1 });
       if (anim.frameDesktop) {
         if (anim.isReassembling) {
           // Stay framed wide while body collapses, gliding smoothly closer as pieces converge.
@@ -724,6 +904,22 @@ export class AnatomyScene {
       this.callbacks.onDissectionProgress?.(this.state.mode, this.state.explodeFactor);
       if (rawT >= 1) {
         this._dissectionAnim = null;
+      }
+    }
+
+    // Step smooth 2-halves Split-Body separation / rejoining animation
+    if (this.splitState) {
+      const sp = this.splitState;
+      const rawT = Math.min(1, (now - sp.startMs) / Math.max(1, sp.durationMs));
+      const eased = 1 - Math.pow(1 - rawT, 3);
+      const nextGap = sp.startGap + (sp.targetGap - sp.startGap) * eased;
+      if (Math.abs(nextGap - sp.currentGap) > 1e-5 || rawT >= 1) {
+        sp.currentGap = rawT >= 1 ? sp.targetGap : nextGap;
+        if (sp.closing && rawT >= 1) {
+          this._finalizeClearSplit();
+        } else {
+          this._syncSplitHalves();
+        }
       }
     }
 
@@ -795,6 +991,7 @@ export class AnatomyScene {
           this.orbit.goalTarget.y = Math.max(0.05, this.orbit.goalTarget.y - panRate * 0.7);
         }
       }
+      this._constrainOrbitGoals();
       const k = 1 - Math.exp(-5.5 * dt);
       this.orbit.yaw += (this.orbit.goalYaw - this.orbit.yaw) * k;
       this.orbit.pitch += (this.orbit.goalPitch - this.orbit.pitch) * k;
@@ -811,6 +1008,7 @@ export class AnatomyScene {
 
     const xrFrame = this.sceneEl.renderer?.xr?.getFrame?.() || null;
     this.callbacks.onFrameTick?.(rawDtMs, dt, xrFrame);
+    this.renderDepth();
   }
 
   _capturePostRenderTelemetry() {
@@ -820,7 +1018,14 @@ export class AnatomyScene {
     if (elapsed >= 450) {
       const renderer = this.sceneEl.renderer;
       const info = renderer?.info?.render;
-      this.telemetry.fps = Math.round((this._fpsFrames * 1000) / elapsed);
+      const memory=renderer?.info?.memory;
+    this.telemetry.geometryCount=memory?.geometries;
+    this.telemetry.textureCount=memory?.textures;
+    this.telemetry.geometryBytes=[...this.systems.values()].reduce((sum,rec)=>{
+      const geo=rec.batchedMesh?.geometry;
+      return geo?sum+geo.index.array.byteLength+Object.values(geo.attributes).reduce((n,a)=>n+a.array.byteLength,0):sum;
+    },0);
+    this.telemetry.fps = Math.round((this._fpsFrames * 1000) / elapsed);
       this.telemetry.frameMs = Number((elapsed / this._fpsFrames).toFixed(1));
       if (this._frameIntervals.length > 0) {
         const sorted = [...this._frameIntervals].sort((a, b) => a - b);
@@ -830,8 +1035,8 @@ export class AnatomyScene {
         this.telemetry.p95FrameMs = pct(0.95);
         this.telemetry.p99FrameMs = pct(0.99);
       }
-      this.telemetry.drawCalls = info ? info.calls : 0;
-      this.telemetry.triangles = info ? info.triangles : 0;
+      this.telemetry.drawCalls = info ? info.calls + (this.extraCalls||0) : 0;
+      this.telemetry.triangles = info ? info.triangles + (this.extraTriangles||0) : 0;
       if (renderer) {
         this.telemetry.pixelRatio = Number((renderer.getPixelRatio?.() || 1).toFixed(2));
         const sz = renderer.getDrawingBufferSize?.(new this.THREE.Vector2());
@@ -863,17 +1068,49 @@ export class AnatomyScene {
       this.systems.set(sys.id, {
         def: sys,
         batchedMesh: null,
+        fastMesh: null,
+        splitMeshB: null,
+        fastIndexArray: null,
+        splitIndexArrayB: null,
+        fastIndexDirty: true,
+        fastSkipId: null,
+        systemShown: true,
         solidMaterial: null,
+        fastSolidMaterial: null,
+        splitSolidMatB: null,
         ghostMaterial: null,
+        fastGhostMaterial: null,
+        splitGhostMatB: null,
         partsByBatchIndex: new Map(),
         batchIndexByStructureId: new Map(),
         partGeometries: new Map(),
+        partIndexRanges: new Map(),
         loadedLod: null,
       });
     }
+    this._canonicalPivot = computeCanonicalAnatomyPivot(manifest.structures);
+    this._modelFootLocalY = 0; // Normalized to exact y = 0 inside rootGroup via pivotGroup
+    this.telemetry.rawBakedHeightM = Number(this._canonicalPivot.rawHeight.toFixed(4));
+    this._structureSpheres.clear();
     for (const s of manifest.structures) {
       this.structuresById.set(s.id, s);
+      if (s.bbox_min && s.bbox_max) {
+        const cx = 0.5 * (s.bbox_min[0] + s.bbox_max[0]);
+        const cy = 0.5 * (s.bbox_min[1] + s.bbox_max[1]);
+        const cz = 0.5 * (s.bbox_min[2] + s.bbox_max[2]);
+        const r = Math.hypot(
+          0.5 * (s.bbox_max[0] - s.bbox_min[0]),
+          0.5 * (s.bbox_max[1] - s.bbox_min[1]),
+          0.5 * (s.bbox_max[2] - s.bbox_min[2])
+        );
+        this._structureSpheres.set(s.id, { cx, cy, cz, r });
+      }
     }
+    this.telemetry.clipTotalCount = manifest.structures.length;
+    this._syncPivotAndHeight();
+    console.info(
+      `[Anatomia Virtualis] Baked height: ${this._canonicalPivot.rawHeight.toFixed(4)} m -> normalized: ${this._activeStandingHeightM.toFixed(2)} m (preset=${this.state.heightPreset}, pivot=[${this._canonicalPivot.pivotX.toFixed(4)}, ${this._canonicalPivot.pivotY.toFixed(4)}, ${this._canonicalPivot.pivotZ.toFixed(4)}])`
+    );
     // Precompute real X-width of each system from manifest bounds for dynamic non-overlapping Spread.
     this._systemBaseWidths.clear();
     const minMaxBySys = new Map();
@@ -899,33 +1136,79 @@ export class AnatomyScene {
     const rec = this.systems.get(systemId);
     if (!rec) return;
 
-    // Dispose previous LOD BatchedMesh cleanly if upgrading/downgrading LOD.
+    // Dispose previous LOD BatchedMesh & shared-VBO fastMesh cleanly if upgrading/downgrading LOD.
+    if (rec.splitMeshB) {
+      this.pivotGroup.remove(rec.splitMeshB);
+      const sGeo = rec.splitMeshB.geometry;
+      sGeo.deleteAttribute("position");
+      sGeo.deleteAttribute("normal");
+      sGeo.deleteAttribute("avTissue");
+      sGeo.deleteAttribute("avExplode");
+      sGeo.dispose();
+      rec.splitMeshB = null;
+      rec.splitIndexArrayB = null;
+    }
+    if (rec.fastMesh) {
+      this.pivotGroup.remove(rec.fastMesh);
+      const fGeo = rec.fastMesh.geometry;
+      // Detach shared VBO attributes before disposing fastMesh's own index buffer.
+      fGeo.deleteAttribute("position");
+      fGeo.deleteAttribute("normal");
+      fGeo.deleteAttribute("avTissue");
+      fGeo.dispose();
+      rec.fastMesh = null;
+      rec.fastIndexArray = null;
+    }
     if (rec.batchedMesh) {
-      this.rootGroup.remove(rec.batchedMesh);
+      this.pivotGroup.remove(rec.batchedMesh);
       rec.batchedMesh.dispose();
       rec.batchedMesh = null;
       for (const oldGeo of rec.partGeometries.values()) {
         oldGeo.dispose();
       }
       rec.partGeometries.clear();
+      rec.partIndexRanges.clear();
       rec.partsByBatchIndex.clear();
       rec.batchIndexByStructureId.clear();
       this.picker.removeSystem(systemId);
     }
 
     const baseColor = new THREE.Color(rec.def.default_color || "#cccccc");
-    const activeClips = this.state.clipAxis === "off" ? [] : [this.clipPlane];
+    const activeClips = this.clipPlanes;
+    const solidSide =
+      activeClips.length > 0 ? clipTissueSide(THREE, systemId) : defaultTissueSide(THREE, systemId);
+    rec.axes??={value:null};
+    rec.axes.value?.dispose();
+    const axisData=new Float32Array(decoded.parts.length*4);
+    rec.axes.value=new THREE.DataTexture(axisData,decoded.parts.length,1,THREE.RGBAFormat,THREE.FloatType);
+    rec.axes.value.needsUpdate=true;
 
     if (!rec.solidMaterial) {
       rec.solidMaterial = createTissueBatchedMaterial(
         THREE,
         systemId,
         rec.def.default_color || "#cccccc",
-        this._tissueUniforms,
-        activeClips
+        {...this._tissueUniforms,axes:rec.axes},
+        activeClips,
+        { batched: true }
       );
     } else {
       rec.solidMaterial.clippingPlanes = activeClips;
+      rec.solidMaterial.side = solidSide;
+    }
+
+    if (!rec.fastSolidMaterial) {
+      rec.fastSolidMaterial = createTissueBatchedMaterial(
+        THREE,
+        systemId,
+        rec.def.default_color || "#cccccc",
+        this._tissueUniforms,
+        activeClips,
+        { batched: false }
+      );
+    } else {
+      rec.fastSolidMaterial.clippingPlanes = activeClips;
+      rec.fastSolidMaterial.side = solidSide;
     }
 
     if (!rec.ghostMaterial) {
@@ -958,6 +1241,52 @@ export class AnatomyScene {
       rec.ghostMaterial.clippingPlanes = activeClips;
     }
 
+    if (!rec.fastGhostMaterial) {
+      rec.fastGhostMaterial = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: 0.65,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.18,
+        depthWrite: false,
+        side: THREE.FrontSide,
+        clippingPlanes: activeClips,
+      });
+      rec.fastGhostMaterial.customProgramCacheKey = () => "av-xray-fresnel-fast-v1";
+      rec.fastGhostMaterial.onBeforeCompile = (shader) => {
+        shader.uniforms.uAvExplodeFactor = this._tissueUniforms.explodeFactor;
+        shader.uniforms.uAvRadialLiftY = this._tissueUniforms.radialLiftY;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            "#include <common>",
+            `#include <common>
+attribute vec3 avExplode;
+uniform float uAvExplodeFactor;
+uniform float uAvRadialLiftY;`
+          )
+          .replace(
+            "#include <begin_vertex>",
+            `#include <begin_vertex>
+if (uAvExplodeFactor > 0.0) {
+  transformed += avExplode * uAvExplodeFactor;
+  transformed.y += uAvRadialLiftY;
+}`
+          );
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <dithering_fragment>",
+          `#include <dithering_fragment>
+{
+  vec3 xrN = normalize(vNormal);
+  vec3 xrV = normalize(vViewPosition);
+  float xrF = pow(1.0 - clamp(abs(dot(xrN, xrV)), 0.0, 1.0), 2.1);
+  gl_FragColor.a = mix(0.055, 0.34, xrF);
+}`
+        );
+      };
+    } else {
+      rec.fastGhostMaterial.clippingPlanes = activeClips;
+    }
+
     const maxInstances = Math.max(1, decoded.parts.length);
     const maxVertices = Math.max(3, decoded.totalVertices);
     const maxIndices = Math.max(3, decoded.totalIndices);
@@ -976,6 +1305,7 @@ export class AnatomyScene {
 
     const white = new THREE.Color(COLOR_WHITE);
     const identity = new THREE.Matrix4();
+    const explodeData = new Float32Array(maxVertices * 3);
 
     for (const part of decoded.parts) {
       const geo = new THREE.BufferGeometry();
@@ -983,33 +1313,86 @@ export class AnatomyScene {
       geo.setAttribute("normal", new THREE.BufferAttribute(part.normals, 3));
       geo.setAttribute("avTissue", new THREE.BufferAttribute(part.tissue, 4, true));
       geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
+      geo.userData.faceBounds=part.faceBounds;
       geo.computeBoundingBox();
       geo.computeBoundingSphere();
 
       const geomId = batched.addGeometry(geo);
+      // Share the CPU vertex storage with the batch. Keep local indices for picking.
+      const range=batched.getGeometryRangeAt(geomId);
+      for(const name of ["position","normal","avTissue"]){
+        const src=batched.geometry.getAttribute(name);
+        const first=range.vertexStart*src.itemSize;
+        const end=first+range.vertexCount*src.itemSize;
+        geo.setAttribute(name,new THREE.BufferAttribute(src.array.subarray(first,end),src.itemSize,src.normalized));
+      }
+      const eg = this.structuresById.get(part.structureId)?.explode_global || [0, 0, 0];
+      const vStart = range.vertexStart;
+      const vEnd = vStart + range.vertexCount;
+      for (let vi = vStart; vi < vEnd; vi++) {
+        const o3 = vi * 3;
+        explodeData[o3] = eg[0];
+        explodeData[o3 + 1] = eg[1];
+        explodeData[o3 + 2] = eg[2];
+      }
       const instanceId = batched.addInstance(geomId);
       batched.setMatrixAt(instanceId, identity);
+      axisData.set(this.structuresById.get(part.structureId)?.fiber_axis||[0,1,0],instanceId*4);
       // Pre-initialize every instance color immediately to avoid lazy `_colorsTexture` recompile hitch.
       batched.setColorAt(instanceId, white);
 
       rec.partsByBatchIndex.set(instanceId, part.structureId);
       rec.batchIndexByStructureId.set(part.structureId, instanceId);
       rec.partGeometries.set(part.structureId, geo);
+      rec.partIndexRanges.set(part.structureId, {
+        indexStart: range.indexStart,
+        indexCount: range.indexCount,
+      });
     }
 
-    batched.computeBoundingBox();
-    batched.computeBoundingSphere();
+    const rOrder = SYSTEM_RENDER_ORDER[systemId] || 4;
+    batched.renderOrder = rOrder;
+
+    // Build zero-copy shared-VBO single-draw fastMesh for Assembled, Spread & Radial Explode modes:
+    // eliminates 2,799 per-eye sub-draws and 6-7 vertex texture fetches/vertex on Quest 3.
+    const fastGeo = new THREE.BufferGeometry();
+    fastGeo.setAttribute("position", batched.geometry.getAttribute("position"));
+    fastGeo.setAttribute("normal", batched.geometry.getAttribute("normal"));
+    fastGeo.setAttribute("avTissue", batched.geometry.getAttribute("avTissue"));
+    fastGeo.setAttribute("avExplode", new THREE.BufferAttribute(explodeData, 3));
+    const srcIndex = batched.geometry.getIndex();
+    const fastIndexArray = new srcIndex.array.constructor(srcIndex.array.length);
+    fastGeo.setIndex(new THREE.BufferAttribute(fastIndexArray, 1));
+    fastGeo.setDrawRange(0, 0);
+
+    const fastMesh = new THREE.Mesh(fastGeo, rec.fastSolidMaterial);
+    fastMesh.name = `fast-${systemId}-${lod}`;
+    fastMesh.userData.systemId = systemId;
+    fastMesh.userData.isAnatomyFastMesh = true;
+    fastMesh.frustumCulled = false;
+    fastMesh.renderOrder = rOrder;
+    fastMesh.visible = false;
 
     rec.batchedMesh = batched;
+    rec.fastMesh = fastMesh;
+    rec.fastIndexArray = fastIndexArray;
+    rec.fastIndexDirty = true;
+    rec.fastSkipId = null;
     rec.loadedLod = lod;
-    this.rootGroup.add(batched);
+    this.pivotGroup.add(batched);
+    this.pivotGroup.add(fastMesh);
 
     this.picker.registerSystem(systemId, rec);
-    this.applyDissectionState();
-    this.applyVisibilityAndHighlights();
+    this.applyDissectionState(systemId);
+    this.applyVisibilityAndHighlights(systemId);
+    if (this.splitState) {
+      this._ensureSplitMeshB(systemId);
+      this._syncSplitHalves();
+    }
   }
 
   setPaletteMode(mode) {
+    this.invalidateSection?.();
     const clean = mode === "atlas" || mode === "system" ? mode : "realistic";
     this.state.palette = clean;
     this._tissueUniforms.paletteMode.value = paletteModeIndex(clean);
@@ -1116,31 +1499,39 @@ export class AnatomyScene {
   startLocalExplode(anchorId = null, factor = 0.85) {
     const targetId = anchorId ?? this.state.selectedId;
     if (targetId === null || targetId === undefined) return false;
-    const cluster = collectLocalExplodeSet(targetId, this.structuresById, 0.24);
+    const cluster = collectLocalExplodeSet(targetId, this.structuresById, this.state.localRadius ?? 0.24);
     this.state.localExplode = { anchorId: targetId, ...cluster };
     this.animateDissection("local_explode", factor, { durationMs: 2200, frameDesktop: false });
     this.focusStructure(targetId);
     return true;
   }
 
-  /**
-   * Place the body in Standing, Supine (lying on back), or Prone (lying face down) pose.
-   * In Theatrum Anatomicum, recumbent poses align accurately onto the 1:1 dissection table.
-   */
-  setBodyPose(pose, { frameDesktop = true, recordHistory = true } = {}) {
-    const clean = pose === "supine" || pose === "prone" ? pose : "standing";
-    const prev = this.state.bodyPose;
-    this.state.bodyPose = clean;
-
-    const useTable =
-      this.state.environment === "theatrum" && !this.state.passthroughActive;
-    const xform = computeBodyPoseTransform(clean, this.theatrum?.tableTopAnchor || null, useTable);
-
+  _placeBody(pose, spread) {
+    const mr = this.state.passthroughActive;
+    let table = null;
+    if (mr) table = this.realTable;
+    else if (!spread && this.state.environment === "lab") table = { position: [1.7, 0.85, -0.5], yaw: 0 };
+    else if (!spread && this.state.environment === "theatrum") table = this.theatrum.tableTopAnchor;
+    const xform = computeBodyPoseTransform(pose, table, Boolean(table));
+    if ((mr || this.sceneEl.is("vr-mode")) && (!table || pose === "standing")) xform.position[2] -= 1.55;
+    if (table && !mr && this.state.environment === "theatrum" && pose !== "standing") {
+      xform.position[2] += this.theatrum.group.position.z;
+    }
     this.rootGroup.position.set(xform.position[0], xform.position[1], xform.position[2]);
     this.rootGroup.rotation.order = xform.order || "YXZ";
     this.rootGroup.rotation.set(xform.rotation[0], xform.rotation[1], xform.rotation[2]);
     this.rootGroup.updateMatrixWorld(true);
     this.refreshAxialClipPlane();
+    return xform;
+  }
+
+  /** Place recumbent bodies on the room table, or in the centre of an open Spread. */
+  setBodyPose(pose, { frameDesktop = true, recordHistory = true } = {}) {
+    const clean = pose === "supine" || pose === "prone" ? pose : "standing";
+    const prev = this.state.bodyPose;
+    this.state.bodyPose = clean;
+    this.rootGroup.scale.setScalar(1);
+    const xform = this._placeBody(clean, this._roomSpreadActive());
     this._syncContactShadow();
     this.applyDissectionState();
 
@@ -1153,6 +1544,7 @@ export class AnatomyScene {
       this.orbit.goalDistance = xform.cameraDistance;
       this.orbit.goalYaw = xform.cameraYaw;
       this.orbit.goalPitch = xform.cameraPitch;
+      if (this._roomSpreadActive()) this._frameDesktopForDissection("spread", this.state.explodeFactor);
     }
 
     if (recordHistory && prev !== clean) {
@@ -1170,6 +1562,20 @@ export class AnatomyScene {
    * Directly detach/position one organ via a world-space or body-space Matrix4 override
    * on its BatchedMesh instance (zero extra scene objects, survives LOD reloads).
    */
+  scaleGrab(grab,distance) {
+    if (!distance || distance < 0.02) {
+      grab.scaleStart=null;
+      return;
+    }
+    grab.scaleStart ??= {distance,original:grab.handToPart.clone()};
+    const {original,distance:start}=grab.scaleStart;
+    const relative=distance/start;
+    const scale=new this.THREE.Vector3().setFromMatrixScale(original).x;
+    const factor=Math.max(0.2,Math.min(8,scale*relative))/scale;
+    // Scale around the grabbing hand in its own coordinate system.
+    grab.handToPart.makeScale(factor,factor,factor).multiply(original);
+  }
+
   setDetachedOrganMatrix(structureId, matrix, { space = "world" } = {}) {
     this._returnAnims.delete(structureId);
     this.detachedTransforms.set(structureId, {
@@ -1178,6 +1584,7 @@ export class AnatomyScene {
     });
     this._applySingleInstanceMatrix(structureId);
     this.picker.markDirty(this.structuresById.get(structureId)?.system_id || null);
+    this.invalidateSection?.();
     this._syncGuideLines();
     this._syncFocusOverlay();
     this._syncPinPosition();
@@ -1421,8 +1828,8 @@ export class AnatomyScene {
 
   _entryToBodyMatrix(entry) {
     if (entry.space === "world") {
-      this.rootGroup.updateMatrixWorld(true);
-      const invRoot = this._tmpWorldMat.copy(this.rootGroup.matrixWorld).invert();
+      this.pivotGroup.updateMatrixWorld(true);
+      const invRoot = this._tmpWorldMat.copy(this.pivotGroup.matrixWorld).invert();
       return new this.THREE.Matrix4().multiplyMatrices(invRoot, entry.matrix);
     }
     return entry.matrix.clone();
@@ -1440,13 +1847,17 @@ export class AnatomyScene {
       const m = this._entryToBodyMatrix(entry);
       batched.setMatrixAt(instId, m);
     }
+    this._syncSystemRenderMode(s.system_id);
   }
 
-  setDissection(mode, explodeFactor, { frameDesktop = false } = {}) {
+  setDissection(mode, explodeFactor, { frameDesktop = false, fastOnly = false } = {}) {
+    if (this.splitState && (mode !== "assembled" || explodeFactor > 0.01)) {
+      this._finalizeClearSplit();
+    }
     this._dissectionAnim = null;
     this.state.mode = mode;
     this.state.explodeFactor = explodeFactor;
-    this.applyDissectionState();
+    this.applyDissectionState(null, { fastOnly });
     if (frameDesktop) {
       this._frameDesktopForDissection(mode, explodeFactor);
     }
@@ -1457,6 +1868,9 @@ export class AnatomyScene {
    * and gently pull back / return the desktop camera so the full exploded envelope stays framed.
    */
   animateDissection(targetMode, targetFactor, { durationMs = 4000, frameDesktop = true } = {}) {
+    if (this.splitState && (targetMode !== "assembled" || targetFactor > 0.01)) {
+      this._finalizeClearSplit();
+    }
     const isReassembling = targetMode === "assembled" || targetFactor <= 0.001;
     const activeMode = isReassembling
       ? this.state.mode === "assembled"
@@ -1647,15 +2061,24 @@ float avNoise3(vec3 x) {
   _frameDesktopForDissection(mode, factor, { allowZoomIn = false } = {}) {
     if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
     if (mode === "assembled" || factor <= 0.005) {
+      if (mode === "assembled" && this.state.bodyPose !== "standing" && this.getCameraBounds()) {
+        this.setBodyPose(this.state.bodyPose, { frameDesktop: true, recordHistory: false });
+        return;
+      }
       this.orbit.goalTarget.set(0, 0.88, 0);
       this.orbit.goalPitch = 0.08;
-      this.orbit.goalDistance = 2.45;
+      this.orbit.goalDistance = 2.72;
       return;
     }
     if (mode === "spread") {
       this.orbit.goalTarget.set(0, 0.88 + factor * 0.02, 0);
-      this.orbit.goalPitch = 0.08 + factor * 0.04;
-      const desired = 2.45 + factor * 2.85;
+      if (this.state.bodyPose !== "standing" && this._roomSpreadActive()) {
+        this.orbit.goalYaw = 0;
+        this.orbit.goalPitch = 0.85;
+      } else {
+        this.orbit.goalPitch = 0.08 + factor * 0.04;
+      }
+      const desired = 2.72 + factor * 2.85;
       this.orbit.goalDistance = allowZoomIn
         ? Math.min(this.orbit.goalDistance, desired)
         : Math.max(this.orbit.goalDistance, desired);
@@ -1666,7 +2089,7 @@ float avNoise3(vec3 x) {
       // keep camera in the open front bay of the Theatrum looking straight at the burst.
       this.orbit.goalTarget.set(0, 0.88 + factor * 0.42, 0);
       this.orbit.goalPitch = 0.08 + factor * 0.03;
-      const desired = 2.45 + factor * 2.05;
+      const desired = 2.72 + factor * 2.05;
       this.orbit.goalDistance = allowZoomIn
         ? Math.min(this.orbit.goalDistance, desired)
         : Math.max(this.orbit.goalDistance, desired);
@@ -1674,14 +2097,19 @@ float avNoise3(vec3 x) {
   }
 
   setEnvironment(env) {
-    const next = env === "theatrum" ? "theatrum" : "studio";
+    const next = ["lab","theatrum"].includes(env) ? env : "studio";
     this.state.environment = next;
     if (this.state.passthroughActive) return;
 
     const isTheatrum = next === "theatrum";
+    if(next==="lab"&&!this.lab){
+      this.lab=buildLab(this.THREE);
+      document.getElementById("world").object3D.add(this.lab);
+    }
+    if(this.lab)this.lab.visible=next==="lab";
     this.theatrum?.setVisible(isTheatrum);
     if (this.studioGrid) {
-      this.studioGrid.visible = !isTheatrum;
+      this.studioGrid.visible = next==="studio";
     }
     const bgHex = isTheatrum ? 0x120d0a : 0x060910;
     const bgStr = isTheatrum ? "#120d0a" : "#060910";
@@ -1691,9 +2119,13 @@ float avNoise3(vec3 x) {
     }
     if (this.state.bodyPose === "supine" || this.state.bodyPose === "prone") {
       this.setBodyPose(this.state.bodyPose, { frameDesktop: true, recordHistory: false });
+    } else if (this.state.mode === "spread" || this._roomSpread) {
+      this.applyDissectionState();
     } else {
       this._syncContactShadow();
     }
+    this._constrainOrbitGoals();
+    this._applyDesktopCamera();
   }
 
   setTheatrumCenter(x, y, z) {
@@ -1706,6 +2138,7 @@ float avNoise3(vec3 x) {
     if (enabled) {
       if (this.studioGrid) this.studioGrid.visible = false;
       this.theatrum?.setVisible(false);
+      if(this.lab)this.lab.visible=false;
       this.sceneEl.removeAttribute("background");
       if (this.sceneEl.object3D) this.sceneEl.object3D.background = null;
       if (renderer) renderer.setClearColor(0x000000, 0.0);
@@ -1715,16 +2148,166 @@ float avNoise3(vec3 x) {
     }
   }
 
-  _applyClipPlanesToMaterials(enabled) {
-    const planes = enabled ? [this.clipPlane] : [];
-    for (const rec of this.systems.values()) {
-      if (rec.solidMaterial) rec.solidMaterial.clippingPlanes = planes;
+  _applyClipPlanesToMaterials(enabled, { force = false } = {}) {
+    const THREE = this.THREE;
+    const hasSecondary =
+      this.state.clipAxis !== "freehand" &&
+      (this.state.sliceMm > 0 ||
+        (this.state.secondAxis && this.state.secondAxis !== "off") ||
+        Boolean(this.state.box));
+    const planes = !enabled
+      ? []
+      : hasSecondary
+        ? this.sectionPlanes()
+        : this._singleClipArray;
+    const nextMode = !enabled ? "off" : hasSecondary ? "multi" : "single";
+
+    this.clipPlanes = planes;
+    if (this.state.sectionView) {
+      this.invalidateSection?.();
+    }
+
+    // Fast path: persistent plane array already bound to materials -> zero material mutations,
+    // zero shader recompiles, and zero picker cache invalidation while sweeping the clip plane.
+    if (
+      !force &&
+      this._materialsClipMode === nextMode &&
+      this._materialsClipCount === planes.length &&
+      nextMode !== "multi"
+    ) {
+      return;
+    }
+
+    this._materialsClipMode = nextMode;
+    this._materialsClipCount = planes.length;
+    this.picker.markDirty();
+    for (const [systemId, rec] of this.systems.entries()) {
+      const solidSide = enabled
+        ? clipTissueSide(THREE, systemId)
+        : defaultTissueSide(THREE, systemId);
+      if (rec.solidMaterial) {
+        rec.solidMaterial.clippingPlanes = planes;
+        rec.solidMaterial.side = solidSide;
+      }
+      if (rec.fastSolidMaterial) {
+        rec.fastSolidMaterial.clippingPlanes = planes;
+        rec.fastSolidMaterial.side = solidSide;
+      }
       if (rec.ghostMaterial) rec.ghostMaterial.clippingPlanes = planes;
+      if (rec.fastGhostMaterial) rec.fastGhostMaterial.clippingPlanes = planes;
     }
     this.focusOverlayMat.clippingPlanes = planes;
+    if (this.selectedHighlightMat) {
+      this.selectedHighlightMat.clippingPlanes = planes;
+      const selSys = this.structuresById.get(this.state.selectedId)?.system_id;
+      this.selectedHighlightMat.side = enabled
+        ? clipTissueSide(THREE, selSys)
+        : defaultTissueSide(THREE, selSys);
+    }
   }
 
+  /**
+   * Coarse CPU bounding-sphere culling against the active clip plane.
+   * Skips structures completely on the clipped side (`dist < -radius`) so both `fastMesh`
+   * and `BatchedMesh` immediately drop 30-65% of GPU vertex & discard fragment work.
+   */
+  _applyClipSphereCulling({ force = false } = {}) {
+    if (this.splitState) return;
+    const active = this.state.clipAxis !== "off" && this.clipPlanes.length > 0;
+    if (!active) {
+      if (this._clipCulledIds.size === 0) {
+        this._cullPlaneValid = false;
+        this.telemetry.clipCulledCount = 0;
+        return;
+      }
+      this._clipCulledIds.clear();
+      this._cullPlaneValid = false;
+      this.telemetry.clipCulledCount = 0;
+      for (const [systemId, rec] of this.systems.entries()) {
+        const batched = rec.batchedMesh;
+        if (!batched) continue;
+        for (const [instId, structId] of rec.partsByBatchIndex.entries()) {
+          const s = this.structuresById.get(structId);
+          if (s) batched.setVisibleAt(instId, isStructureVisible(s, this.state));
+        }
+        rec.fastIndexDirty = true;
+        this._syncSystemRenderMode(systemId);
+      }
+      return;
+    }
+
+    this.pivotGroup.updateMatrixWorld(true);
+    this._cullTmpMat.copy(this.pivotGroup.matrixWorld).invert();
+    this._cullTmpLocalPlane.copy(this.clipPlane).applyMatrix4(this._cullTmpMat);
+
+    // Debounce minor hand tremor (< 2.5 cm shift and < 2.5 deg rotation) so zero index rebuilds run at rest.
+    if (
+      !force &&
+      this._cullPlaneValid &&
+      Math.abs(this._cullTmpLocalPlane.constant - this._lastCullPlane.constant) < 0.025 &&
+      this._cullTmpLocalPlane.normal.dot(this._lastCullPlane.normal) > 0.999
+    ) {
+      return;
+    }
+    this._lastCullPlane.copy(this._cullTmpLocalPlane);
+    this._cullPlaneValid = true;
+
+    const nx = this._cullTmpLocalPlane.normal.x;
+    const ny = this._cullTmpLocalPlane.normal.y;
+    const nz = this._cullTmpLocalPlane.normal.z;
+    const d = this._cullTmpLocalPlane.constant;
+    const canCullMode =
+      this.state.mode === "assembled" ||
+      this.state.explodeFactor <= 0.001 ||
+      this.state.mode === "spread";
+
+    for (const [systemId, rec] of this.systems.entries()) {
+      const batched = rec.batchedMesh;
+      if (!batched) continue;
+      const sysOff =
+        this.state.mode === "spread" && this.state.explodeFactor > 0.001
+          ? this._liveSpreadOffsets.get(systemId) || [0, 0, 0]
+          : null;
+      let changed = false;
+
+      for (const [instId, structId] of rec.partsByBatchIndex.entries()) {
+        let culled = false;
+        if (canCullMode && !this.detachedTransforms.has(structId)) {
+          const sp = this._structureSpheres.get(structId);
+          if (sp) {
+            const cx = sysOff ? sp.cx + sysOff[0] : sp.cx;
+            const cy = sysOff ? sp.cy + sysOff[1] : sp.cy;
+            const cz = sysOff ? sp.cz + sysOff[2] : sp.cz;
+            culled = nx * cx + ny * cy + nz * cz + d < -sp.r;
+          }
+        }
+        const wasCulled = this._clipCulledIds.has(structId);
+        if (culled !== wasCulled) {
+          if (culled) this._clipCulledIds.add(structId);
+          else this._clipCulledIds.delete(structId);
+          const s = this.structuresById.get(structId);
+          if (s) {
+            batched.setVisibleAt(instId, !culled && isStructureVisible(s, this.state));
+          }
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        rec.fastIndexDirty = true;
+        this._syncSystemRenderMode(systemId);
+      }
+    }
+
+    this.telemetry.clipCulledCount = this._clipCulledIds.size;
+  }
+
+  sectionPlanes() { return sectionPlanes(this); }
+
   setClipping(axis, pos, flip) {
+    if (this.splitState && axis !== "split") {
+      this._finalizeClearSplit({ skipMaterialReset: axis !== "off" });
+    }
     this.state.clipAxis = axis;
     this.state.clipPos = pos;
     this.state.clipFlip = flip;
@@ -1734,28 +2317,31 @@ float avNoise3(vec3 x) {
 
     if (axis === "freehand") {
       this._applyClipPlanesToMaterials(true);
+      this._applyClipSphereCulling({ force: true });
       if (this.clipHelper) this.clipHelper.visible = true;
       return;
     }
 
     const cfg = computeClippingPlane(axis, pos, flip);
-    // Transform local body plane into rootGroup world space using full matrix
-    // so clipping tracks position, uniform scale, and any future table/body rotation.
-    this.rootGroup.updateMatrixWorld(true);
+    // Transform local body plane into pivotGroup world space using full matrix
+    // so clipping tracks position, uniform scale, height normalization, and rotation.
+    this.pivotGroup.updateMatrixWorld(true);
     const localNormal = new this.THREE.Vector3(cfg.normal[0], cfg.normal[1], cfg.normal[2]);
     const localPoint = new this.THREE.Vector3(cfg.center[0], cfg.center[1], cfg.center[2]);
     const localPlane = new this.THREE.Plane().setFromNormalAndCoplanarPoint(localNormal, localPoint);
-    this.clipPlane.copy(localPlane).applyMatrix4(this.rootGroup.matrixWorld);
+    this.clipPlane.copy(localPlane).applyMatrix4(this.pivotGroup.matrixWorld);
 
     this._applyClipPlanesToMaterials(cfg.enabled);
+    this._applyClipSphereCulling({ force: true });
+    if (this.pinnedStructureId !== null) this._syncPinPosition();
 
     if (this.clipHelper) {
       this.clipHelper.visible = cfg.enabled;
       if (cfg.enabled) {
-        const worldPoint = localPoint.clone().applyMatrix4(this.rootGroup.matrixWorld);
+        const worldPoint = localPoint.clone().applyMatrix4(this.pivotGroup.matrixWorld);
         const worldQuat = new this.THREE.Quaternion();
         const worldScale = new this.THREE.Vector3();
-        this.rootGroup.matrixWorld.decompose(new this.THREE.Vector3(), worldQuat, worldScale);
+        this.pivotGroup.matrixWorld.decompose(new this.THREE.Vector3(), worldQuat, worldScale);
         this.clipHelper.position.copy(worldPoint);
         this.clipHelper.scale.setScalar(worldScale.x);
         this.clipHelper.quaternion.copy(worldQuat);
@@ -1783,20 +2369,26 @@ float avNoise3(vec3 x) {
   }
 
   /**
-   * Drive the freehand oblique clipping plane directly from the left Touch Plus controller pose.
+   * Drive the freehand oblique clipping plane directly from the left Touch Plus controller or palm pose.
+   * Zero per-frame material mutations, zero shader recompiles, debounced coarse CPU sphere culling.
    */
   updateFreehandClipPose(worldPos, worldQuat) {
     if (this.state.clipAxis !== "freehand" || this.state.clipFrozen) return;
     const THREE = this.THREE;
     // Plane normal points along controller local +Y (palm-normal / blade slice orientation)
-    const normalVec = new THREE.Vector3(0, 1, 0).applyQuaternion(worldQuat).normalize();
+    const normalVec = this._splitTmpN.set(0, 1, 0).applyQuaternion(worldQuat).normalize();
     const cfg = computeFreehandClippingPlane(
       [worldPos.x, worldPos.y, worldPos.z],
       [normalVec.x, normalVec.y, normalVec.z],
       this.state.clipFlip
     );
     this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], cfg.constant);
-    this._applyClipPlanesToMaterials(true);
+    // Persistent plane reference is already bound; only updates if transitioning from off.
+    if (this._materialsClipMode !== "single") {
+      this._applyClipPlanesToMaterials(true);
+    }
+    this._applyClipSphereCulling({ force: false });
+    if (this.pinnedStructureId !== null) this._syncPinPosition();
 
     if (this.clipHelper) {
       this.clipHelper.visible = true;
@@ -1809,9 +2401,9 @@ float avNoise3(vec3 x) {
   }
 
   /**
-   * Activate Focus Drill-down on `structureId`: isolates its descendant/regional sub-assembly,
-   * frames it comfortably in front of the viewer, switches explosion to `explode_local`,
-   * and returns the owning system IDs so `app.js` can trigger a non-blocking LOD0 upgrade.
+   * Activate Focus Drill-down on `structureId`: hides unrelated structures, saves exact
+   * prior pose/scale/rotation, frames the target organ at a sane inspection size (~0.55 m),
+   * switches explosion to `explode_local`, and returns owning system IDs for LOD0 upgrade.
    */
   enterDrilldown(structureId, { inVr = false, viewerPos = [0, 1.45, 0], forwardDir = [0, 0, -1] } = {}) {
     const ids = collectDrilldownSet(structureId, this.structuresById);
@@ -1827,8 +2419,17 @@ float avNoise3(vec3 x) {
       }
     }
 
+    if (this.state.drilldownRootId === null) {
+      this._preDrilldownPose = {
+        pos: [this.rootGroup.position.x, this.rootGroup.position.y, this.rootGroup.position.z],
+        yaw: this.rootGroup.rotation.y || 0,
+        scale: this.getWorldScale(),
+      };
+    }
+
     this.state.drilldownRootId = structureId;
     this.state.drilldownIds = ids;
+    this.state.drilldownHideOthers = true;
     this.state.isolatedId = null;
     this.state.ghostOthers = false;
     this.state.mode = "drilldown";
@@ -1836,11 +2437,33 @@ float avNoise3(vec3 x) {
       this.state.explodeFactor = 0.25;
     }
 
-    const framing = computeDrilldownFraming(targets, viewerPos, forwardDir, 0.85, 1.05);
+    const framing = computeDrilldownFraming(targets, viewerPos, forwardDir, 0.55, 0.95);
     if (inVr) {
-      this.setWorldPose(framing.rootPos, framing.scale);
+      // Account for inner pivotGroup offset & height normalization scale cleanly
+      const hs = this._heightNormScale;
+      const pv = this._canonicalPivot;
+      const rootScale = framing.scale / hs;
+      const localC = [
+        (framing.centroid[0] - pv.pivotX) * hs,
+        (framing.centroid[1] - pv.pivotY) * hs,
+        (framing.centroid[2] - pv.pivotZ) * hs,
+      ];
+      const flen = Math.hypot(forwardDir[0], forwardDir[1], forwardDir[2]) || 1.0;
+      const anchor = [
+        viewerPos[0] + (forwardDir[0] / flen) * 0.95,
+        viewerPos[1] + (forwardDir[1] / flen) * 0.95 - 0.06,
+        viewerPos[2] + (forwardDir[2] / flen) * 0.95,
+      ];
+      const rootPos = [
+        anchor[0] - localC[0] * rootScale,
+        anchor[1] - localC[1] * rootScale,
+        anchor[2] - localC[2] * rootScale,
+      ];
+      this.setWorldPose(rootPos, rootScale, { yaw: 0, floorClamp: false });
     } else {
-      this.orbit.goalTarget.set(framing.centroid[0], framing.centroid[1], framing.centroid[2]);
+      const worldC = new this.THREE.Vector3(framing.centroid[0], framing.centroid[1], framing.centroid[2])
+        .applyMatrix4(this.pivotGroup.matrixWorld);
+      this.orbit.goalTarget.copy(worldC);
       this.orbit.goalDistance = Math.max(0.35, Math.min(2.0, framing.diag * 1.9 + 0.2));
     }
 
@@ -1854,8 +2477,14 @@ float avNoise3(vec3 x) {
     this.state.drilldownIds = null;
     this.state.mode = "assembled";
     this.state.explodeFactor = 0;
+    const saved = this._preDrilldownPose;
+    this._preDrilldownPose = null;
     if (inVr) {
-      this.setWorldPose([0, 0, -1.55], 1.0);
+      if (saved) {
+        this.setWorldPose(saved.pos, saved.scale, { yaw: saved.yaw, floorClamp: true });
+      } else {
+        this.setWorldPose([0, this.floorYOffset, -1.5], 1.0, { yaw: 0, floorClamp: true });
+      }
     } else {
       this.focusRegion(null);
     }
@@ -1868,10 +2497,12 @@ float avNoise3(vec3 x) {
     this.state.hoveredId = structureId;
     if (prev !== null) this._updateStructureColor(prev);
     if (structureId !== null) this._updateStructureColor(structureId);
+    if (this.state.selectedId !== null) this._syncFocusOverlay();
     this.callbacks.onHover?.(structureId, pointerPos);
   }
 
   selectStructure(structureId, { focusCamera = false } = {}) {
+    if (this.state.examMode) return;
     const prev = this.state.selectedId;
     this.state.selectedId = structureId;
     const prevRec = prev !== null ? this.structuresById.get(prev) : null;
@@ -1939,6 +2570,7 @@ float avNoise3(vec3 x) {
   }
 
   resetVisibility() {
+    if (this.splitState) this._finalizeClearSplit();
     this.state.isolatedId = null;
     this.state.drilldownRootId = null;
     this.state.drilldownIds = null;
@@ -1947,6 +2579,7 @@ float avNoise3(vec3 x) {
     this.state.maxDissectionLayer = 6;
     this.state.peelingMode = false;
     this.state.hiddenIds.clear();
+    this.state.compareIds = null;
     this.state.lockedIds.clear();
     this._returnAnims.clear();
     this.detachedTransforms.clear();
@@ -1964,12 +2597,7 @@ float avNoise3(vec3 x) {
   focusStructure(structureId) {
     const s = this.structuresById.get(structureId);
     if (!s) return;
-    const off = this.getStructureWorldOffset(structureId);
-    this.orbit.goalTarget.set(
-      s.centroid[0] + off[0],
-      s.centroid[1] + off[1],
-      s.centroid[2] + off[2]
-    );
+    this.orbit.goalTarget.set(...s.centroid).applyMatrix4(this.getStructureWorldMatrix(structureId));
     const diag = Math.hypot(
       s.bbox_max[0] - s.bbox_min[0],
       s.bbox_max[1] - s.bbox_min[1],
@@ -1997,10 +2625,10 @@ float avNoise3(vec3 x) {
       this.orbit.goalPitch = 0.08;
       this.orbit.goalDistance =
         this.state.mode === "spread"
-          ? 2.45 + this.state.explodeFactor * 2.85
+          ? 2.72 + this.state.explodeFactor * 2.85
           : this.state.mode === "radial"
-            ? 2.45 + this.state.explodeFactor * 2.05
-            : 2.45;
+            ? 2.72 + this.state.explodeFactor * 2.05
+            : 2.72;
       return;
     }
     const spreadOff = this.getActiveSpreadOffset();
@@ -2018,7 +2646,23 @@ float avNoise3(vec3 x) {
     this.orbit.goalDistance = Math.max(0.45, Math.min(2.4, diag * 1.65));
   }
 
-  applyDissectionState() {
+  _roomSpreadActive() {
+    return this.state.mode === "spread" && this.state.explodeFactor > 0.001 &&
+      !this.state.passthroughActive && ["lab", "theatrum"].includes(this.state.environment);
+  }
+
+  applyDissectionState(onlySystemId = null, { fastOnly = false } = {}) {
+    const roomSpread = this._roomSpreadActive();
+    if (this._roomSpread !== roomSpread || this._spreadEnvironment !== this.state.environment) {
+      const changed = Boolean(this._roomSpread) !== roomSpread;
+      this._roomSpread = roomSpread;
+      this._spreadEnvironment = this.state.environment;
+      this.lab?.setSpread(roomSpread);
+      this.theatrum?.setSpread(roomSpread);
+      if (changed && this.state.bodyPose !== "standing" && !this.state.passthroughActive) {
+        this._placeBody(this.state.bodyPose, roomSpread);
+      }
+    }
     const visibleForSpread = this.systemOrder
       .filter((id) => Boolean(this.state.systemVisible.get(id)))
       .map((id) => ({ id, width: this._systemBaseWidths.get(id) ?? 0.68 }));
@@ -2028,18 +2672,53 @@ float avNoise3(vec3 x) {
       {
         layout: this.state.spreadLayout,
         activeSystemId: this.state.carouselSystemId,
-        gapMeters: 0.24,
+        gapMeters: roomSpread ? 0.16 : 0.24,
+        wrapCarousel: roomSpread,
       }
     );
 
     const radialLiftY = this.state.mode === "radial" ? 0.68 * this.state.explodeFactor : 0;
-    this.rootGroup.updateMatrixWorld(true);
-    const invRoot = this._tmpWorldMat.copy(this.rootGroup.matrixWorld).invert();
+    this._tissueUniforms.explodeFactor.value =
+      this.state.mode === "radial" ? this.state.explodeFactor : 0.0;
+    this._tissueUniforms.radialLiftY.value = radialLiftY;
+    this.pivotGroup.updateMatrixWorld(true);
+    const invRoot = this._tmpWorldMat.copy(this.pivotGroup.matrixWorld).invert();
 
-    for (const rec of this.systems.values()) {
+    let allSkippedCpu = fastOnly;
+    for (const [systemId, rec] of this.systems.entries()) {
+      if (onlySystemId && systemId !== onlySystemId) continue;
       const batched = rec.batchedMesh;
       if (!batched) continue;
       const sysOff = this._liveSpreadOffsets.get(rec.def.id) || [0, 0, 0];
+
+      // During active GPU-shader Radial Explode / Spread animation or VR scrubbing,
+      // skip the 2,799-instance CPU setMatrixAt loop for fastMesh systems (0 ms CPU);
+      // update only the single selected structure (if any) so its highlight & label track smoothly.
+      if (fastOnly && this._canUseFastMesh(systemId)) {
+        const selId = this.state.selectedId;
+        if (selId !== null) {
+          const instId = rec.batchIndexByStructureId.get(selId);
+          if (instId !== undefined && !this.detachedTransforms.has(selId)) {
+            const s = this.structuresById.get(selId);
+            if (s) {
+              const off = computeStructureOffset(
+                s,
+                this.state.mode,
+                this.state.explodeFactor,
+                sysOff,
+                this.state.drilldownIds,
+                this.state.localExplode
+              );
+              this._tempMatrix.makeTranslation(off[0], off[1] + radialLiftY, off[2]);
+              batched.setMatrixAt(instId, this._tempMatrix);
+            }
+          }
+        }
+        this._syncSystemRenderMode(systemId);
+        continue;
+      }
+
+      allSkippedCpu = false;
       for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
         const detached = this.detachedTransforms.get(structId);
         if (detached) {
@@ -2064,8 +2743,15 @@ float avNoise3(vec3 x) {
         this._tempMatrix.makeTranslation(off[0], off[1] + radialLiftY, off[2]);
         batched.setMatrixAt(instanceId, this._tempMatrix);
       }
+      this._syncSystemRenderMode(systemId);
     }
-    this.picker.markDirty();
+    if (!allSkippedCpu) {
+      this.picker.markDirty(onlySystemId);
+      this.invalidateSection?.();
+      if (!this.splitState && (this.state.clipAxis !== "off" || this._clipCulledIds.size > 0)) {
+        this._applyClipSphereCulling({ force: true });
+      }
+    }
     this._syncContactShadow();
     this._syncGuideLines();
     this._syncFocusOverlay();
@@ -2077,16 +2763,396 @@ float avNoise3(vec3 x) {
     this.applyVisibilityAndHighlights();
   }
 
+  _syncPivotAndHeight() {
+    const pv = this._canonicalPivot;
+    const norm = computeHeightNormalizationScale(pv.rawHeight, this.state.heightPreset);
+    this._heightNormScale = norm.scale;
+    this._activeStandingHeightM = norm.heightMeters;
+    this.pivotGroup.scale.setScalar(norm.scale);
+    this.pivotGroup.position.set(
+      -pv.pivotX * norm.scale,
+      -pv.pivotY * norm.scale,
+      -pv.pivotZ * norm.scale
+    );
+    this.rootGroup.updateMatrixWorld(true);
+    this.pivotGroup.updateMatrixWorld(true);
+    this.telemetry.standingHeightM = Number((norm.heightMeters * this.getWorldScale()).toFixed(2));
+  }
+
+  setHeightPreset(preset) {
+    const valid = ["1.65", "1.75", "1.85", "raw"];
+    const next = valid.includes(String(preset)) ? String(preset) : "1.75";
+    this.state.heightPreset = next;
+    this._syncPivotAndHeight();
+    this.refreshAxialClipPlane();
+    if (this.splitState) this._syncSplitHalves();
+    this.picker.markDirty();
+    this._syncContactShadow();
+    this._syncFocusOverlay();
+    this._syncPinPosition();
+    return this._activeStandingHeightM;
+  }
+
+  getBaseStandingHeightMeters() {
+    return this._activeStandingHeightM;
+  }
+
+  getStandingHeightMeters() {
+    return this._activeStandingHeightM * this.getWorldScale();
+  }
+
+  getFloorYOffset() {
+    return this.floorYOffset;
+  }
+
+  setFloorYOffset(yMeters, { reposition = true } = {}) {
+    const clamped = Math.max(-0.5, Math.min(0.5, Number(yMeters) || 0));
+    const delta = clamped - this.floorYOffset;
+    this.floorYOffset = clamped;
+    if (reposition && this.state.bodyPose === "standing" && this.state.drilldownRootId === null) {
+      const p = this.rootGroup.position;
+      const nextY = Math.max(this.floorYOffset, p.y + delta);
+      this.setWorldPose([p.x, nextY, p.z], this.getWorldScale(), { floorClamp: true });
+    }
+    return this.floorYOffset;
+  }
+
+  trimFloorYOffset(deltaMeters) {
+    return this.setFloorYOffset(this.floorYOffset + (Number(deltaMeters) || 0), { reposition: true });
+  }
+
   getWorldScale() {
     return this.rootGroup.scale.x;
   }
 
-  setWorldPose(pos, scale) {
-    this.rootGroup.position.set(pos[0], pos[1], pos[2]);
+  getModelFootLocalY() {
+    return this._modelFootLocalY;
+  }
+
+  setWorldPose(pos, scale, { yaw = undefined, floorClamp = undefined, snapToFloor = false } = {}) {
+    const isImmersive = Boolean(
+      this.state.passthroughActive || this.sceneEl.is("vr-mode") || this.sceneEl.is("ar-mode")
+    );
+    const shouldClamp =
+      floorClamp !== undefined
+        ? Boolean(floorClamp)
+        : isImmersive && this.state.bodyPose === "standing" && this.state.drilldownRootId === null;
+
+    let targetPos = pos;
+    if (shouldClamp) {
+      const res = clampModelPoseToFloor(pos, scale, {
+        minFootLocalY: this._modelFootLocalY,
+        floorYOffset: this.floorYOffset,
+        snapOnRelease: snapToFloor,
+      });
+      targetPos = res.pos;
+    }
+
+    this.rootGroup.position.set(targetPos[0], targetPos[1], targetPos[2]);
     this.rootGroup.scale.setScalar(scale);
+    if (yaw !== undefined && Number.isFinite(yaw)) {
+      this.rootGroup.rotation.order = "YXZ";
+      this.rootGroup.rotation.set(0, yaw, 0);
+    }
     this.rootGroup.updateMatrixWorld(true);
+    this.pivotGroup.updateMatrixWorld(true);
+    this.telemetry.standingHeightM = Number((this._activeStandingHeightM * scale).toFixed(2));
     this.refreshAxialClipPlane();
+    if (!this.splitState && this.state.clipAxis === "freehand") {
+      this._applyClipSphereCulling({ force: false });
+    }
+    if (this.splitState) this._syncSplitHalves();
+    if (!this.detachedTransforms.size) this.picker.markDirty();
+    if (this.detachedTransforms.size) this.applyDissectionState();
     this._syncContactShadow();
+  }
+
+  snapToFloorIfNear({ snapThresholdM = 0.12 } = {}) {
+    if (this.state.bodyPose !== "standing" || this.state.drilldownRootId !== null) return false;
+    const p = this.rootGroup.position;
+    const sc = this.getWorldScale();
+    const res = clampModelPoseToFloor([p.x, p.y, p.z], sc, {
+      minFootLocalY: this._modelFootLocalY,
+      floorYOffset: this.floorYOffset,
+      snapOnRelease: true,
+      snapThresholdM,
+    });
+    if (res.clamped || res.snapped) {
+      this.setWorldPose(res.pos, sc, { floorClamp: true });
+      return true;
+    }
+    return false;
+  }
+
+  placeOnFloorInFrontOfViewer(headPos, headYawRad, { distanceM = 1.5, scale = 1.0 } = {}) {
+    if (this.state.bodyPose !== "standing") {
+      this.state.bodyPose = "standing";
+    }
+    const pose = computeFloorStandingPose(
+      headPos,
+      headYawRad,
+      distanceM,
+      this._modelFootLocalY,
+      scale,
+      this.floorYOffset
+    );
+    this.setWorldPose(pose.pos, pose.scale, { yaw: pose.yaw, floorClamp: true });
+    return pose;
+  }
+
+  isSplitActive() {
+    return Boolean(this.splitState && !this.splitState.closing);
+  }
+
+  _ensureSplitMeshB(systemId) {
+    const THREE = this.THREE;
+    const rec = this.systems.get(systemId);
+    if (!rec?.fastMesh) return;
+    const planeB = this._splitPlanesB;
+    const splitSide = clipTissueSide(THREE, systemId);
+    if (!rec.splitSolidMatB) {
+      rec.splitSolidMatB = createTissueBatchedMaterial(
+        THREE,
+        systemId,
+        rec.def.default_color || "#cccccc",
+        this._tissueUniforms,
+        planeB,
+        { batched: false }
+      );
+      rec.splitSolidMatB.side = splitSide;
+    } else {
+      rec.splitSolidMatB.clippingPlanes = planeB;
+      rec.splitSolidMatB.side = splitSide;
+    }
+    if (!rec.splitGhostMatB) {
+      rec.splitGhostMatB = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(rec.def.default_color || "#7dd3fc"),
+        roughness: 0.42,
+        metalness: 0.04,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        side: THREE.FrontSide,
+        clippingPlanes: planeB,
+      });
+      rec.splitGhostMatB.customProgramCacheKey = () => "av-fast-ghost-v1";
+      rec.splitGhostMatB.onBeforeCompile = rec.fastGhostMaterial.onBeforeCompile;
+    } else {
+      rec.splitGhostMatB.clippingPlanes = planeB;
+    }
+    if (!rec.splitMeshB) {
+      // Zero-copy shared GPU VBO with fastMesh + dedicated lightweight index buffer so
+      // Half B only draws structures on its side of the cut (~55% of tris instead of 100%).
+      const srcFastGeo = rec.fastMesh.geometry;
+      const splitGeoB = new THREE.BufferGeometry();
+      splitGeoB.setAttribute("position", srcFastGeo.getAttribute("position"));
+      splitGeoB.setAttribute("normal", srcFastGeo.getAttribute("normal"));
+      splitGeoB.setAttribute("avTissue", srcFastGeo.getAttribute("avTissue"));
+      splitGeoB.setAttribute("avExplode", srcFastGeo.getAttribute("avExplode"));
+      const srcIdx = rec.batchedMesh.geometry.getIndex();
+      const splitIndexArrayB = new srcIdx.array.constructor(srcIdx.array.length);
+      splitGeoB.setIndex(new THREE.BufferAttribute(splitIndexArrayB, 1));
+      splitGeoB.setDrawRange(0, 0);
+
+      const meshB = new THREE.Mesh(splitGeoB, rec.splitSolidMatB);
+      meshB.name = `splitB-${systemId}`;
+      meshB.userData.systemId = systemId;
+      meshB.userData.isAnatomySplitB = true;
+      meshB.frustumCulled = false;
+      meshB.renderOrder = rec.fastMesh.renderOrder;
+      meshB.visible = false;
+      rec.splitMeshB = meshB;
+      rec.splitIndexArrayB = splitIndexArrayB;
+      this.pivotGroup.add(meshB);
+    }
+  }
+
+  _computeSplitSphereCullSets() {
+    this._splitCulledIdsA.clear();
+    this._splitCulledIdsB.clear();
+    const sp = this.splitState;
+    if (!sp) return;
+    const nx = sp.localNormal.x;
+    const ny = sp.localNormal.y;
+    const nz = sp.localNormal.z;
+    const d = -(nx * sp.localPoint.x + ny * sp.localPoint.y + nz * sp.localPoint.z);
+    for (const [structId, sphere] of this._structureSpheres.entries()) {
+      const dist = nx * sphere.cx + ny * sphere.cy + nz * sphere.cz + d;
+      if (dist < -sphere.r) this._splitCulledIdsA.add(structId);
+      if (dist > sphere.r) this._splitCulledIdsB.add(structId);
+    }
+    this.telemetry.clipCulledCount = Math.min(
+      this._splitCulledIdsA.size,
+      this._splitCulledIdsB.size
+    );
+  }
+
+  _applySplitMaterialsOnce() {
+    const THREE = this.THREE;
+    if (this._materialsClipMode === "split") return;
+    this._materialsClipMode = "split";
+    this._materialsClipCount = 1;
+    this.clipPlanes = this._splitPlanesA;
+    for (const [systemId, rec] of this.systems.entries()) {
+      const splitSide = clipTissueSide(THREE, systemId);
+      if (rec.fastSolidMaterial) {
+        rec.fastSolidMaterial.clippingPlanes = this._splitPlanesA;
+        rec.fastSolidMaterial.side = splitSide;
+      }
+      if (rec.solidMaterial) {
+        rec.solidMaterial.clippingPlanes = this._splitPlanesA;
+        rec.solidMaterial.side = splitSide;
+      }
+      if (rec.fastGhostMaterial) rec.fastGhostMaterial.clippingPlanes = this._splitPlanesA;
+      if (rec.ghostMaterial) rec.ghostMaterial.clippingPlanes = this._splitPlanesA;
+      if (rec.splitSolidMatB) {
+        rec.splitSolidMatB.clippingPlanes = this._splitPlanesB;
+        rec.splitSolidMatB.side = splitSide;
+      }
+      if (rec.splitGhostMatB) rec.splitGhostMatB.clippingPlanes = this._splitPlanesB;
+    }
+    this.focusOverlayMat.clippingPlanes = this._splitPlanesA;
+    if (this.selectedHighlightMat) {
+      this.selectedHighlightMat.clippingPlanes = this._splitPlanesA;
+    }
+    if (this.selectedHighlightMatB) {
+      this.selectedHighlightMatB.clippingPlanes = this._splitPlanesB;
+    }
+  }
+
+  setSplitCut(worldNormal, worldPoint, { gapMeters = 0.44, durationMs = 420 } = {}) {
+    const THREE = this.THREE;
+    if (this.state.mode !== "assembled" || this.state.explodeFactor > 0.01) {
+      this.setDissection("assembled", 0);
+    }
+    if (this._clipCulledIds.size > 0) {
+      this._clipCulledIds.clear();
+      this._cullPlaneValid = false;
+    }
+    this.pivotGroup.updateMatrixWorld(true);
+    const invRoot = this._tmpWorldMat.copy(this.pivotGroup.matrixWorld).invert();
+    const worldPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      new THREE.Vector3(worldNormal[0], worldNormal[1], worldNormal[2]).normalize(),
+      new THREE.Vector3(worldPoint[0], worldPoint[1], worldPoint[2])
+    );
+    const localPlane = worldPlane.clone().applyMatrix4(invRoot);
+    const localNormal = localPlane.normal.clone().normalize();
+    const localPoint = new THREE.Vector3(worldPoint[0], worldPoint[1], worldPoint[2]).applyMatrix4(
+      invRoot
+    );
+
+    this.state.clipAxis = "split";
+    this.state.clipFrozen = false;
+    if (this.clipHelper) this.clipHelper.visible = false;
+    this._lastPickedSplitHalf = null;
+
+    this.splitState = {
+      localNormal,
+      localPoint,
+      targetGap: gapMeters,
+      startGap: 0,
+      currentGap: 0,
+      startMs: performance.now(),
+      durationMs,
+      closing: false,
+      planeA: this._splitPlaneA,
+      planeB: this._splitPlaneB,
+    };
+
+    for (const systemId of this.systems.keys()) {
+      this._ensureSplitMeshB(systemId);
+    }
+    this._computeSplitSphereCullSets();
+    this._materialsClipMode = "off"; // Force one-time material bind to split planes
+    this._applySplitMaterialsOnce();
+    this._syncSplitHalves();
+    this.applyVisibilityAndHighlights();
+    this._syncContactShadow();
+  }
+
+  clearSplitCut({ animate = true, durationMs = 320 } = {}) {
+    if (!this.splitState) return false;
+    if (animate && this.splitState.currentGap > 0.01) {
+      this.splitState.closing = true;
+      this.splitState.startGap = this.splitState.currentGap;
+      this.splitState.targetGap = 0;
+      this.splitState.startMs = performance.now();
+      this.splitState.durationMs = durationMs;
+      return true;
+    }
+    this._finalizeClearSplit();
+    return true;
+  }
+
+  _finalizeClearSplit({ skipMaterialReset = false } = {}) {
+    this.splitState = null;
+    this._splitCulledIdsA.clear();
+    this._splitCulledIdsB.clear();
+    this._lastPickedSplitHalf = null;
+    this.telemetry.clipCulledCount = 0;
+    if (this.selectedHighlightMeshB) {
+      this.pivotGroup.remove(this.selectedHighlightMeshB);
+      this.selectedHighlightMeshB = null;
+    }
+    for (const rec of this.systems.values()) {
+      if (rec.splitMeshB) {
+        rec.splitMeshB.visible = false;
+        rec.splitMeshB.position.set(0, 0, 0);
+      }
+      if (rec.fastMesh) {
+        rec.fastMesh.position.set(0, 0, 0);
+      }
+    }
+    if (this.state.clipAxis === "split") {
+      this.state.clipAxis = "off";
+    }
+    if (!skipMaterialReset) {
+      this._applyClipPlanesToMaterials(false, { force: true });
+    }
+    this.applyVisibilityAndHighlights();
+    this._syncContactShadow();
+  }
+
+  _syncSplitHalves() {
+    const sp = this.splitState;
+    if (!sp) return;
+    this.pivotGroup.updateMatrixWorld(true);
+
+    const halfGap = sp.currentGap * 0.5;
+    const shift = this._splitTmpShift.copy(sp.localNormal).multiplyScalar(halfGap);
+
+    // Half A: mutate persistent plane in place (zero per-frame material mutations!)
+    this._splitTmpP.copy(sp.localPoint).add(shift);
+    this._splitTmpLocalPlane.setFromNormalAndCoplanarPoint(sp.localNormal, this._splitTmpP);
+    this._splitPlaneA.copy(this._splitTmpLocalPlane).applyMatrix4(this.pivotGroup.matrixWorld);
+
+    // Half B: mutate persistent plane in place
+    this._splitTmpN.copy(sp.localNormal).negate();
+    this._splitTmpP.copy(sp.localPoint).sub(shift);
+    this._splitTmpLocalPlane.setFromNormalAndCoplanarPoint(this._splitTmpN, this._splitTmpP);
+    this._splitPlaneB.copy(this._splitTmpLocalPlane).applyMatrix4(this.pivotGroup.matrixWorld);
+
+    this._applySplitMaterialsOnce();
+
+    const ghostActive = this.state.ghostOthers && this.state.selectedId !== null;
+    const visMode = this.state.visualMode;
+
+    for (const [systemId, rec] of this.systems.entries()) {
+      const useGhost =
+        ghostActive ||
+        visMode === "xray" ||
+        (visMode === "ghost_skeleton" && systemId !== "skeletal");
+      if (rec.fastMesh && rec.fastMesh.visible) {
+        rec.fastMesh.position.set(shift.x, shift.y, shift.z);
+      }
+      if (rec.splitMeshB) {
+        rec.splitMeshB.material = useGhost ? rec.splitGhostMatB : rec.splitSolidMatB;
+        rec.splitMeshB.position.set(-shift.x, -shift.y, -shift.z);
+        rec.splitMeshB.visible = Boolean(rec.fastMesh?.visible);
+      }
+    }
+
+    this._syncFocusOverlay();
   }
 
   /**
@@ -2102,12 +3168,26 @@ float avNoise3(vec3 x) {
     if (batched && instanceId !== undefined) {
       batched.updateMatrixWorld(true);
       batched.getMatrixAt(instanceId, this._tmpInstMat);
+      if (this.splitState && !this.detachedTransforms.has(structureId)) {
+        const sp = this.splitState;
+        const useHalfB =
+          structureId === this.state.selectedId && this._lastPickedSplitHalf
+            ? this._lastPickedSplitHalf === "B"
+            : (s.centroid[0] - sp.localPoint.x) * sp.localNormal.x +
+                (s.centroid[1] - sp.localPoint.y) * sp.localNormal.y +
+                (s.centroid[2] - sp.localPoint.z) * sp.localNormal.z <
+              0;
+        const sign = useHalfB ? -0.5 : 0.5;
+        this._tmpInstMat.elements[12] += sp.localNormal.x * sp.currentGap * sign;
+        this._tmpInstMat.elements[13] += sp.localNormal.y * sp.currentGap * sign;
+        this._tmpInstMat.elements[14] += sp.localNormal.z * sp.currentGap * sign;
+      }
       return outMatrix.multiplyMatrices(batched.matrixWorld, this._tmpInstMat);
     }
     const off = this.getStructureWorldOffset(structureId);
-    this.rootGroup.updateMatrixWorld(true);
+    this.pivotGroup.updateMatrixWorld(true);
     this._tmpInstMat.makeTranslation(off[0], off[1], off[2]);
-    return outMatrix.multiplyMatrices(this.rootGroup.matrixWorld, this._tmpInstMat);
+    return outMatrix.multiplyMatrices(this.pivotGroup.matrixWorld, this._tmpInstMat);
   }
 
   getStructureWorldOffset(structureId) {
@@ -2136,8 +3216,68 @@ float avNoise3(vec3 x) {
   }
 
   pickWithRay(raycaster, { maxDistance = Infinity } = {}) {
-    const clipPlane = this.state.clipAxis !== "off" ? this.clipPlane : null;
-    const res = this.picker.pick(raycaster.ray, this.rootGroup, this.systems, {
+    if (this.splitState) {
+      const sp = this.splitState;
+      this.pivotGroup.updateMatrixWorld(true);
+      const halfGap = sp.currentGap * 0.5;
+      const shiftLocal = this._splitTmpShift.copy(sp.localNormal).multiplyScalar(halfGap);
+      // World-space translation vector corresponding to local shift (+shiftLocal in pivotGroup)
+      const p0 = this._splitTmpP.set(0, 0, 0).applyMatrix4(this.pivotGroup.matrixWorld);
+      const p1 = this._splitTmpN.copy(shiftLocal).applyMatrix4(this.pivotGroup.matrixWorld);
+      const wx = p1.x - p0.x;
+      const wy = p1.y - p0.y;
+      const wz = p1.z - p0.z;
+
+      // Unshifted world clip planes for picker (picker holds unshifted body-space geometry)
+      this._splitTmpLocalPlane.setFromNormalAndCoplanarPoint(sp.localNormal, sp.localPoint);
+      this._splitClipA.copy(this._splitTmpLocalPlane).applyMatrix4(this.pivotGroup.matrixWorld);
+      this._splitClipB.copy(this._splitClipA).negate();
+
+      // Test Half A (shifted by +w -> test ray shifted by -w against unshifted body)
+      this._splitRayA.origin.set(
+        raycaster.ray.origin.x - wx,
+        raycaster.ray.origin.y - wy,
+        raycaster.ray.origin.z - wz
+      );
+      this._splitRayA.direction.copy(raycaster.ray.direction);
+      const hitA = this.picker.pick(this._splitRayA, this.pivotGroup, this.systems, {
+        clipPlane: [this._splitClipA],
+        maxDistance,
+      });
+      if (hitA) {
+        hitA.point.x += wx;
+        hitA.point.y += wy;
+        hitA.point.z += wz;
+        hitA.splitHalf = "A";
+      }
+
+      // Test Half B (shifted by -w -> test ray shifted by +w against unshifted body)
+      const maxDistB = hitA ? Math.min(maxDistance, hitA.distance) : maxDistance;
+      this._splitRayB.origin.set(
+        raycaster.ray.origin.x + wx,
+        raycaster.ray.origin.y + wy,
+        raycaster.ray.origin.z + wz
+      );
+      this._splitRayB.direction.copy(raycaster.ray.direction);
+      const hitB = this.picker.pick(this._splitRayB, this.pivotGroup, this.systems, {
+        clipPlane: [this._splitClipB],
+        maxDistance: maxDistB,
+      });
+      if (hitB) {
+        hitB.point.x -= wx;
+        hitB.point.y -= wy;
+        hitB.point.z -= wz;
+        hitB.splitHalf = "B";
+      }
+
+      this.telemetry.pickMsP95 = this.picker.pickMsP95;
+      const best = hitB && (!hitA || hitB.distance < hitA.distance) ? hitB : hitA;
+      if (best) this._lastPickedSplitHalf = best.splitHalf;
+      return best || null;
+    }
+
+    const clipPlane = this.clipPlanes.length ? this.clipPlanes : null;
+    const res = this.picker.pick(raycaster.ray, this.pivotGroup, this.systems, {
       clipPlane,
       maxDistance,
     });
@@ -2152,7 +3292,7 @@ float avNoise3(vec3 x) {
   pickWithRayReference(raycaster, { maxDistance = Infinity } = {}) {
     const targets = [];
     for (const rec of this.systems.values()) {
-      if (rec.batchedMesh && rec.batchedMesh.visible) {
+      if (rec.batchedMesh && (rec.systemShown ?? rec.batchedMesh.visible)) {
         targets.push(rec.batchedMesh);
       }
     }
@@ -2161,7 +3301,7 @@ float avNoise3(vec3 x) {
     const clipActive = this.state.clipAxis !== "off";
     for (const hit of hits) {
       if (hit.distance > maxDistance) break;
-      if (clipActive && this.clipPlane.distanceToPoint(hit.point) < 0) continue;
+      if (clipActive && this.clipPlanes.some(p => p.distanceToPoint(hit.point) < 0)) continue;
       const sysId = hit.object?.userData?.systemId;
       const rec = this.systems.get(sysId);
       if (!rec || hit.batchId === undefined) continue;
@@ -2173,36 +3313,169 @@ float avNoise3(vec3 x) {
     return null;
   }
 
-  applyVisibilityAndHighlights() {
+  _systemHasDetachedParts(systemId) {
+    for (const structId of this.detachedTransforms.keys()) {
+      if (this.structuresById.get(structId)?.system_id === systemId) return true;
+    }
+    for (const structId of this._returnAnims.keys()) {
+      if (this.structuresById.get(structId)?.system_id === systemId) return true;
+    }
+    return false;
+  }
+
+  _canUseFastMesh(systemId) {
+    const rec = this.systems.get(systemId);
+    if (!rec?.fastMesh || !rec.batchedMesh) return false;
+    // Fast single-draw path works for Assembled, Spread (uniform per-system shift),
+    // AND Radial Explode (GPU vertex attribute `avExplode * uAvExplodeFactor`) at 80-90 FPS!
+    const supportsFast =
+      this.state.mode === "assembled" ||
+      this.state.explodeFactor <= 0.0005 ||
+      this.state.mode === "spread" ||
+      this.state.mode === "radial";
+    if (!supportsFast) return false;
+    if (this._systemHasDetachedParts(systemId)) return false;
+    // Desktop hover changes rapidly on pointermove: let the single hovered system use batchedMesh
+    // without rebuilding index buffers; VR never sets hoveredId so all 7 systems stay on fastMesh.
+    if (
+      this.state.hoveredId !== null &&
+      this.structuresById.get(this.state.hoveredId)?.system_id === systemId
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  _rebuildFastMeshIndex(rec, skipId = null) {
+    const batched = rec.batchedMesh;
+    const fastMesh = rec.fastMesh;
+    const fastIdx = rec.fastIndexArray;
+    if (!batched || !fastMesh || !fastIdx) return;
+    const srcIdx = batched.geometry.getIndex()?.array;
+    if (!srcIdx) return;
+
+    const isSplit = Boolean(this.splitState);
+    const splitIdxB = isSplit ? rec.splitIndexArrayB : null;
+    let writeOff = 0;
+    let writeOffB = 0;
+
+    for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
+      if (structId === skipId) continue;
+      if (!batched.getVisibleAt(instanceId)) continue;
+      const r = rec.partIndexRanges.get(structId);
+      if (!r || r.indexCount <= 0) continue;
+      const slice = srcIdx.subarray(r.indexStart, r.indexStart + r.indexCount);
+      if (isSplit) {
+        if (!this._splitCulledIdsA.has(structId)) {
+          fastIdx.set(slice, writeOff);
+          writeOff += r.indexCount;
+        }
+        if (splitIdxB && !this._splitCulledIdsB.has(structId)) {
+          splitIdxB.set(slice, writeOffB);
+          writeOffB += r.indexCount;
+        }
+      } else {
+        fastIdx.set(slice, writeOff);
+        writeOff += r.indexCount;
+      }
+    }
+
+    const idxAttr = fastMesh.geometry.getIndex();
+    fastMesh.geometry.setDrawRange(0, writeOff);
+    idxAttr.needsUpdate = true;
+
+    if (isSplit && rec.splitMeshB && splitIdxB) {
+      const idxAttrB = rec.splitMeshB.geometry.getIndex();
+      rec.splitMeshB.geometry.setDrawRange(0, writeOffB);
+      idxAttrB.needsUpdate = true;
+    }
+
+    rec.fastIndexDirty = false;
+    rec.fastSkipId = skipId;
+  }
+
+  _syncSystemRenderMode(systemId) {
+    const rec = this.systems.get(systemId);
+    if (!rec?.batchedMesh) return;
+    const sysShown = Boolean(rec.systemShown);
     const ghostActive = this.state.ghostOthers && this.state.selectedId !== null;
     const visMode = this.state.visualMode;
+    const useGhost =
+      ghostActive ||
+      visMode === "xray" ||
+      (visMode === "ghost_skeleton" && systemId !== "skeletal");
 
+    rec.batchedMesh.material = useGhost ? rec.ghostMaterial : rec.solidMaterial;
+
+    if (!sysShown) {
+      rec.batchedMesh.visible = false;
+      if (rec.fastMesh) rec.fastMesh.visible = false;
+      if (rec.splitMeshB) rec.splitMeshB.visible = false;
+      return;
+    }
+
+    if (this._canUseFastMesh(systemId)) {
+      const selInSys =
+        !ghostActive &&
+        this.state.selectedId !== null &&
+        this.structuresById.get(this.state.selectedId)?.system_id === systemId
+          ? this.state.selectedId
+          : null;
+      if (rec.fastIndexDirty || rec.fastSkipId !== selInSys) {
+        this._rebuildFastMeshIndex(rec, selInSys);
+      }
+      rec.fastMesh.material = useGhost ? rec.fastGhostMaterial : rec.fastSolidMaterial;
+      if (this.splitState) {
+        const halfGap = this.splitState.currentGap * 0.5;
+        const ln = this.splitState.localNormal;
+        rec.fastMesh.position.set(ln.x * halfGap, ln.y * halfGap, ln.z * halfGap);
+        if (rec.splitMeshB) {
+          rec.splitMeshB.material = useGhost ? rec.splitGhostMatB : rec.splitSolidMatB;
+          rec.splitMeshB.position.set(-ln.x * halfGap, -ln.y * halfGap, -ln.z * halfGap);
+          rec.splitMeshB.visible = true;
+        }
+      } else if (this.state.mode === "spread" && this.state.explodeFactor > 0.0005) {
+        const sysOff = this._liveSpreadOffsets.get(systemId) || [0, 0, 0];
+        rec.fastMesh.position.set(sysOff[0], sysOff[1], sysOff[2]);
+        if (rec.splitMeshB) rec.splitMeshB.visible = false;
+      } else {
+        rec.fastMesh.position.set(0, 0, 0);
+        if (rec.splitMeshB) rec.splitMeshB.visible = false;
+      }
+      rec.fastMesh.visible = true;
+      rec.batchedMesh.visible = false;
+    } else {
+      if (rec.fastMesh) rec.fastMesh.visible = false;
+      if (rec.splitMeshB) rec.splitMeshB.visible = false;
+      rec.batchedMesh.visible = true;
+    }
+  }
+
+  applyVisibilityAndHighlights(onlySystemId = null) {
     for (const [systemId, rec] of this.systems.entries()) {
+      if (onlySystemId && systemId !== onlySystemId) continue;
       const batched = rec.batchedMesh;
       if (!batched) continue;
 
       const sysShown =
         this.state.isolatedId !== null ||
         (this.state.drilldownIds !== null && this.state.drilldownIds.size > 0) ||
-        Boolean(this.state.systemVisible.get(systemId));
-      batched.visible = sysShown;
-
-      const useGhost =
-        ghostActive ||
-        visMode === "xray" ||
-        (visMode === "ghost_skeleton" && systemId !== "skeletal");
-      batched.material = useGhost ? rec.ghostMaterial : rec.solidMaterial;
+        Boolean(this.state.compareIds) || Boolean(this.state.systemVisible.get(systemId));
+      rec.systemShown = sysShown;
 
       for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
         const s = this.structuresById.get(structId);
         if (!s) continue;
-        const vis = isStructureVisible(s, this.state);
+        const vis = isStructureVisible(s, this.state) && !this._clipCulledIds.has(structId);
         batched.setVisibleAt(instanceId, vis);
         this._setInstanceColor(batched, instanceId, structId);
       }
+      rec.fastIndexDirty = true;
+      this._syncSystemRenderMode(systemId);
     }
 
-    this.picker.markDirty();
+    this.picker.markDirty(onlySystemId);
+    this.invalidateSection?.();
     this._syncContactShadow();
     this._syncFocusOverlay();
     this._syncPinPosition();
@@ -2216,6 +3489,7 @@ float avNoise3(vec3 x) {
     const instanceId = rec.batchIndexByStructureId.get(structId);
     if (instanceId === undefined) return;
     this._setInstanceColor(rec.batchedMesh, instanceId, structId);
+    this._syncSystemRenderMode(s.system_id);
   }
 
   _setInstanceColor(batched, instanceId, structId) {
@@ -2231,24 +3505,113 @@ float avNoise3(vec3 x) {
 
   _syncFocusOverlay() {
     if (this.focusOverlayMesh) {
-      this.rootGroup.remove(this.focusOverlayMesh);
+      this.pivotGroup.remove(this.focusOverlayMesh);
       this.focusOverlayMesh = null;
     }
-    if (!this.state.ghostOthers || this.state.selectedId === null) {
+    if (this.selectedHighlightMesh) {
+      this.pivotGroup.remove(this.selectedHighlightMesh);
+      this.selectedHighlightMesh = null;
+    }
+    if (this.selectedHighlightMeshB) {
+      this.pivotGroup.remove(this.selectedHighlightMeshB);
+      this.selectedHighlightMeshB = null;
+    }
+    if (this.state.selectedId === null) {
       return;
     }
     const s = this.structuresById.get(this.state.selectedId);
     if (!s) return;
     const rec = this.systems.get(s.system_id);
     const geo = rec?.partGeometries.get(s.id);
-    if (!geo) return;
+    const instId = rec?.batchIndexByStructureId.get(s.id);
+    if (!geo || !rec?.batchedMesh || instId === undefined) return;
+    if (!(rec.systemShown ?? rec.batchedMesh.visible) || !rec.batchedMesh.getVisibleAt(instId)) {
+      return;
+    }
 
-    const off = this.getStructureWorldOffset(s.id);
-    const mesh = new this.THREE.Mesh(geo, this.focusOverlayMat);
-    mesh.position.set(off[0], off[1], off[2]);
-    mesh.renderOrder = 2;
-    this.focusOverlayMesh = mesh;
-    this.rootGroup.add(mesh);
+    if (this.state.ghostOthers) {
+      const mesh = new this.THREE.Mesh(geo, this.focusOverlayMat);
+      mesh.matrixAutoUpdate = false;
+      rec.batchedMesh.getMatrixAt(instId, mesh.matrix);
+      if (this.splitState) {
+        const sp = this.splitState;
+        const h = sp.currentGap * 0.5;
+        mesh.matrix.elements[12] += sp.localNormal.x * h;
+        mesh.matrix.elements[13] += sp.localNormal.y * h;
+        mesh.matrix.elements[14] += sp.localNormal.z * h;
+      }
+      mesh.renderOrder = 2;
+      this.focusOverlayMesh = mesh;
+      this.pivotGroup.add(mesh);
+      return;
+    }
+
+    // When the owning system renders via fastMesh (skipping selectedId), draw the single
+    // selected structure in 1 draw call using the tissue cyan-Fresnel highlight material.
+    if (rec.fastMesh?.visible) {
+      if (!this.selectedHighlightMat) {
+        this.selectedHighlightMat = createTissueBatchedMaterial(
+          this.THREE,
+          s.system_id,
+          rec.def.default_color || "#cccccc",
+          this._tissueUniforms,
+          this.clipPlanes,
+          { batched: false, forceSelected: true }
+        );
+      } else {
+        this.selectedHighlightMat.userData.systemColor?.set(rec.def.default_color || "#cccccc");
+        this.selectedHighlightMat.clippingPlanes = this.clipPlanes;
+        this.selectedHighlightMat.side =
+          this.clipPlanes.length > 0
+            ? clipTissueSide(this.THREE, s.system_id)
+            : defaultTissueSide(this.THREE, s.system_id);
+      }
+      const mesh = new this.THREE.Mesh(geo, this.selectedHighlightMat);
+      mesh.matrixAutoUpdate = false;
+      rec.batchedMesh.getMatrixAt(instId, mesh.matrix);
+      if (this.splitState) {
+        const sp = this.splitState;
+        const h = sp.currentGap * 0.5;
+        mesh.matrix.elements[12] += sp.localNormal.x * h;
+        mesh.matrix.elements[13] += sp.localNormal.y * h;
+        mesh.matrix.elements[14] += sp.localNormal.z * h;
+      }
+      mesh.renderOrder = rec.fastMesh.renderOrder;
+      this.selectedHighlightMesh = mesh;
+      this.pivotGroup.add(mesh);
+
+      // In Split-Body mode, also highlight the structure in Half B (handles bisected organs cleanly!)
+      if (this.splitState) {
+        const sp = this.splitState;
+        const planesB = this._splitPlanesB;
+        const splitSide = clipTissueSide(this.THREE, s.system_id);
+        if (!this.selectedHighlightMatB) {
+          this.selectedHighlightMatB = createTissueBatchedMaterial(
+            this.THREE,
+            s.system_id,
+            rec.def.default_color || "#cccccc",
+            this._tissueUniforms,
+            planesB,
+            { batched: false, forceSelected: true }
+          );
+          this.selectedHighlightMatB.side = splitSide;
+        } else {
+          this.selectedHighlightMatB.userData.systemColor?.set(rec.def.default_color || "#cccccc");
+          this.selectedHighlightMatB.clippingPlanes = planesB;
+          this.selectedHighlightMatB.side = splitSide;
+        }
+        const meshB = new this.THREE.Mesh(geo, this.selectedHighlightMatB);
+        meshB.matrixAutoUpdate = false;
+        rec.batchedMesh.getMatrixAt(instId, meshB.matrix);
+        const h = sp.currentGap * 0.5;
+        meshB.matrix.elements[12] -= sp.localNormal.x * h;
+        meshB.matrix.elements[13] -= sp.localNormal.y * h;
+        meshB.matrix.elements[14] -= sp.localNormal.z * h;
+        meshB.renderOrder = rec.fastMesh.renderOrder;
+        this.selectedHighlightMeshB = meshB;
+        this.pivotGroup.add(meshB);
+      }
+    }
   }
 
   _pickAtClientPos(clientX, clientY) {
@@ -2262,6 +3625,7 @@ float avNoise3(vec3 x) {
 
     this.raycaster.setFromCamera(this.pointerNdc, camera);
     const hit = this.pickWithRay(this.raycaster);
+    this.lastHit = hit;
     return hit ? hit.structureId : null;
   }
 }

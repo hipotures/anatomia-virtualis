@@ -433,3 +433,48 @@ a-scene {
   justify-content: space-between;
   gap: 8px;
 }
+
+.av-ui [hidden], .av-quizzing #global-search, .av-quizzing .av-tools,
+.av-quizzing #panel-body > section:has(#btn-quiz-find),
+#inspector-panel:has(#quiz-hud[hidden]):has(#btn-reset-empty) { display:none !important; }
+#global-search, .av-toolbar {
+  position:fixed; left:50%; transform:translateX(-50%); top:12px;
+  width:min(440px, calc(100vw - 676px)); padding:6px; box-sizing:border-box; z-index:4;
+}
+#global-search label {position:absolute;clip-path:inset(100%);}
+.av-toolbar {top:auto;bottom:15px;display:flex;align-items:center;justify-content:center;gap:3px;flex-wrap:wrap;width:max-content;max-width:calc(100vw - 676px)}
+.av-toolbar .tm-btn {font-size:11px;padding:4px 7px}
+#view-cube {width:44px;height:44px;cursor:pointer}
+.av-tools {font-size:12px;}
+.av-tools summary {border-top:1px solid var(--tm-border,#324155);padding:10px 0 5px;text-transform:uppercase;letter-spacing:.1em;cursor:pointer;}
+.av-tools[open] summary {color:#59daca;margin-bottom:8px}
+.av-tools label {display:flex;gap:6px;align-items:center;justify-content:space-between}
+.av-tools input[type=number] {width:84px}
+.av-tools .tm-select {max-width:100%;min-width:0}
+#slice-map {width:100%;background:#03080d;}
+.av-tools textarea.tm-input {height:70px;resize:vertical;}
+.av-spread-tag {
+  position: fixed;
+  transform: translate(-50%, -100%);
+  box-sizing: border-box;
+  background: #0b0f17;
+  color: #eef2f5;
+  border-bottom: 2px solid;
+  font: 11px/1.2 var(--tm-font-mono, monospace);
+  text-align: center;
+  overflow-wrap: anywhere;
+  padding: 4px;
+  pointer-events: none;
+}
+.av-btn-row {flex-wrap:wrap}
+.av-section .tm-segmented__option {min-width:0;padding-inline:5px;font-size:12px}
+@media (max-width:960px) {
+  #global-search {top:5px;width:calc(100vw - 24px)}
+  .av-panel--left,.av-panel--right {top:66px;max-height:calc(100vh - 150px);width:min(310px,44vw)}
+  .av-toolbar {max-width:98vw;bottom:4px;}
+}
+#inspector-body .av-section button {white-space:normal;height:auto;overflow-wrap:anywhere}
+#inspector-body .av-section {font-size:13px;line-height:1.45}
+.av-quizzing #panel-body > section:has(#systems-list),.av-quizzing #panel-body > section:has(#clip-slider) {display:none}
+.av-tools input[type=file] {max-width:100%}
+.av-tools output {overflow-wrap:anywhere}

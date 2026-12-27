@@ -40,7 +40,7 @@ export const XR_HAND_BONES = Object.freeze([
 ]);
 
 export const PINCH_ENGAGE_M = 0.022; // 22 mm engage threshold
-export const PINCH_RELEASE_M = 0.036; // 36 mm release threshold (hysteresis)
+export const PINCH_RELEASE_M = 0.035; // 35 mm release threshold (hysteresis)
 
 export const FIST_ENGAGE_M = 0.095;
 export const FIST_RELEASE_M = 0.118;
@@ -251,4 +251,124 @@ export function computeTwoHandPinchPose(
   ];
 
   return { scale: nextScale, pos };
+}
+
+/**
+ * Compute 1-hand pinch body grab translation + horizontal yaw rotation with strict
+ * `y >= 0` physical floor clamp (allowing upward lift above the floor).
+ */
+export function computeOneHandBodyGrabPose(
+  startHandPos,
+  curHandPos,
+  startHandYaw,
+  curHandYaw,
+  startRootPos,
+  startRootYaw,
+  { minFootLocalY = 0, floorYOffset = 0, scale = 1.0, yawGain = 1.15 } = {}
+) {
+  const dx = curHandPos[0] - startHandPos[0];
+  const dy = curHandPos[1] - startHandPos[1];
+  const dz = curHandPos[2] - startHandPos[2];
+  let dYaw = (curHandYaw || 0) - (startHandYaw || 0);
+  while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+  while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+  const floorY = (Number(floorYOffset) || 0) - (Number(minFootLocalY) || 0) * Math.max(0.1, Number(scale) || 1.0);
+  const rawY = startRootPos[1] + dy;
+  return {
+    pos: [startRootPos[0] + dx, Math.max(floorY, rawY), startRootPos[2] + dz],
+    yaw: (startRootYaw || 0) + dYaw * yawGain,
+    clampedToFloor: rawY < floorY,
+  };
+}
+
+/**
+ * Compute pinch indicator ring geometry state between thumb-tip and index-finger-tip
+ * so the user always sees crisp visual feedback in both VR and MR passthrough.
+ */
+export function computePinchRingState(thumbTip, indexTip, pinchActive = false) {
+  if (!thumbTip || !indexTip) {
+    return { visible: false, pos: [0, 0, 0], progress: 0, radius: 0.022 };
+  }
+  const dx = thumbTip[0] - indexTip[0];
+  const dy = thumbTip[1] - indexTip[1];
+  const dz = thumbTip[2] - indexTip[2];
+  const dist = Math.hypot(dx, dy, dz);
+  const showDist = 0.068;
+  const visible = pinchActive || dist <= showDist;
+  const progress = pinchActive
+    ? 1.0
+    : Math.max(0, Math.min(1, 1 - (dist - PINCH_ENGAGE_M) / (showDist - PINCH_ENGAGE_M)));
+  const radius = pinchActive ? 0.0085 : 0.022 - progress * 0.012;
+  return {
+    visible,
+    pos: [
+      0.5 * (thumbTip[0] + indexTip[0]),
+      0.5 * (thumbTip[1] + indexTip[1]),
+      0.5 * (thumbTip[2] + indexTip[2]),
+    ],
+    distance: dist,
+    progress,
+    radius,
+  };
+}
+
+/**
+ * Compute center, orthonormal axes `[xAxis, yAxis, zAxis]`, and dimensions `[width, thickness, length]`
+ * for a lightweight palm hull depth-occluder spanning wrist -> MCP knuckles (index..pinky).
+ */
+export function computePalmHullTransform(wrist, indexMcp, middleMcp, ringMcp, pinkyMcp) {
+  if (!wrist || !indexMcp || !pinkyMcp) return null;
+  const midMcp = middleMcp || [
+    0.5 * (indexMcp[0] + pinkyMcp[0]),
+    0.5 * (indexMcp[1] + pinkyMcp[1]),
+    0.5 * (indexMcp[2] + pinkyMcp[2]),
+  ];
+  const center = [
+    0.5 * (wrist[0] + midMcp[0]),
+    0.5 * (wrist[1] + midMcp[1]),
+    0.5 * (wrist[2] + midMcp[2]),
+  ];
+  // Z axis: wrist -> middle MCP (palm length)
+  let zx = midMcp[0] - wrist[0];
+  let zy = midMcp[1] - wrist[1];
+  let zz = midMcp[2] - wrist[2];
+  const zLen = Math.hypot(zx, zy, zz);
+  if (zLen < 0.02) return null;
+  zx /= zLen;
+  zy /= zLen;
+  zz /= zLen;
+
+  // X axis: pinky MCP -> index MCP (palm width), orthogonalized against Z
+  let xx = indexMcp[0] - pinkyMcp[0];
+  let xy = indexMcp[1] - pinkyMcp[1];
+  let xz = indexMcp[2] - pinkyMcp[2];
+  const rawWidth = Math.hypot(xx, xy, xz);
+  if (rawWidth < 0.02) return null;
+  const dotXZ = xx * zx + xy * zy + xz * zz;
+  xx -= dotXZ * zx;
+  xy -= dotXZ * zy;
+  xz -= dotXZ * zz;
+  const xLen = Math.hypot(xx, xy, xz);
+  if (xLen < 1e-4) return null;
+  xx /= xLen;
+  xy /= xLen;
+  xz /= xLen;
+
+  // Y axis: Z x X (palm thickness normal)
+  const yx = zy * xz - zz * xy;
+  const yy = zz * xx - zx * xz;
+  const yz = zx * xy - zy * xx;
+
+  // Slight padding (1.18x width, 1.12x length, 2.8 cm thickness) fills inter-metacarpal gaps cleanly
+  const width = Math.max(0.065, Math.min(0.13, rawWidth * 1.24));
+  const length = Math.max(0.065, Math.min(0.14, zLen * 1.15));
+  const thickness = 0.028;
+
+  return {
+    center,
+    xAxis: [xx, xy, xz],
+    yAxis: [yx, yy, yz],
+    zAxis: [zx, zy, zz],
+    scale: [width, thickness, length],
+  };
 }

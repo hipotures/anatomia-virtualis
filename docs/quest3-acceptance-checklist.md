@@ -27,14 +27,25 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 - [ ] **Shortcuts:** Verify `A` (recenter panels), `B` (toggle/reset explode), `X` (visual mode cycle), and `Y` (UI visibility cycle `Panels → Beams → Clean`).
 - [ ] **Collision-free radial explosion:** Confirm thoracic organs, ribs, sternum, and spine separate cleanly without passing awkwardly through each other.
 
-## 4. P1 — Mixed Reality Passthrough, Clipping Plane & Drill-down (M4)
+## 4. P1 — Mixed Reality Passthrough, Depth Occlusion, Central Pivot, Hand Tracking & Clipping (M4)
 
-- [ ] **VR ↔ MR switch:** Switch between `immersive-vr` (dark studio) and `immersive-ar` (color passthrough). Confirm transparent clear color, hidden studio floor/backdrop, accurate `1:1` life-scale grounding in the room, and legible spatial panels against room lighting.
-- [ ] **Freehand clipping plane:** Enable `Clip Plane` and sweep the left Touch Plus controller through the skull and thorax at oblique angles. Confirm clean real-time cross-sections with zero z-fighting and working freeze/unfreeze toggle.
-- [ ] **Focus Drill-down:** Select the skull or heart and activate `Drill-down`. Confirm smooth isolation/ghosting, comfortable front-of-viewer framing, `LOD0` detail swap, and local sub-structure explosion.
+- [ ] **`XR CAPABILITIES` diagnostic readout:** Enter `immersive-ar` passthrough and inspect the `XR CAPABILITIES` box on the right `info` panel. Verify live status for `Hands` (`ACTIVE` when controllers are put down), `Depth Occl` (`GPU` or `CPU`), `Room Mesh` (`N meshes`), `Ref Space` (`local-floor`), and `H: 1.75m`.
+- [ ] **Real-world furniture & controller-hand depth occlusion:** Place the model or exploded parts behind a real object (e.g., piano/desk 2 m away) and hold your real hands (bare or holding Touch Plus controllers) in front of the anatomy. Confirm real furniture and hands visibly occlude farther virtual anatomy with `Occl:Depth` (and test `Room Wire` 3 s preview + `Occl:RoomMesh` / `Occl:HandsOnly` / `Occl:Off` cycling while verifying smooth ~72 Hz frame pacing).
+- [ ] **Central-axis rotation & non-scaling organ click:** Spin the body `180°` with Right Stick X in MR and VR. Confirm it rotates cleanly around its central vertical axis (head → spine → pelvis → between feet, NOT around one leg). Click 5 organs (abdomen, thorax, femur, skull, heart) and confirm model scale & position NEVER jump; test `Drill-down` → `Exit Drill` restores exact prior pose.
+- [ ] **Standing height (`1.75 m`) & MR floor touch calibration:** Verify default `1.75 m` height (and test `1.65 m` / `1.85 m` / `Raw` toggle), tap **`Touch Floor`** → touch controller to physical floor + pull Trigger, test **`Floor -2cm` / `+2cm`**, **`Place Floor`**, and downward grab clamp (`y >= floorYOffset` with `12 cm` snap).
+- [ ] **WebXR hand tracking gestures:** Set down Touch Plus controllers and confirm `Hands: ACTIVE` + visible hand rays & pinch rings; test 1-hand pinch panel click/slider drag, quick tap select, hold-and-drag body move/rotate (floor-clamped), 2-hand index pinch scale, and 2-hand middle pinch `Explode`.
+- [ ] **Freehand clipping plane & Split-Body frame pacing:** Sweep `Freehand` clip plane with left controller/hand and trigger Right-Trigger sword-swipe `Split-Body`. Confirm smooth `72–90 Hz` frame pacing (no drop to `20 FPS`), dark matte interior cut backfaces without z-fighting, and working `Freeze` / `Flip` / `Rejoin`.
 
 ## 5. P2 — Pin Quizzes & Remote Instructor SSE (M5)
 
 - [ ] **Identify the Pin:** Start a 5-question quiz on the skeletal or muscular system. Confirm the 3D pin is clearly visible (even on deep structures via automatic ghosting/layer reveal) and answers select cleanly with Trigger.
 - [ ] **Find the Structure:** Run a 5-question locate-in-3D quiz. Confirm accurate laser picking on small bones/vessels and helpful progressive hints.
 - [ ] **Remote Desktop → Quest 3 SSE:** Connect a desktop browser to the same session code, highlight a structure, adjust explosion, and push a quiz pin. Confirm near-instant sync in the headset without frame hitches.
+
+## Experimental study tools
+
+- [ ] Check seated reach, manual table placement and tracking recovery in passthrough.
+- [ ] Check two-hand scaling, release, redo and pin alignment after rotation.
+- [ ] Inspect section contours in both eyes and verify freehand clipping.
+- [ ] Check study hints, exam isolation and scene restoration after leaving XR.
+- [ ] Measure frame pacing and memory during optional Ultra and Macro loading.

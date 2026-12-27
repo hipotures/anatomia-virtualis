@@ -20,25 +20,28 @@ fn polish_lexicon() -> &'static PolishLexicon {
     LEX.get_or_init(|| {
         let mut by_ta2 = HashMap::new();
         let mut by_en_folded = HashMap::new();
-        let mut rdr = csv::ReaderBuilder::new()
-            .has_headers(true)
-            .from_reader(EMBEDDED_TA2_PL_CSV.as_bytes());
-        for rec in rdr.records().flatten() {
-            let code = rec.get(0).unwrap_or("").trim();
-            let en = rec.get(1).unwrap_or("").trim();
-            let pl = rec.get(2).unwrap_or("").trim();
-            if pl.is_empty() {
-                continue;
-            }
-            if !code.is_empty() {
-                by_ta2
-                    .entry(code.to_string())
-                    .or_insert_with(|| pl.to_string());
-            }
-            if !en.is_empty() {
-                by_en_folded
-                    .entry(fold_search_text(en))
-                    .or_insert_with(|| pl.to_string());
+        // Project translations supplement the existing Wikidata glossary.
+        for source in [EMBEDDED_TA2_PL_CSV, include_str!("../data/study_pl.csv")] {
+            let mut rdr = csv::ReaderBuilder::new()
+                .has_headers(true)
+                .from_reader(source.as_bytes());
+            for rec in rdr.records().flatten() {
+                let code = rec.get(0).unwrap_or("").trim();
+                let en = rec.get(1).unwrap_or("").trim();
+                let pl = rec.get(2).unwrap_or("").trim();
+                if pl.is_empty() {
+                    continue;
+                }
+                if !code.is_empty() {
+                    by_ta2
+                        .entry(code.to_string())
+                        .or_insert_with(|| pl.to_string());
+                }
+                if !en.is_empty() {
+                    by_en_folded
+                        .entry(fold_search_text(en))
+                        .or_insert_with(|| pl.to_string());
+                }
             }
         }
         PolishLexicon {

@@ -13,6 +13,8 @@ export class TheatrumAnatomicum {
     this.group = new THREE.Group();
     this.group.name = "theatrum-anatomicum";
     this.group.visible = false;
+    this.furniture = new THREE.Group();
+    this.furniture.name = "theatrum-furniture";
     this._built = false;
     this._textures = [];
     this._geometries = [];
@@ -423,13 +425,13 @@ export class TheatrumAnatomicum {
     // 8. Real 1:1 human-scale anatomical furniture (dissection table, lectern, chairs, stool)
     this._buildHumanScaleFurniture(matWoodDark, matWoodTrim, matTableStone, matBrass);
 
-    // 9. Warm museum gallery accent light (only active while Theatrum is visible)
-    const warmBounce = new THREE.PointLight(0xffcb88, 0.9, 16, 1.4);
-    warmBounce.position.set(0, 5.4, 0);
-    this.group.add(warmBounce);
-
-    // 10. Consolidate all static geometry sharing a material into single merged meshes (~92 -> ~15 DC).
-    this._consolidateStaticGeometry();
+    // Keep furniture separate so Spread can clear the pit without rebuilding the hall.
+    //    Warm gallery bounce lighting is baked directly into merged vertex colors so toggling Theatrum
+    //    never changes active scene light count or forces PBR shader recompilation on Quest 3.
+    this._consolidateStaticGeometry(this.group);
+    this._consolidateStaticGeometry(this.furniture);
+    this.group.add(this.furniture);
+    this._roomColors = this._materials.filter(mat => mat.color).map(mat => [mat, mat.color.clone()]);
   }
 
   /**
@@ -437,10 +439,10 @@ export class TheatrumAnatomicum {
    * an identical Three.js Material instance into one indexed BufferGeometry per material.
    * Preserves exact world transforms, normals, UVs, and winding order while collapsing ~92 DC to ~15 DC.
    */
-  _consolidateStaticGeometry() {
+  _consolidateStaticGeometry(root) {
     const THREE = this.THREE;
-    this.group.updateMatrixWorld(true);
-    const invRoot = this.group.matrixWorld.clone().invert();
+    root.updateMatrixWorld(true);
+    const invRoot = root.matrixWorld.clone().invert();
     const relMat = new THREE.Matrix4();
     const instMat = new THREE.Matrix4();
     const combinedMat = new THREE.Matrix4();
@@ -457,8 +459,8 @@ export class TheatrumAnatomicum {
       list.push({ geo, matrix: matrix.clone() });
     };
 
-    this.group.traverse((obj) => {
-      if (obj === this.group) return;
+    root.traverse((obj) => {
+      if (obj === root) return;
       if (obj.isInstancedMesh) {
         if (obj.count <= 24 && !Array.isArray(obj.material)) {
           relMat.multiplyMatrices(invRoot, obj.matrixWorld);
@@ -485,9 +487,19 @@ export class TheatrumAnatomicum {
       if (entries.length < 2) continue;
       const merged = this._mergeGeometryList(entries);
       if (!merged) continue;
-      const mesh = new THREE.Mesh(this._trackGeo(merged), mat);
+      // Bake warm gallery light and floor falloff into merged vertex colors.
+      const pos=merged.attributes.position;
+      const light=new Float32Array(pos.count*3);
+      for(let i=0;i<pos.count;i++){
+        const gain=.64+.34*Math.min(1,Math.max(0,pos.getY(i)/2))+.12*Math.cos(pos.getX(i)*2);
+        light.set([gain,gain*.94,gain*.85],3*i);
+      }
+      merged.setAttribute("color",new THREE.BufferAttribute(light,3));
+      const lit=this._trackMat(mat.clone());
+      lit.vertexColors=true;
+      const mesh = new THREE.Mesh(this._trackGeo(merged), lit);
       mesh.name = `theatrum-merged-${mat.uuid.slice(0, 6)}`;
-      this.group.add(mesh);
+      root.add(mesh);
       removableSet.add(mat);
     }
 
@@ -662,7 +674,7 @@ export class TheatrumAnatomicum {
     tray.position.set(-0.04, 0.858, 0.54);
     table.add(tray);
 
-    this.group.add(table);
+    this.furniture.add(table);
 
     // B. Professor's Lectern ("katedra wykładowcy", 1.12 m chest height, left of pit)
     const lectern = new THREE.Group();
@@ -708,7 +720,7 @@ export class TheatrumAnatomicum {
     bookPages.rotation.x = 0.24;
     lectern.add(bookPages);
 
-    this.group.add(lectern);
+    this.furniture.add(lectern);
 
     // C. Four Classical Academic Oak Chairs (seat 0.46 m, backrest 0.92 m) via InstancedMesh
     const chairPlacements = [
@@ -760,7 +772,7 @@ export class TheatrumAnatomicum {
     seatsInst.instanceMatrix.needsUpdate = true;
     backsInst.instanceMatrix.needsUpdate = true;
     cLegsInst.instanceMatrix.needsUpdate = true;
-    this.group.add(seatsInst, backsInst, cLegsInst);
+    this.furniture.add(seatsInst, backsInst, cLegsInst);
 
     // D. Tall wooden medical stool ("taboret", 0.62 m) next to the dissection table
     const stool = new THREE.Group();
@@ -787,7 +799,16 @@ export class TheatrumAnatomicum {
     stoolRing.position.y = 0.2;
     stool.add(stoolRing);
 
-    this.group.add(stool);
+    this.furniture.add(stool);
+  }
+
+  setSpread(active) {
+    if (!this._built || this.furniture.visible === !active) return;
+    this.furniture.visible = !active;
+    for (const [material, original] of this._roomColors) {
+      material.color.copy(original);
+      if (active) material.color.multiplyScalar(material.isMeshBasicMaterial ? 0.1 : 0.42);
+    }
   }
 
   setVisible(visible) {

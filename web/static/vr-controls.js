@@ -7,10 +7,12 @@
 // - Both Triggers (open space) continuous 2-hand radial explosion sculpting
 // - A (recenter panels), B (toggle/reset explode), X (visual mode cycle), Y (UI visibility cycle)
 
+import { clampPointToBounds } from "./camera-bounds.js";
 import {
   computeElevatorDelta,
   computeLocomotionDelta,
-  computeSnapTurn,
+  computeOrbitYawDelta,
+  computeSwipeCutPlane,
   computeTwoHandExplode,
   computeTwoHandScale,
   cycleUiVisibility,
@@ -51,12 +53,19 @@ export class VrControllerManager {
     this.twoGripScale = null; // { startDist, startScale, pivotWorld, startRootPos }
     this.twoTrigExplode = null; // { startDist, startFactor }
     this.pendingPick = null; // { hand, structureId, startDir }
+    this.swipeCut = null; // { hand, startPoint, startDir, curPoint, curDir, active }
+    this._rightChordUsed = false;
+    this._leftChordUsed = false;
+    this._pendingMrFloorPlace = false;
+    this._calibratingFloor = false;
     this.activeHand = "right";
     this.locomotionEnabled = true;
 
     this.raycaster = new THREE.Raycaster();
     this._tmpOrigin = new THREE.Vector3();
     this._tmpDir = new THREE.Vector3();
+    this._tmpRayLocalOrigin = new THREE.Vector3();
+    this._tmpRayLocalDir = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
     this._tmpHandMat = new THREE.Matrix4();
     this._tmpInvHandMat = new THREE.Matrix4();
@@ -64,10 +73,17 @@ export class VrControllerManager {
     this._tmpHeadPos = new THREE.Vector3();
     this._tmpHeadBefore = new THREE.Vector3();
     this._tmpHeadAfter = new THREE.Vector3();
+    this._tmpBodyCenter = new THREE.Vector3();
+    this._tmpUpVec = new THREE.Vector3(0, 1, 0);
+    this._tmpOrbitQuat = new THREE.Quaternion();
     this._tmpHeadEuler = new THREE.Euler(0, 0, 0, "YXZ");
     this._tmpHandL = new THREE.Vector3();
     this._tmpHandR = new THREE.Vector3();
     this._tmpMid = new THREE.Vector3();
+    this._tmpCutVecA = new THREE.Vector3();
+    this._tmpCutVecB = new THREE.Vector3();
+    this._tmpCutVecC = new THREE.Vector3();
+    this._tmpCutMat = new THREE.Matrix4();
     this._lastHoverHit = { left: null, right: null };
     this._rayCache = {
       left: { lastTime: 0, frameCount: 0, lastOrigin: new THREE.Vector3(), lastDir: new THREE.Vector3(0, 0, -1), pickerVersion: -1, anatHit: null },
@@ -120,6 +136,44 @@ export class VrControllerManager {
       left: makeBeam(0xfbbf24),
       right: makeBeam(0x38bdf8),
     };
+
+    // Right-Trigger sword-cut preview line + translucent cut-plane ribbon
+    this._cutLinePositions = new Float32Array(6);
+    const cutLineGeo = new THREE.BufferGeometry();
+    cutLineGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(this._cutLinePositions, 3).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.cutLine = new THREE.Line(
+      cutLineGeo,
+      new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.96,
+        depthTest: false,
+        depthWrite: false,
+      })
+    );
+    this.cutLine.frustumCulled = false;
+    this.cutLine.renderOrder = 108;
+    this.cutLine.visible = false;
+    this.sceneEl.object3D.add(this.cutLine);
+
+    this.cutRibbon = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 0.44),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthTest: false,
+        depthWrite: false,
+      })
+    );
+    this.cutRibbon.frustumCulled = false;
+    this.cutRibbon.renderOrder = 107;
+    this.cutRibbon.visible = false;
+    this.sceneEl.object3D.add(this.cutRibbon);
 
     // Compact head-locked toast sprite for Touch Plus button confirmations
     this.toastCanvas = document.createElement("canvas");
@@ -191,20 +245,64 @@ export class VrControllerManager {
 
       if (hand === "right") {
         el.addEventListener("abuttondown", () => {
+          if (this.rightTrigger) {
+            this._rightChordUsed = true;
+            this.pendingPick = null;
+            this._cancelSwipeCut();
+            const on = this.actions.onToggleLabels?.();
+            if (on !== undefined) {
+              this.showToast(on ? "3D Labels: ON (R-Trig+A)" : "3D Labels: OFF (R-Trig+A)");
+            }
+            return;
+          }
           this.recenterPanels();
           this.showToast("Panels recentered (A)");
         });
         el.addEventListener("bbuttondown", () => {
-          this.actions.onToggleExplode?.();
-          const pct = Math.round(this.anatomyScene.state.explodeFactor * 100);
-          this.showToast(`Explode: ${pct}% (B)`);
+          if (this.rightTrigger) {
+            this._rightChordUsed = true;
+            this.pendingPick = null;
+            this._cancelSwipeCut();
+            if (this.anatomyScene.isSplitActive?.() || this.anatomyScene.state.clipAxis !== "off") {
+              this.actions.onCloseCut?.();
+              this.showToast("Body rejoined (R-Trig+B)");
+            } else {
+              const label = this.actions.onUndo?.();
+              this.showToast(label ? `Undo: ${label}` : "Nothing to undo");
+            }
+            return;
+          }
+          const nextLabel = this.actions.onToggleExplode?.();
+          this.showToast(nextLabel ? `Mode: ${nextLabel} (B)` : "Mode cycled (B)");
         });
       } else {
         el.addEventListener("xbuttondown", () => {
+          if (this.leftTrigger) {
+            this._leftChordUsed = true;
+            this.pendingPick = null;
+            if (this.anatomyScene.isSplitActive?.() || this.anatomyScene.state.clipAxis !== "off") {
+              this.actions.onCloseCut?.();
+              this.showToast("Cut closed (L-Trig+X)");
+            } else {
+              this.actions.onToggleFreehandClip?.();
+            }
+            return;
+          }
           const mode = this.actions.onCycleVisualMode?.();
           this.showToast(`Visual: ${mode} (X)`);
         });
         el.addEventListener("ybuttondown", () => {
+          if (this.leftTrigger) {
+            this._leftChordUsed = true;
+            this.pendingPick = null;
+            if (this.anatomyScene.state.clipAxis === "freehand") {
+              this.actions.onToggleFreezeClip?.();
+            } else {
+              const label = this.actions.onUndo?.();
+              this.showToast(label ? `Undo: ${label}` : "Nothing to undo");
+            }
+            return;
+          }
           this.uiVisibility = cycleUiVisibility(this.uiVisibility);
           this._applyUiVisibility();
           this.showToast(`UI: ${this.uiVisibility.toUpperCase()} (Y)`);
@@ -212,26 +310,67 @@ export class VrControllerManager {
       }
     };
 
+    for (const [el,hand] of [[this.lcEl,"left"],[this.rcEl,"right"]]) {
+      if (!el) continue;
+      this._suppressBuiltinLine(el);
+      el.addEventListener("controllerconnected", () => this._suppressBuiltinLine(el));
+      el.addEventListener("controllermodelready", () => this._suppressBuiltinLine(el));
+      el.addEventListener("controllerdisconnected", () => {
+        this._suppressBuiltinLine(el);
+        this.pendingPick=null;
+        this._cancelSwipeCut();
+        this.twoTrigExplode=null;
+        this._onGripUp(hand);
+        if (hand==="left") { this.leftTrigger=false; this._leftChordUsed=false; }
+        else { this.rightTrigger=false; this._rightChordUsed=false; }
+        if (this.draggingPanel?.hand===hand) {this.draggingPanel.panel.isGrabbed=false; this.draggingPanel=null;}
+        if (this.draggingSlider?.hand===hand) this.draggingSlider=null;
+      });
+    }
     bindHand(this.lcEl, "left");
     bindHand(this.rcEl, "right");
+  }
+
+  _suppressBuiltinLine(el) {
+    if (!el) return;
+    try {
+      const rc = el.components?.raycaster?.data;
+      if (!rc || rc.showLine !== false) {
+        el.setAttribute("raycaster", "showLine", false);
+      }
+      if (!rc || rc.enabled !== false) {
+        el.setAttribute("raycaster", "enabled", false);
+      }
+      if (el.hasAttribute?.("line")) {
+        el.removeAttribute("line");
+      }
+      const lineObj = el.getObject3D?.("line");
+      if (lineObj) lineObj.visible = false;
+    } catch (_) {}
   }
 
   onEnterVr() {
     this.inVr = true;
     this.uiVisibility = "panels";
+    this._suppressBuiltinLine(this.lcEl);
+    this._suppressBuiltinLine(this.rcEl);
 
     // Reset rig and camera group to identity: WebXR local-floor supplies real eye height directly.
     this.rigEl.object3D.position.set(0, 0, 0);
     this.rigEl.object3D.rotation.set(0, 0, 0);
     this.camEl.object3D.position.set(0, 0, 0);
     this.camEl.object3D.quaternion.identity();
-    this.anatomyScene.setWorldPose([0, 0, -1.55], 1.0);
-    this.anatomyScene.setTheatrumCenter(0, 0, -1.55);
+    const isMr = Boolean(this.anatomyScene.state.passthroughActive);
+    const floorY = this.anatomyScene.getFloorYOffset?.() || 0;
+    this.anatomyScene.setWorldPose([0, floorY, -1.5], 1.0, { yaw: 0, floorClamp: true });
+    this.anatomyScene.setTheatrumCenter(0, 0, -1.5);
+    this._pendingMrFloorPlace = isMr;
+    this._calibratingFloor = false;
 
     this._applyUiVisibility();
     // Recenter panels after first XR camera pose settles
-    setTimeout(() => this.recenterPanels(), 120);
-    this.showToast("VR Ready · 1:1 Scale");
+    setTimeout(() => this.recenterPanels(), 140);
+    this.showToast(isMr ? "MR Ready · Standing on Floor" : "VR Ready · 1:1 Scale");
   }
 
   onExitVr() {
@@ -243,6 +382,10 @@ export class VrControllerManager {
     this.twoGripScale = null;
     this.twoTrigExplode = null;
     this.pendingPick = null;
+    this._cancelSwipeCut();
+    this._rightChordUsed = false;
+    this._leftChordUsed = false;
+    this._calibratingFloor = false;
     this._rayCache.left.anatHit = null;
     this._rayCache.right.anatHit = null;
     this.leftStick.x = 0;
@@ -269,9 +412,28 @@ export class VrControllerManager {
     this.toastSprite.visible = false;
 
     // Restore desktop origin pose & desktop orbit camera
-    this.anatomyScene.setWorldPose([0, 0, 0], 1.0);
+    this.anatomyScene.setWorldPose([0, 0, 0], 1.0, { yaw: 0, floorClamp: false });
     this.anatomyScene.setTheatrumCenter(0, 0, 0);
     this.anatomyScene._applyDesktopCamera();
+  }
+
+  placeBodyOnFloor({ distanceM = 1.5, scale = 1.0 } = {}) {
+    if (!this.inVr) return null;
+    const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
+    this.rigEl.object3D.updateMatrixWorld(true);
+    camObj.getWorldPosition(this._tmpHeadPos);
+    camObj.getWorldQuaternion(this._tmpQuat);
+    this._tmpHeadEuler.setFromQuaternion(this._tmpQuat, "YXZ");
+    const pose = this.anatomyScene.placeOnFloorInFrontOfViewer(
+      [this._tmpHeadPos.x, this._tmpHeadPos.y, this._tmpHeadPos.z],
+      this._tmpHeadEuler.y,
+      { distanceM, scale }
+    );
+    if (!this.anatomyScene.state.passthroughActive) {
+      this.anatomyScene.setTheatrumCenter(pose.pos[0], 0, pose.pos[2]);
+    }
+    this.panelRig?.markDirty("info");
+    return pose;
   }
 
   _applyUiVisibility() {
@@ -298,12 +460,62 @@ export class VrControllerManager {
     this.panelRig.recenter(this._tmpHeadPos, this._tmpHeadEuler.y);
   }
 
+  /**
+   * Extract the controller's world-space pointing ray aligned to WebXR `targetRaySpace`.
+   * Prefers the live WebXR `targetRaySpace` pose (exact Quest 3 Touch Plus ergonomic aim
+   * from frame 0, even offline before async glTF model load), falling back to A-Frame
+   * `laser-controls`' `raycaster.data.{origin, direction}` transformed by `el.object3D.matrixWorld`.
+   */
   _getHandRay(hand, outOrigin, outDir) {
     const el = hand === "left" ? this.lcEl : this.rcEl;
     if (!el?.object3D) return false;
-    el.object3D.getWorldPosition(outOrigin);
-    el.object3D.getWorldQuaternion(this._tmpQuat);
-    outDir.set(0, 0, -1).applyQuaternion(this._tmpQuat).normalize();
+
+    const renderer = this.sceneEl.renderer;
+    const session = renderer?.xr?.getSession?.();
+    const frame = this.sceneEl.frame || renderer?.xr?.getFrame?.();
+    const tc = el.components?.["tracked-controls"];
+    const refSpace = tc?.system?.referenceSpace || renderer?.xr?.getReferenceSpace?.();
+
+    if (session && frame && refSpace) {
+      let inputSource = tc?.controller && !tc.controller.hand ? tc.controller : null;
+      if (!inputSource && session.inputSources) {
+        for (const src of session.inputSources) {
+          if (!src.hand && src.handedness === hand && src.targetRaySpace) {
+            inputSource = src;
+            break;
+          }
+        }
+      }
+      if (!inputSource || !inputSource.targetRaySpace) {
+        return false;
+      }
+      const pose = frame.getPose(inputSource.targetRaySpace, refSpace);
+      if (pose) {
+        const p = pose.transform.position;
+        const o = pose.transform.orientation;
+        this.rigEl.object3D.updateMatrixWorld(true);
+        outOrigin.set(p.x, p.y, p.z).applyMatrix4(this.rigEl.object3D.matrixWorld);
+        this._tmpQuat.set(o.x, o.y, o.z, o.w);
+        outDir.set(0, 0, -1).applyQuaternion(this._tmpQuat);
+        outDir.transformDirection(this.rigEl.object3D.matrixWorld).normalize();
+        return true;
+      }
+    }
+
+    el.object3D.updateWorldMatrix(true, false);
+    const rc = el.components?.raycaster?.data;
+    if (rc?.origin) {
+      this._tmpRayLocalOrigin.set(rc.origin.x, rc.origin.y, rc.origin.z);
+    } else {
+      this._tmpRayLocalOrigin.set(0, 0, 0);
+    }
+    if (rc?.direction) {
+      this._tmpRayLocalDir.set(rc.direction.x, rc.direction.y, rc.direction.z);
+    } else {
+      this._tmpRayLocalDir.set(0, 0, -1);
+    }
+    outOrigin.copy(this._tmpRayLocalOrigin).applyMatrix4(el.object3D.matrixWorld);
+    outDir.copy(this._tmpRayLocalDir).transformDirection(el.object3D.matrixWorld).normalize();
     return true;
   }
 
@@ -359,20 +571,22 @@ export class VrControllerManager {
     let anatHit = null;
     if (allowCache) {
       const cache = this._rayCache[hand];
-      const movedPos = cache.lastOrigin.distanceToSquared(this._tmpOrigin) > 1e-6;
-      const movedAng = cache.lastDir.dot(this._tmpDir) < 0.99996; // ~0.5 deg
+      const movedPos = cache.lastOrigin.distanceToSquared(this._tmpOrigin) > 6.25e-6; // ~2.5 mm tremor deadzone
+      const movedAng = cache.lastDir.dot(this._tmpDir) < 0.99985; // ~1.0 deg tremor deadzone
       const moved = movedPos || movedAng;
-      if (moved) {
+      if (moved && !this._anatRayBudgetUsed) {
         this.activeHand = hand;
       }
       const isPrimary = hand === this.activeHand;
       const versionChanged = cache.pickerVersion !== this.anatomyScene.picker.version;
-      cache.frameCount += 1;
+      const elapsed = nowMs - cache.lastTime;
+      const minInterval = isPrimary ? (moved ? 40 : 120) : 140;
+      // Strict 1-hand-per-frame CPU anatomy raycast budget to prevent stereo frame drops on Quest 3.
       const shouldRefresh =
-        versionChanged ||
-        (isPrimary ? moved || cache.frameCount % 2 === 0 : nowMs - cache.lastTime >= 66);
+        !this._anatRayBudgetUsed && (versionChanged || elapsed >= minInterval);
 
       if (shouldRefresh) {
+        this._anatRayBudgetUsed = true;
         this.raycaster.set(this._tmpOrigin, this._tmpDir);
         anatHit = this.anatomyScene.pickWithRay(this.raycaster, { maxDistance: maxAnatDist });
         cache.lastTime = nowMs;
@@ -397,15 +611,72 @@ export class VrControllerManager {
     return null;
   }
 
+  _cancelSwipeCut() {
+    this.swipeCut = null;
+    if (this.cutLine) this.cutLine.visible = false;
+    if (this.cutRibbon) this.cutRibbon.visible = false;
+  }
+
+  _projectRayToBodyPlane(origin, dir, outPoint) {
+    this.anatomyScene.rootGroup.updateMatrixWorld(true);
+    this._tmpBodyCenter.set(0, 0.86, 0).applyMatrix4(this.anatomyScene.rootGroup.matrixWorld);
+    const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
+    camObj.getWorldPosition(this._tmpHeadPos);
+    const viewN = this._tmpCutVecA.copy(this._tmpHeadPos).sub(this._tmpBodyCenter);
+    if (viewN.lengthSq() < 1e-4) viewN.set(0, 0, 1);
+    else viewN.normalize();
+    const denom = dir.dot(viewN);
+    let t;
+    if (Math.abs(denom) > 0.08) {
+      t = this._tmpCutVecB.copy(this._tmpBodyCenter).sub(origin).dot(viewN) / denom;
+    } else {
+      t = origin.distanceTo(this._tmpBodyCenter);
+    }
+    t = Math.max(0.35, Math.min(4.5, t));
+    outPoint.copy(origin).addScaledVector(dir, t);
+    return this._tmpBodyCenter;
+  }
+
+  startFloorTouchCalibration() {
+    if (!this.inVr) return;
+    this._calibratingFloor = true;
+    this.showToast("Touch real floor with controller & pull Trigger");
+  }
+
   _onTriggerDown(hand) {
     if (!this.inVr) return;
     this.activeHand = hand;
-    if (hand === "left") this.leftTrigger = true;
-    else this.rightTrigger = true;
+    if (hand === "left") {
+      this.leftTrigger = true;
+      this._leftChordUsed = false;
+    } else {
+      this.rightTrigger = true;
+      this._rightChordUsed = false;
+    }
+
+    // 1-shot MR physical floor touch calibration: sample controller contact height
+    if (this._calibratingFloor) {
+      this._calibratingFloor = false;
+      this.pendingPick = null;
+      this._cancelSwipeCut();
+      const handPos = hand === "left" ? this._tmpHandL : this._tmpHandR;
+      if (this._getHandPos(hand, handPos)) {
+        // Subtract ~3.2 cm for Touch Plus grip bottom contact point below tracked controller origin
+        const calibratedY = handPos.y - 0.032;
+        const applied = this.anatomyScene.setFloorYOffset(calibratedY, { reposition: true });
+        this.placeBodyOnFloor({ distanceM: 1.5, scale: this.anatomyScene.getWorldScale() });
+        this.panelRig?.markDirty();
+        this.showToast(`Floor calibrated (${(applied * 100).toFixed(0)} cm)`);
+      } else {
+        this.showToast("Floor calibration cancelled");
+      }
+      return;
+    }
 
     const closest = this._raycastClosest(hand, { allowCache: false });
     if (closest?.kind === "panel") {
       this.pendingPick = null;
+      if (hand === "right") this._cancelSwipeCut();
       const panelHit = closest.hit;
       const w = panelHit.widget;
       if (w?.type === "drag_handle") {
@@ -429,9 +700,10 @@ export class VrControllerManager {
     }
 
     // Both triggers held in open space (neither hand aiming at a panel) -> 2-hand explosion sculpting!
-    // Cancel any pending single-hand pick so starting 2-hand Explode never selects a structure.
+    // Cancel any pending single-hand pick or right-hand sword cut cleanly.
     if (this.leftTrigger && this.rightTrigger && !this.draggingPanel && !this.draggingSlider) {
       this.pendingPick = null;
+      this._cancelSwipeCut();
       if (this._getHandPos("left", this._tmpHandL) && this._getHandPos("right", this._tmpHandR)) {
         this.twoTrigExplode = {
           startDist: this._tmpHandL.distanceTo(this._tmpHandR),
@@ -442,8 +714,24 @@ export class VrControllerManager {
       }
     }
 
-    // Defer single-hand anatomy selection to triggerup so 2-hand Explode can cancel cleanly.
-    if (closest?.kind === "anatomy" && this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
+    const hasRay = this._getHandRay(hand, this._tmpOrigin, this._tmpDir);
+
+    // Right Trigger in open space: arm sword-swipe Split-Body cut (activates only if dragged >= 12 cm).
+    if (hand === "right" && hasRay && !this.anatomyScene.state.examMode) {
+      const startPoint = new this.THREE.Vector3();
+      this._projectRayToBodyPlane(this._tmpOrigin, this._tmpDir, startPoint);
+      this.swipeCut = {
+        hand: "right",
+        startPoint,
+        startDir: this._tmpDir.clone(),
+        curPoint: startPoint.clone(),
+        curDir: this._tmpDir.clone(),
+        active: false,
+      };
+    }
+
+    // Defer single-hand anatomy selection to triggerup so 2-hand Explode & sword cut cancel cleanly.
+    if (closest?.kind === "anatomy" && hasRay) {
       this.pendingPick = {
         hand,
         structureId: closest.hit.structureId,
@@ -455,11 +743,19 @@ export class VrControllerManager {
   }
 
   _onTriggerUp(hand) {
-    if (hand === "left") this.leftTrigger = false;
-    else this.rightTrigger = false;
+    const chordUsed = hand === "right" ? this._rightChordUsed : this._leftChordUsed;
+    if (hand === "left") {
+      this.leftTrigger = false;
+      this._leftChordUsed = false;
+    } else {
+      this.rightTrigger = false;
+      this._rightChordUsed = false;
+    }
 
-    if (this.draggingSlider?.hand === hand) {
+    const wasDraggingSlider = this.draggingSlider?.hand === hand;
+    if (wasDraggingSlider) {
       this.draggingSlider = null;
+      this.anatomyScene.applyDissectionState();
     }
     if (this.draggingPanel?.hand === hand) {
       this.draggingPanel.panel.isGrabbed = false;
@@ -469,14 +765,46 @@ export class VrControllerManager {
 
     const wasTwoHandExplode = Boolean(this.twoTrigExplode);
     if (!this.leftTrigger || !this.rightTrigger) {
-      this.twoTrigExplode = null;
+      if (this.twoTrigExplode) {
+        this.twoTrigExplode = null;
+        this.anatomyScene.applyDissectionState();
+      }
+    }
+
+    // Commit right-hand sword-swipe Split-Body cut if active
+    if (hand === "right" && this.swipeCut) {
+      const sc = this.swipeCut;
+      this._cancelSwipeCut();
+      if (sc.active && !chordUsed && !wasTwoHandExplode) {
+        this.pendingPick = null;
+        this.anatomyScene.rootGroup.updateMatrixWorld(true);
+        this._tmpBodyCenter.set(0, 0.86, 0).applyMatrix4(this.anatomyScene.rootGroup.matrixWorld);
+        const rayMid = this._tmpCutVecA.copy(sc.startDir).add(sc.curDir);
+        if (rayMid.lengthSq() < 1e-4) rayMid.copy(sc.curDir);
+        else rayMid.normalize();
+        const scale = this.anatomyScene.getWorldScale();
+        const cut = computeSwipeCutPlane(
+          [sc.startPoint.x, sc.startPoint.y, sc.startPoint.z],
+          [sc.curPoint.x, sc.curPoint.y, sc.curPoint.z],
+          [rayMid.x, rayMid.y, rayMid.z],
+          [this._tmpBodyCenter.x, this._tmpBodyCenter.y, this._tmpBodyCenter.z],
+          scale
+        );
+        if (cut) {
+          this.actions.onApplySplitCut?.(cut.normal, cut.point);
+          this.showToast("Body Split · R-Trig+B to rejoin");
+        } else if (sc.curPoint.distanceTo(sc.startPoint) > 0.25 * Math.max(0.5, scale)) {
+          this.showToast("Swipe across the body to split");
+        }
+        return;
+      }
     }
 
     // Commit deferred anatomy pick only if single-hand release stayed within 4° angular tolerance.
     if (this.pendingPick?.hand === hand) {
       const pending = this.pendingPick;
       this.pendingPick = null;
-      if (!wasTwoHandExplode && this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
+      if (!chordUsed && !wasTwoHandExplode && this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
         const cos4Deg = Math.cos((4 * Math.PI) / 180);
         if (this._tmpDir.dot(pending.startDir) >= cos4Deg) {
           const confirm = this._raycastClosest(hand, { allowCache: false });
@@ -569,22 +897,47 @@ export class VrControllerManager {
       this.panelRig.markDirty("info");
     }
 
+    const wasBodyManip = Boolean(this.twoGripScale || this.oneHandGrab);
     if (!this.leftGrip || !this.rightGrip) {
       this.twoGripScale = null;
     }
     if (!this.leftGrip) {
       this.oneHandGrab = null;
     }
+    if (wasBodyManip && !this.twoGripScale && !this.oneHandGrab) {
+      this.anatomyScene.snapToFloorIfNear?.();
+    }
   }
 
   update(dtSec, activeHands = null) {
     if (!this.inVr) return;
 
+    // Guard against A-Frame laser-controls re-enabling its built-in line after async model load.
+    if (this.lcEl?.components?.raycaster?.data?.showLine || this.lcEl?.getObject3D?.("line")?.visible) {
+      this._suppressBuiltinLine(this.lcEl);
+    }
+    if (this.rcEl?.components?.raycaster?.data?.showLine || this.rcEl?.getObject3D?.("line")?.visible) {
+      this._suppressBuiltinLine(this.rcEl);
+    }
+
     if (this.toastSprite.visible && performance.now() > this._toastUntil) {
       this.toastSprite.visible = false;
     }
 
-    // 1. Locomotion (Left Stick), Snap-Turn around head position & Elevator (Right Stick)
+    // Upon entering Mixed Reality (immersive-ar), automatically ground the 1:1 model on the
+    // physical floor (y = 0) 1.5 m directly in front of the user's real head gaze once valid.
+    if (this._pendingMrFloorPlace) {
+      const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
+      this.rigEl.object3D.updateMatrixWorld(true);
+      camObj.getWorldPosition(this._tmpHeadPos);
+      if (this._tmpHeadPos.y > 0.35) {
+        this._pendingMrFloorPlace = false;
+        this.placeBodyOnFloor({ distanceM: 1.5, scale: 1.0 });
+        this.recenterPanels();
+      }
+    }
+
+    // 1. Locomotion (Left Stick), Smooth Model Orbit & Elevator (Right Stick)
     this.camEl.object3D.getWorldQuaternion(this._tmpQuat);
     this._tmpHeadEuler.setFromQuaternion(this._tmpQuat, "YXZ");
     if (this.locomotionEnabled) {
@@ -599,21 +952,62 @@ export class VrControllerManager {
         this.rigEl.object3D.position.z += dz;
       }
 
-      const snap = computeSnapTurn(this.rightStick.x, this.snapLatched, 30);
-      this.snapLatched = snap.latched;
-      if (snap.deltaRad !== 0) {
-        // Preserve head world XZ during snap-turn (pivot around viewer instead of rig origin).
-        const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
-        camObj.getWorldPosition(this._tmpHeadBefore);
-        this.rigEl.object3D.rotation.y += snap.deltaRad;
-        this.rigEl.object3D.updateMatrixWorld(true);
-        camObj.getWorldPosition(this._tmpHeadAfter);
-        this.rigEl.object3D.position.x += this._tmpHeadBefore.x - this._tmpHeadAfter.x;
-        this.rigEl.object3D.position.z += this._tmpHeadBefore.z - this._tmpHeadAfter.z;
+      const orbitRad = computeOrbitYawDelta(this.rightStick.x, dtSec);
+      if (orbitRad !== 0) {
+        if (this.anatomyScene.state.passthroughActive) {
+          // In Mixed Reality, spin the body in place around its canonical central vertical axis
+          // (`#anatomy-root` local origin = skeletal spine/pelvis midpoint) so it stays planted
+          // on the user's real floor rather than orbiting the whole room coordinate frame.
+          const p = this.anatomyScene.rootGroup.position;
+          const nextYaw = (this.anatomyScene.rootGroup.rotation.y || 0) - orbitRad;
+          this.anatomyScene.setWorldPose([p.x, p.y, p.z], this.anatomyScene.getWorldScale(), {
+            yaw: nextYaw,
+            floorClamp: true,
+          });
+        } else {
+          // In VR, orbit viewer & cockpit panels smoothly around the body's canonical central vertical axis.
+          this.anatomyScene.rootGroup.updateMatrixWorld(true);
+          this._tmpBodyCenter.set(0, 0.88, 0).applyMatrix4(this.anatomyScene.rootGroup.matrixWorld);
+          const bx = this._tmpBodyCenter.x;
+          const bz = this._tmpBodyCenter.z;
+
+          const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
+          this.rigEl.object3D.updateMatrixWorld(true);
+          camObj.getWorldPosition(this._tmpHeadBefore);
+
+          const vx = this._tmpHeadBefore.x - bx;
+          const vz = this._tmpHeadBefore.z - bz;
+          const cosA = Math.cos(orbitRad);
+          const sinA = Math.sin(orbitRad);
+          const targetHeadX = bx + vx * cosA + vz * sinA;
+          const targetHeadZ = bz - vx * sinA + vz * cosA;
+
+          this.rigEl.object3D.rotation.y += orbitRad;
+          this.rigEl.object3D.updateMatrixWorld(true);
+          camObj.getWorldPosition(this._tmpHeadAfter);
+          this.rigEl.object3D.position.x += targetHeadX - this._tmpHeadAfter.x;
+          this.rigEl.object3D.position.z += targetHeadZ - this._tmpHeadAfter.z;
+          this.rigEl.object3D.updateMatrixWorld(true);
+
+          if (this.panelRig?.panels) {
+            this._tmpOrbitQuat.setFromAxisAngle(this._tmpUpVec, orbitRad);
+            for (const panel of Object.values(this.panelRig.panels)) {
+              const pm = panel.mesh;
+              const px = pm.position.x - bx;
+              const pz = pm.position.z - bz;
+              pm.position.x = bx + px * cosA + pz * sinA;
+              pm.position.z = bz - px * sinA + pz * cosA;
+              pm.quaternion.premultiply(this._tmpOrbitQuat);
+            }
+          }
+        }
       }
 
       const dy = computeElevatorDelta(this.rightStick.y, dtSec);
-      if (dy !== 0) {
+      if (this.anatomyScene.state.passthroughActive) {
+        // In Mixed Reality, keep rig Y locked at 0 so virtual floor stays calibrated 1:1 with real floor.
+        this.rigEl.object3D.position.y = 0;
+      } else if (dy !== 0) {
         this.rigEl.object3D.position.y = Math.max(
           -0.4,
           Math.min(2.2, this.rigEl.object3D.position.y + dy)
@@ -621,8 +1015,31 @@ export class VrControllerManager {
       }
     }
 
+    // Keep VR viewer inside room floor/ceiling/walls for enclosed environments ("theatrum", "lab").
+    const bounds = this.anatomyScene.getCameraBounds?.();
+    if (bounds) {
+      const camObj = this.camEl.getObject3D("camera") || this.camEl.object3D;
+      this.rigEl.object3D.updateMatrixWorld(true);
+      camObj.getWorldPosition(this._tmpHeadPos);
+      const clamped = clampPointToBounds(
+        [this._tmpHeadPos.x, this._tmpHeadPos.y, this._tmpHeadPos.z],
+        bounds
+      );
+      const ox = clamped[0] - this._tmpHeadPos.x;
+      const oy = clamped[1] - this._tmpHeadPos.y;
+      const oz = clamped[2] - this._tmpHeadPos.z;
+      if (ox !== 0 || oy !== 0 || oz !== 0) {
+        this.rigEl.object3D.position.x += ox;
+        this.rigEl.object3D.position.y += oy;
+        this.rigEl.object3D.position.z += oz;
+        this.rigEl.object3D.updateMatrixWorld(true);
+      }
+    }
+
     // 2. Direct single-organ grab, 1-hand body grab, 2-hand scaling, 2-hand explosion sculpting
     if (this.organGrab && this._getHandWorldMatrix(this.organGrab.hand, this._tmpHandMat)) {
+      const both=this.leftGrip && this.rightGrip && this._getHandPos("left",this._tmpHandL) && this._getHandPos("right",this._tmpHandR);
+      this.anatomyScene.scaleGrab(this.organGrab,both ? this._tmpHandL.distanceTo(this._tmpHandR) : 0);
       this._tmpPartMat.multiplyMatrices(this._tmpHandMat, this.organGrab.handToPart);
       this.anatomyScene.setDetachedOrganMatrix(this.organGrab.structureId, this._tmpPartMat, {
         space: "world",
@@ -631,9 +1048,7 @@ export class VrControllerManager {
 
     if (this.oneHandGrab && this._getHandPos("left", this._tmpHandL)) {
       const delta = this._tmpHandL.clone().sub(this.oneHandGrab.startHandPos);
-      this.anatomyScene.rootGroup.position.copy(this.oneHandGrab.startRootPos).add(delta);
-      this.anatomyScene.rootGroup.updateMatrixWorld(true);
-      this.anatomyScene.refreshAxialClipPlane();
+      this.anatomyScene.setWorldPose(delta.add(this.oneHandGrab.startRootPos).toArray(),this.anatomyScene.getWorldScale());
     }
 
     if (
@@ -698,7 +1113,56 @@ export class VrControllerManager {
       }
     }
 
-    // 3b. Freehand oblique clipping plane bound to left Touch Plus controller pose
+    // 3b. Right-Trigger sword-swipe Split-Body live preview line & plane ribbon
+    if (
+      this.swipeCut &&
+      this.rightTrigger &&
+      !this.twoTrigExplode &&
+      !this._rightChordUsed &&
+      this._getHandRay("right", this._tmpOrigin, this._tmpDir)
+    ) {
+      const sc = this.swipeCut;
+      this._projectRayToBodyPlane(this._tmpOrigin, this._tmpDir, sc.curPoint);
+      sc.curDir.copy(this._tmpDir);
+      const swipeVec = this._tmpCutVecA.copy(sc.curPoint).sub(sc.startPoint);
+      const swipeLen = swipeVec.length();
+      const scale = Math.max(0.5, this.anatomyScene.getWorldScale());
+      if (swipeLen >= 0.12 * scale) {
+        sc.active = true;
+        this.pendingPick = null;
+
+        const lp = this._cutLinePositions;
+        lp[0] = sc.startPoint.x;
+        lp[1] = sc.startPoint.y;
+        lp[2] = sc.startPoint.z;
+        lp[3] = sc.curPoint.x;
+        lp[4] = sc.curPoint.y;
+        lp[5] = sc.curPoint.z;
+        this.cutLine.geometry.attributes.position.needsUpdate = true;
+        this.cutLine.visible = true;
+
+        // Orient translucent cut plane ribbon along (swipeAxis, rayDepthAxis, cutNormal)
+        const xAxis = swipeVec.clone().divideScalar(swipeLen);
+        const rayMid = this._tmpCutVecB.copy(sc.startDir).add(sc.curDir);
+        if (rayMid.lengthSq() < 1e-4) rayMid.copy(sc.curDir);
+        else rayMid.normalize();
+        const zAxis = this._tmpCutVecC.crossVectors(xAxis, rayMid);
+        if (zAxis.lengthSq() > 1e-4) {
+          zAxis.normalize();
+          const yAxis = this._tmpCutVecB.crossVectors(zAxis, xAxis).normalize();
+          this._tmpCutMat.makeBasis(xAxis, yAxis, zAxis);
+          this.cutRibbon.position.copy(sc.startPoint).add(sc.curPoint).multiplyScalar(0.5);
+          this.cutRibbon.quaternion.setFromRotationMatrix(this._tmpCutMat);
+          this.cutRibbon.scale.set(swipeLen, Math.max(0.35, 0.55 * scale), 1);
+          this.cutRibbon.visible = true;
+        }
+      }
+    } else if (this.cutLine?.visible || this.cutRibbon?.visible) {
+      this.cutLine.visible = false;
+      this.cutRibbon.visible = false;
+    }
+
+    // 3c. Freehand oblique clipping plane bound to left Touch Plus controller pose
     // (yields automatically when WebXR Hand Tracking owns the left hand)
     if (
       this.anatomyScene.state.clipAxis === "freehand" &&
@@ -714,12 +1178,32 @@ export class VrControllerManager {
     // 4. Update both laser beams with depth-compared termination & smart throttling
     const showBeams = this.uiVisibility !== "clean";
     const nowMs = performance.now();
+    // Skip expensive CPU anatomy raycasts while actively animating/scrubbing Explode or slicing.
+    const skipAnatRaycast = Boolean(
+      this.twoTrigExplode ||
+        this.draggingSlider ||
+        this.swipeCut?.active ||
+        this.anatomyScene._dissectionAnim
+    );
+    this._anatRayBudgetUsed = skipAnatRaycast;
     let hoverWidgetId = null;
-    for (const hand of ["left", "right"]) {
+    // Test activeHand first so it gets priority for the per-frame CPU anatomy raycast budget.
+    const handOrder = this.activeHand === "left" ? ["left", "right"] : ["right", "left"];
+    const leftFreehandLive =
+      this.anatomyScene.state.clipAxis === "freehand" &&
+      !this.anatomyScene.state.clipFrozen &&
+      !activeHands?.left;
+    for (const hand of handOrder) {
       const beam = this.beams[hand];
       if (!showBeams || activeHands?.[hand] || !this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
         beam.line.visible = false;
         beam.reticle.visible = false;
+        continue;
+      }
+      if (hand === "left" && leftFreehandLive) {
+        beam.line.visible = false;
+        beam.reticle.visible = false;
+        this._lastHoverHit.left = null;
         continue;
       }
 
@@ -728,12 +1212,12 @@ export class VrControllerManager {
       let hitActive = false;
 
       if (closest?.kind === "panel") {
-        endPoint = closest.hit.point;
+        endPoint = closest.hit.point.clone().addScaledVector(this._tmpDir, -0.003);
         hitActive = true;
         if (closest.hit.widget) hoverWidgetId = closest.hit.widget.id;
         this._lastHoverHit[hand] = null;
       } else if (closest?.kind === "anatomy") {
-        endPoint = closest.hit.point;
+        endPoint = closest.hit.point.clone().addScaledVector(this._tmpDir, -0.003);
         hitActive = true;
         this._lastHoverHit[hand] = closest.hit.structureId;
       } else {

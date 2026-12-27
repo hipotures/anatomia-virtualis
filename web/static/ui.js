@@ -74,6 +74,7 @@ export class AtlasUI {
       prefAnatButtons: document.querySelectorAll("[data-pref-anat]"),
       prefEnvButtons: document.querySelectorAll("[data-pref-env]"),
       prefLodButtons: document.querySelectorAll("[data-pref-lod]"),
+      prefHeightButtons: document.querySelectorAll("[data-pref-height]"),
       btnPrefsReset: document.getElementById("btn-prefs-reset"),
       hoverPill: document.getElementById("hover-pill"),
     };
@@ -147,6 +148,12 @@ export class AtlasUI {
         this.handlers.onLodChange?.(btn.dataset.prefLod);
       });
     }
+    for (const btn of this.els.prefHeightButtons) {
+      btn.addEventListener("click", () => {
+        this.setHeightPresetState(btn.dataset.prefHeight);
+        this.handlers.onHeightPresetChange?.(btn.dataset.prefHeight);
+      });
+    }
     for (const btn of this.els.paletteButtons) {
       btn.addEventListener("click", () => {
         this.setPaletteState(btn.dataset.palette);
@@ -208,6 +215,7 @@ export class AtlasUI {
       if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
 
       const mod = e.ctrlKey || e.metaKey;
+      if (this.examMode) return;
       if (mod && !e.altKey) {
         const k = e.key.toLowerCase();
         if (k === "z" && !e.shiftKey) {
@@ -285,6 +293,14 @@ export class AtlasUI {
 
     let activeClip = "off";
     let clipFlip = false;
+    this.syncClip = state=>{
+      activeClip=state.clipAxis;
+      clipFlip=state.clipFlip;
+      this.els.toggleClipFlip.checked=clipFlip;
+      this.els.clipSlider.value=state.clipPos*100;
+      this.els.clipValue.textContent=Math.round(state.clipPos*100)+"%";
+      this._setGroupActive(this.els.clipButtons,b=>b.dataset.clip===activeClip);
+    };
     const emitClip = () => {
       const pos = Number(this.els.clipSlider.value) / 100;
       this.els.clipValue.textContent = `${Math.round(pos * 100)}%`;
@@ -365,6 +381,11 @@ export class AtlasUI {
     this._setGroupActive(this.els.prefLodButtons, (b) => b.dataset.prefLod === lod);
   }
 
+  setHeightPresetState(preset) {
+    const val = String(preset || "1.75");
+    this._setGroupActive(this.els.prefHeightButtons, (b) => b.dataset.prefHeight === val);
+  }
+
   setPaletteState(palette) {
     for (const b of this.els.paletteButtons) {
       const active = b.dataset.palette === palette;
@@ -432,6 +453,9 @@ export class AtlasUI {
 
   setExamMode(enabled) {
     this.examMode = Boolean(enabled);
+    this.els.searchInput.disabled = this.examMode;
+    if (enabled) this.renderSearchResults([]);
+    document.body.classList.toggle("av-quizzing",this.examMode);
     if (this.examMode && this.els.hoverPill) {
       this.els.hoverPill.hidden = true;
     }
@@ -524,6 +548,7 @@ export class AtlasUI {
         `<div class="av-debug-shard-row"><span>buffer</span><span>${escapeHtml(buf)}</span></div>` +
         `<div class="av-debug-shard-row"><span>cadence</span><span>${escapeHtml(cadence)}</span></div>` +
         `<div class="av-debug-shard-row"><span>foveation</span><span>${escapeHtml(fov)} · long:${tel.longFrameCount || 0}</span></div>` +
+        '<div class="av-debug-shard-row">Batch buffers '+((tel.geometryBytes||0)/1048576).toFixed(1)+' MiB · textures '+(tel.textureCount||0)+'</div>' +
         pick +
         gpu;
     }
@@ -682,6 +707,7 @@ export class AtlasUI {
           </div>
         </div>
       `;
+      if (summary.exam) hud.querySelector("#btn-quiz-hint")?.remove();
       hud.querySelector("#btn-quiz-hint")?.addEventListener("click", () => this.handlers.onQuizHint?.());
     }
     hud.querySelector("#btn-quiz-stop")?.addEventListener("click", () => this.handlers.onStopQuiz?.());
@@ -739,6 +765,7 @@ export class AtlasUI {
   }
 
   renderSearchResults(results) {
+    if (this.examMode) results = [];
     const box = this.els.searchResults;
     box.innerHTML = "";
     box.hidden = results.length === 0;

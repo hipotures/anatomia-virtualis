@@ -195,10 +195,18 @@ if (BASE_URL) {
 
   await readUntil((evts) => evts.some((e) => e.event === "connected"));
 
+  const token=process.env.AV_INSTRUCTOR_TOKEN;
+  if (!token) {
+    const denied=await fetch(BASE_URL+"/api/v1/session/MED1/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"reset"})});
+    assert.ok([401,403].includes(denied.status));
+    controller.abort();
+    console.log("[PASS] Read-only room. Authorized delivery requires AV_INSTRUCTOR_TOKEN");
+    process.exit(0);
+  }
   const targetId = q1.questions[0].target_id;
   const pushResp = await fetch(`${BASE_URL}/api/v1/session/MED1/command`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization:"Bearer "+token },
     body: JSON.stringify({
       type: "push_pin",
       structure_id: targetId,
@@ -213,7 +221,7 @@ if (BASE_URL) {
 
   const explodeResp = await fetch(`${BASE_URL}/api/v1/session/MED1/command`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization:"Bearer "+token },
     body: JSON.stringify({ type: "explode", mode: "radial", factor: 0.55 }),
   }).then((r) => {
     assert.equal(r.status, 200);

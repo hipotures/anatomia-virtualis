@@ -83,6 +83,13 @@ async fn main() -> Result<()> {
     }
 
     let heartbeat = state.heartbeat.clone();
+    let sessions = state.sessions.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            sessions.expire().await;
+        }
+    });
     let router = build_router(state).await?;
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
     let addr = listener.local_addr()?;

@@ -30,7 +30,7 @@ export class ShardWorkerLoader {
     const id = this._nextId++;
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
-      this._worker.postMessage({ id, systemId, lod, url });
+      this._worker.postMessage({ id, systemId, lod, url, schemaVersion:this.schemaVersion });
     });
   }
 

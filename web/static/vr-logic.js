@@ -16,16 +16,16 @@ export const DESKTOP_QUALITY_PROFILES = Object.freeze({
 
 export const QUALITY_PROFILES = Object.freeze({
   auto: { id: "auto", label: "Auto XR" },
-  high: { id: "high", label: "High", dpr: 1.25, lod: "lod0", foveation: 0.5, shaderQuality: 1 },
-  balanced: { id: "balanced", label: "Balanced", dpr: 1.0, lod: "lod1", foveation: 0.75, shaderQuality: 1 },
+  high: { id: "high", label: "High", dpr: 1.25, lod: "lod0", foveation: 0.75, shaderQuality: 1 },
+  balanced: { id: "balanced", label: "Balanced", dpr: 1.0, lod: "lod1", foveation: 0.9, shaderQuality: 0 },
   perf: { id: "perf", label: "Perf", dpr: 0.78, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
 });
 
 const AUTO_TIERS = [
   { name: "perf-min", dpr: 0.72, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
-  { name: "perf", dpr: 0.85, lod: "lod1", foveation: 1.0, shaderQuality: 1 },
-  { name: "balanced", dpr: 1.0, lod: "lod1", foveation: 0.75, shaderQuality: 1 },
-  { name: "high", dpr: 1.15, lod: "lod0", foveation: 0.5, shaderQuality: 1 },
+  { name: "perf", dpr: 0.85, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
+  { name: "balanced", dpr: 1.0, lod: "lod1", foveation: 0.9, shaderQuality: 0 },
+  { name: "high", dpr: 1.15, lod: "lod0", foveation: 0.75, shaderQuality: 1 },
 ];
 
 function computePercentile(sorted, p) {
@@ -297,6 +297,8 @@ export class LodQueueCoordinator {
     this.systems = new Map();
     this.baseLod = "lod1";
     this.drilldownSystems = new Set();
+    this.inspection = new Map();
+    this.immersive = false;
     this.generation = 0;
     this.setSystems(systemIds);
   }
@@ -310,13 +312,16 @@ export class LodQueueCoordinator {
     this.systems = next;
   }
 
-  setBaseLod(lod) {
+  setBaseLod(lod, inspection = this.inspection, immersive = this.immersive) {
     if (lod !== "lod0" && lod !== "lod1") return [];
     this.baseLod = lod;
+    this.inspection = inspection;
+    this.immersive = immersive;
     return this._recomputeAllDesired();
   }
 
-  enterDrilldown(systemIds) {
+  enterDrilldown(systemIds, detail = "lod0") {
+    this.detail = detail;
     this.drilldownSystems = new Set(systemIds);
     return this._recomputeAllDesired();
   }
@@ -327,22 +332,20 @@ export class LodQueueCoordinator {
   }
 
   _desiredFor(systemId) {
-    return this.drilldownSystems.has(systemId) ? "lod0" : this.baseLod;
+    const inspection = this.inspection.get(systemId);
+    if (inspection && (!this.immersive || this.drilldownSystems.has(systemId))) return inspection;
+    return this.drilldownSystems.has(systemId) ? this.detail : this.baseLod;
   }
 
   _recomputeAllDesired() {
     const work = [];
     for (const [id, rec] of this.systems.entries()) {
       const target = this._desiredFor(id);
-      if (rec.desiredLod !== target || rec.loadedLod !== target) {
-        rec.desiredLod = target;
-        if (rec.loadedLod !== target) {
-          this.generation += 1;
-          rec.gen = this.generation;
-          rec.loading = true;
-          work.push({ systemId: id, lod: target, gen: rec.gen });
-        }
-      }
+      if (rec.desiredLod === target && (rec.loading || rec.loadedLod === target)) continue;
+      rec.desiredLod = target;
+      rec.gen = ++this.generation;
+      rec.loading = rec.loadedLod !== target;
+      if (rec.loading) work.push({ systemId: id, lod: target, gen: rec.gen });
     }
     return work;
   }
@@ -458,6 +461,17 @@ export function computeSnapTurn(rx, wasLatched, stepDeg = 30) {
 }
 
 /**
+ * Compute smooth horizontal orbit angle delta (radians around +Y) from Right Stick X
+ * to orbit the viewer around the human anatomy model's vertical center axis.
+ * Positive stick X (right) -> positive angle (+Y CCW -> moves viewer right around model).
+ */
+export function computeOrbitYawDelta(rx, dtSec, deadzone = 0.22, speedRadPerSec = 1.25) {
+  if (Math.abs(rx) < deadzone || dtSec <= 0) return 0;
+  const mag = (Math.abs(rx) - deadzone) / (1 - deadzone);
+  return Math.sign(rx) * mag * speedRadPerSec * dtSec;
+}
+
+/**
  * Compute vertical elevator delta from Right Stick Y with deadzone.
  */
 export function computeElevatorDelta(ry, dtSec, deadzone = 0.25, speedMps = 1.1) {
@@ -483,6 +497,192 @@ export function computeTwoHandScale(initialScale, startDist, currentDist, minSca
 export function computeTwoHandExplode(startFactor, startDist, currentDist, spanMeters = 0.55) {
   const delta = (currentDist - startDist) / spanMeters;
   return Math.max(0, Math.min(1, startFactor + delta));
+}
+
+export const HEIGHT_PRESETS = Object.freeze({
+  "1.65": 1.65,
+  "1.75": 1.75,
+  "1.85": 1.85,
+  raw: null,
+});
+
+export const HEIGHT_PRESET_ORDER = Object.freeze(["1.65", "1.75", "1.85", "raw"]);
+
+export function cycleHeightPreset(current) {
+  const idx = HEIGHT_PRESET_ORDER.indexOf(String(current));
+  return HEIGHT_PRESET_ORDER[(idx + 1) % HEIGHT_PRESET_ORDER.length];
+}
+
+/**
+ * Compute the canonical anatomical pivot strictly from the skeletal system bounding box
+ * (falling back to full-body symmetric bounds if skeleton is absent) and the full-body
+ * lowest foot vertex (`minY`) so yaw rotation always pivots through the body's central
+ * vertical axis (head -> spine -> pelvis -> midpoint between feet) with soles at `y = 0`.
+ */
+export function computeCanonicalAnatomyPivot(structures) {
+  let fullMinX = Infinity, fullMinY = Infinity, fullMinZ = Infinity;
+  let fullMaxX = -Infinity, fullMaxY = -Infinity, fullMaxZ = -Infinity;
+  let skelMinX = Infinity, skelMinZ = Infinity;
+  let skelMaxX = -Infinity, skelMaxZ = -Infinity;
+  let hasSkeletal = false;
+
+  for (const s of structures || []) {
+    if (!s?.bbox_min || !s?.bbox_max) continue;
+    const mn = s.bbox_min;
+    const mx = s.bbox_max;
+    if (mn[0] < fullMinX) fullMinX = mn[0];
+    if (mn[1] < fullMinY) fullMinY = mn[1];
+    if (mn[2] < fullMinZ) fullMinZ = mn[2];
+    if (mx[0] > fullMaxX) fullMaxX = mx[0];
+    if (mx[1] > fullMaxY) fullMaxY = mx[1];
+    if (mx[2] > fullMaxZ) fullMaxZ = mx[2];
+
+    if (s.system_id === "skeletal") {
+      hasSkeletal = true;
+      if (mn[0] < skelMinX) skelMinX = mn[0];
+      if (mn[2] < skelMinZ) skelMinZ = mn[2];
+      if (mx[0] > skelMaxX) skelMaxX = mx[0];
+      if (mx[2] > skelMaxZ) skelMaxZ = mx[2];
+    }
+  }
+
+  if (!Number.isFinite(fullMinY)) {
+    return { pivotX: 0, pivotY: 0, pivotZ: 0, rawHeight: 1.7041, fullMinY: 0, fullMaxY: 1.7041 };
+  }
+
+  const pivotX = hasSkeletal ? 0.5 * (skelMinX + skelMaxX) : 0.5 * (fullMinX + fullMaxX);
+  const pivotZ = hasSkeletal ? 0.5 * (skelMinZ + skelMaxZ) : 0.5 * (fullMinZ + fullMaxZ);
+  const pivotY = fullMinY;
+  const rawHeight = Math.max(0.2, fullMaxY - fullMinY);
+  return { pivotX, pivotY, pivotZ, rawHeight, fullMinY, fullMaxY };
+}
+
+/**
+ * Compute uniform height normalization factor so default `1:1` standing height equals
+ * `1.75 m` (or user-selected `1.65 m` / `1.85 m` / `raw`).
+ */
+export function computeHeightNormalizationScale(rawHeight, heightPreset = "1.75") {
+  const safeRaw = Number.isFinite(rawHeight) && rawHeight > 0.2 ? rawHeight : 1.7041;
+  const target = HEIGHT_PRESETS[String(heightPreset)] ?? null;
+  if (!target) {
+    return { scale: 1.0, heightMeters: safeRaw };
+  }
+  return { scale: target / safeRaw, heightMeters: target };
+}
+
+/**
+ * Compute an upright 1:1 floor-grounded pose `distanceM` directly in front of the viewer's
+ * horizontal gaze, facing the viewer (+Z front rotated to look toward viewer), with the
+ * model's lowest foot vertex (`minFootLocalY`) resting exactly on calibrated physical floor `floorYOffset`.
+ */
+export function computeFloorStandingPose(
+  headPos,
+  headYawRad,
+  distanceM = 1.5,
+  minFootLocalY = 0,
+  scale = 1.0,
+  floorYOffset = 0
+) {
+  const s = Math.max(0.25, Number(scale) || 1.0);
+  const d = Math.max(0.6, Number(distanceM) || 1.5);
+  const fwdX = -Math.sin(headYawRad || 0);
+  const fwdZ = -Math.cos(headYawRad || 0);
+  const hx = Number(headPos?.[0]) || 0;
+  const hz = Number(headPos?.[2]) || 0;
+  const floorY = (Number(floorYOffset) || 0) - (Number(minFootLocalY) || 0) * s;
+  return {
+    pos: [hx + fwdX * d, floorY, hz + fwdZ * d],
+    yaw: headYawRad || 0,
+    scale: s,
+  };
+}
+
+/**
+ * Clamp a world-space standing model position so its lowest foot vertex never sinks below
+ * calibrated physical floor `y = floorYOffset`, while allowing lifting freely above the floor.
+ * When `snapOnRelease` is true and feet are within `snapThresholdM` (default 12 cm) of the floor,
+ * magnetically snaps the model cleanly onto the floor.
+ */
+export function clampModelPoseToFloor(
+  pos,
+  scale = 1.0,
+  { minFootLocalY = 0, floorYOffset = 0, snapOnRelease = false, snapThresholdM = 0.12 } = {}
+) {
+  const s = Math.max(0.1, Number(scale) || 1.0);
+  const floorY = (Number(floorYOffset) || 0) - (Number(minFootLocalY) || 0) * s;
+  let y = Number(pos?.[1]) || 0;
+  let clamped = false;
+  let snapped = false;
+  if (y < floorY) {
+    y = floorY;
+    clamped = true;
+  } else if (snapOnRelease && y - floorY <= snapThresholdM) {
+    y = floorY;
+    snapped = true;
+  }
+  return {
+    pos: [Number(pos?.[0]) || 0, y, Number(pos?.[2]) || 0],
+    clamped,
+    snapped,
+  };
+}
+
+/**
+ * Compute a world-space cutting plane from a right-hand sword-swipe gesture across the body.
+ * Returns `{ normal: [nx, ny, nz], point: [px, py, pz], swipeLength }` or `null` if the stroke
+ * is too short, degenerate, or misses the body volume.
+ */
+export function computeSwipeCutPlane(startPt, endPt, rayDir, bodyCenter, bodyScale = 1.0) {
+  const s = Math.max(0.35, Number(bodyScale) || 1.0);
+  const sx = endPt[0] - startPt[0];
+  const sy = endPt[1] - startPt[1];
+  const sz = endPt[2] - startPt[2];
+  const swipeLen = Math.hypot(sx, sy, sz);
+  if (swipeLen < 0.14 * Math.max(0.5, s)) return null;
+
+  const rLen = Math.hypot(rayDir[0], rayDir[1], rayDir[2]);
+  if (rLen < 1e-5) return null;
+  const rx = rayDir[0] / rLen;
+  const ry = rayDir[1] / rLen;
+  const rz = rayDir[2] / rLen;
+
+  // Plane normal = normalize(swipe x rayDir)
+  let nx = sy * rz - sz * ry;
+  let ny = sz * rx - sx * rz;
+  let nz = sx * ry - sy * rx;
+  const nLen = Math.hypot(nx, ny, nz);
+  if (nLen < 1e-4) return null;
+  nx /= nLen;
+  ny /= nLen;
+  nz /= nLen;
+
+  const mx = 0.5 * (startPt[0] + endPt[0]);
+  const my = 0.5 * (startPt[1] + endPt[1]);
+  const mz = 0.5 * (startPt[2] + endPt[2]);
+
+  // Verify the plane actually passes through the body envelope around bodyCenter
+  const bx = bodyCenter[0];
+  const by = bodyCenter[1];
+  const bz = bodyCenter[2];
+  const planeDist = Math.abs((bx - mx) * nx + (by - my) * ny + (bz - mz) * nz);
+  if (planeDist > 0.92 * s) return null;
+
+  // Verify the finite swipe segment itself sweeps near the body (prevents accidental cuts in corner)
+  const swipeLenSq = swipeLen * swipeLen;
+  const tRaw = ((bx - startPt[0]) * sx + (by - startPt[1]) * sy + (bz - startPt[2]) * sz) / swipeLenSq;
+  const t = Math.max(0, Math.min(1, tRaw));
+  const cx = startPt[0] + sx * t;
+  const cy = startPt[1] + sy * t;
+  const cz = startPt[2] + sz * t;
+  const horizDist = Math.hypot(cx - bx, cz - bz);
+  const vertDist = Math.abs(cy - by);
+  if (horizDist > 0.72 * s || vertDist > 0.98 * s) return null;
+
+  return {
+    normal: [nx, ny, nz],
+    point: [mx, my, mz],
+    swipeLength: swipeLen,
+  };
 }
 
 /**

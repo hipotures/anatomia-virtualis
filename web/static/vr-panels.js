@@ -75,7 +75,7 @@ class SpatialPanel {
 
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
-    this.tex.anisotropy = 8;
+    this.tex.anisotropy = 4;
 
     const mat = new THREE.MeshBasicMaterial({
       map: this.tex,
@@ -247,7 +247,7 @@ export class VrPanelRig {
       nav: new SpatialPanel(THREE, "nav", 0.72, 0.86, 760, 900, "NAVIGATION & TA2 SEARCH", (c, p) =>
         this._paintNav(c, p)
       ),
-      ctrl: new SpatialPanel(THREE, "ctrl", 0.74, 0.48, 780, 520, "DISSECTION & VR DECK", (c, p) =>
+      ctrl: new SpatialPanel(THREE, "ctrl", 0.74, 0.54, 780, 580, "DISSECTION & VR DECK", (c, p) =>
         this._paintCtrl(c, p)
       ),
       info: new SpatialPanel(THREE, "info", 0.72, 0.86, 760, 900, "TELEMETRY & INSPECTOR", (c, p) =>
@@ -259,7 +259,9 @@ export class VrPanelRig {
       this.group.add(panel.mesh);
     }
 
-    // World-space selected-structure 3D label with hardware depthTest so nearer panels occlude it.
+    // World-space selected-structure 3D callout card + leader line + anchor dot.
+    // The card is placed cleanly outside the body envelope (never clipping into muscles/organs)
+    // while keeping hardware depthTest so closer VR panels still occlude it naturally.
     this.labelCanvas = document.createElement("canvas");
     this.labelCanvas.width = 512;
     this.labelCanvas.height = 96;
@@ -278,7 +280,44 @@ export class VrPanelRig {
     this.labelSprite.visible = false;
     this.labelSprite.renderOrder = 15;
     this.parentObj.add(this.labelSprite);
-    this._labelAllowed = true;
+
+    this._leaderPositions = new Float32Array(6);
+    const leaderGeo = new THREE.BufferGeometry();
+    leaderGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(this._leaderPositions, 3).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.labelLeaderLine = new THREE.Line(
+      leaderGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.82,
+        depthTest: false,
+        depthWrite: false,
+      })
+    );
+    this.labelLeaderLine.frustumCulled = false;
+    this.labelLeaderLine.renderOrder = 14;
+    this.labelLeaderLine.visible = false;
+    this.parentObj.add(this.labelLeaderLine);
+
+    this.labelAnchorDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.008, 10, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      })
+    );
+    this.labelAnchorDot.renderOrder = 15;
+    this.labelAnchorDot.visible = false;
+    this.parentObj.add(this.labelAnchorDot);
+
+    this._tmpAnchor = new THREE.Vector3();
+    this._labelAllowed = false;
+    this._labelsEnabled = true;
     this._lastLabelKey = null;
     this._hasLabelTarget = false;
   }
@@ -287,21 +326,34 @@ export class VrPanelRig {
     return Object.values(this.panels).map((p) => p.mesh);
   }
 
+  _syncLabelVisibility() {
+    const show = this._labelsEnabled && this._labelAllowed && this._hasLabelTarget;
+    this.labelSprite.visible = show;
+    this.labelLeaderLine.visible = show;
+    this.labelAnchorDot.visible = show;
+  }
+
   setVisible(visible) {
     this.group.visible = visible;
-    if (!visible) {
-      this.labelSprite.visible = false;
-    } else {
-      if (this._labelAllowed && this._hasLabelTarget) {
-        this.labelSprite.visible = true;
-      }
+    this._syncLabelVisibility();
+    if (visible) {
       this.markDirty();
     }
   }
 
   setLabelAllowed(allowed) {
     this._labelAllowed = Boolean(allowed);
-    this.labelSprite.visible = this._labelAllowed && this._hasLabelTarget;
+    this._syncLabelVisibility();
+  }
+
+  setLabelsEnabled(enabled) {
+    this._labelsEnabled = Boolean(enabled);
+    this._syncLabelVisibility();
+    this.markDirty("ctrl");
+  }
+
+  areLabelsEnabled() {
+    return this._labelsEnabled;
   }
 
   markDirty(panelName = null) {
@@ -335,11 +387,11 @@ export class VrPanelRig {
     this.markDirty();
   }
 
-  updateSelectionLabel(structure, worldOffset = [0, 0, 0], worldScale = 1, rootPos = [0, 0, 0]) {
+  updateSelectionLabel(structure, worldMatrix, placement = null) {
     if (!structure || this.model.isExamMode?.()) {
       this._hasLabelTarget = false;
       this._lastLabelKey = null;
-      this.labelSprite.visible = false;
+      this._syncLabelVisibility();
       return;
     }
     const name = this.model.formatName(structure);
@@ -362,12 +414,71 @@ export class VrPanelRig {
     }
 
     this._hasLabelTarget = true;
-    this.labelSprite.position.set(
-      rootPos[0] + (structure.centroid[0] + worldOffset[0]) * worldScale,
-      rootPos[1] + (structure.bbox_max[1] + worldOffset[1] + 0.06) * worldScale,
-      rootPos[2] + (structure.centroid[2] + worldOffset[2]) * worldScale
-    );
-    this.labelSprite.visible = this._labelAllowed;
+    const anchor = this._tmpAnchor
+      .set(
+        structure.centroid[0],
+        0.5 * (structure.centroid[1] + structure.bbox_max[1]),
+        structure.centroid[2]
+      )
+      .applyMatrix4(worldMatrix);
+
+    // Place callout card outside the body envelope along viewer-relative lateral + forward axes
+    // so it never clips inside muscles, bones, or head, connected by a thin amber leader line.
+    const bodyCenter = placement?.bodyCenter || anchor;
+    const headPos = placement?.headPos || null;
+    const scale = Math.max(0.35, placement?.worldScale || 1.0);
+    const exploded = Boolean(placement?.exploded);
+
+    let toVx = 0;
+    let toVz = 1;
+    if (headPos) {
+      const tx = headPos.x - bodyCenter.x;
+      const tz = headPos.z - bodyCenter.z;
+      const tLen = Math.hypot(tx, tz);
+      if (tLen > 0.05) {
+        toVx = tx / tLen;
+        toVz = tz / tLen;
+      }
+    }
+    const rightX = toVz;
+    const rightZ = -toVx;
+    const relX = anchor.x - bodyCenter.x;
+    const relZ = anchor.z - bodyCenter.z;
+    const lateral = relX * rightX + relZ * rightZ;
+    const forward = relX * toVx + relZ * toVz;
+    const sideSign = lateral >= -0.02 ? 1 : -1;
+
+    let lx;
+    let ly;
+    let lz;
+    if (!exploded) {
+      const outLat = Math.max(Math.abs(lateral) + 0.14 * scale, 0.44 * scale) + 0.18;
+      const outFwd = Math.max(forward, 0.14 * scale) + 0.16 * scale;
+      lx = bodyCenter.x + rightX * (sideSign * outLat) + toVx * outFwd;
+      ly = Math.max(0.24, anchor.y + 0.04 * scale);
+      lz = bodyCenter.z + rightZ * (sideSign * outLat) + toVz * outFwd;
+    } else {
+      const outLat = 0.18 + 0.12 * scale;
+      const outFwd = 0.18 * scale;
+      lx = anchor.x + rightX * (sideSign * outLat) + toVx * outFwd;
+      ly = Math.max(0.24, anchor.y + 0.08 * scale);
+      lz = anchor.z + rightZ * (sideSign * outLat) + toVz * outFwd;
+    }
+
+    this.labelSprite.position.set(lx, ly, lz);
+    this.labelAnchorDot.position.copy(anchor);
+
+    const edgeOff = sideSign * 0.175;
+    const p = this._leaderPositions;
+    p[0] = anchor.x;
+    p[1] = anchor.y;
+    p[2] = anchor.z;
+    p[3] = lx - rightX * edgeOff;
+    p[4] = ly;
+    p[5] = lz - rightZ * edgeOff;
+    this.labelLeaderLine.geometry.attributes.position.needsUpdate = true;
+
+    this._syncLabelVisibility();
   }
 
   redrawIfDirty() {
@@ -510,7 +621,7 @@ export class VrPanelRig {
       font: MONO,
       color: "#94a3b8",
     });
-    p.addButton("ctrl:clip:off", 20, 260, 74, 42, "Off", {
+    p.addButton("ctrl:clip:off", 20, 260, 74, 42, s.clipAxis === "split" ? "Rejoin" : "Off", {
       active: s.clipAxis === "off",
       onClick: () => m.setClipAxis("off"),
     });
@@ -532,12 +643,22 @@ export class VrPanelRig {
       active: s.palette !== "system",
       onClick: () => m.cyclePaletteMode(),
     });
-    const isTheatrum = s.environment === "theatrum" && !s.passthroughActive;
-    p.addButton("ctrl:theatrum", 576, 260, 96, 42, "Hall", {
-      active: isTheatrum,
-      onClick: () => m.toggleTheatrum(),
-    });
     const isMr = Boolean(s.passthroughActive);
+    if (isMr) {
+      const occlLabel = m.getEnvOcclusionLabel?.() || "Depth";
+      const occlMode = m.getEnvOcclusionMode?.() || "depth";
+      p.addButton("ctrl:env_occl", 576, 260, 96, 42, `Occl:${occlLabel}`, {
+        active: occlMode !== "off",
+        onClick: () => m.cycleEnvOcclusionMode?.(),
+      });
+    } else {
+      const envLabel =
+        s.environment === "lab" ? "Lab" : s.environment === "theatrum" ? "Hall" : "Studio";
+      p.addButton("ctrl:theatrum", 576, 260, 96, 42, envLabel, {
+        active: s.environment !== "studio",
+        onClick: () => (m.cycleEnvironment ? m.cycleEnvironment() : m.toggleTheatrum()),
+      });
+    }
     p.addButton("ctrl:mr", 676, 260, 84, 42, isMr ? "VR" : "MR", {
       active: isMr,
       onClick: () => m.toggleXrPassthrough(),
@@ -555,7 +676,8 @@ export class VrPanelRig {
       active: Boolean(s.organGrabMode),
       onClick: () => m.toggleOrganGrabMode?.(),
     });
-    p.addButton("ctrl:undo", 320, 336, 118, 40, canUndo ? "Undo" : "Undo ·", {
+    p.addButton("ctrl:redo", 382, 336, 56, 40, "↷", {onClick:()=>m.redo()});
+    p.addButton("ctrl:undo", 320, 336, 56, 40, "↶", {
       active: canUndo,
       onClick: () => m.undo?.(),
     });
@@ -580,16 +702,70 @@ export class VrPanelRig {
       });
     });
 
-    // Row 6: Recenter / Reset / Exit VR
-    p.addButton("ctrl:recenter", 20, 464, 240, 44, "Recenter (A)", {
-      onClick: () => m.recenterPanels(),
-    });
-    p.addButton("ctrl:reset", 270, 464, 240, 44, "Reset Body", {
-      onClick: () => m.resetAll(),
-    });
-    p.addButton("ctrl:exit", 520, 464, 240, 44, "Exit VR", {
-      onClick: () => m.exitVr(),
-    });
+    // Row 6: MR Floor Calibration, Room Mesh Wireframe & 1:1 Height Selector
+    const labelsOn = this._labelsEnabled;
+    const hPreset = s.heightPreset || "1.75";
+    const hBtnLabel = hPreset === "raw" ? "H: Raw" : `H: ${hPreset}m`;
+    if (isMr) {
+      p.addButton("ctrl:floor_cal", 20, 464, 152, 42, "Touch Floor", {
+        onClick: () => m.startFloorCalibration?.(),
+      });
+      p.addButton("ctrl:floor_down", 180, 464, 118, 42, "Floor -2cm", {
+        onClick: () => m.trimFloor?.(-0.02),
+      });
+      p.addButton("ctrl:floor_up", 306, 464, 118, 42, "Floor +2cm", {
+        onClick: () => m.trimFloor?.(0.02),
+      });
+      p.addButton("ctrl:mesh_wire", 432, 464, 140, 42, "Room Wire", {
+        onClick: () => m.showRoomMeshWireframe?.(),
+      });
+      p.addButton("ctrl:height", 580, 464, 180, 42, hBtnLabel, {
+        active: hPreset !== "raw",
+        onClick: () => m.cycleHeightPreset?.(),
+      });
+
+      // Row 7 (MR): Labels / Place on Floor / Set Table / Reset Body / Exit MR
+      p.addButton("ctrl:labels", 20, 518, 142, 44, labelsOn ? "Labels: ON" : "Labels: OFF", {
+        active: labelsOn,
+        onClick: () => m.toggleLabels?.(),
+      });
+      p.addButton("ctrl:floor", 170, 518, 142, 44, "Place Floor", {
+        onClick: () => m.snapToFloor?.(),
+      });
+      p.addButton("ctrl:table", 320, 518, 142, 44, "Set Table", {
+        onClick: () => m.setTable(),
+      });
+      p.addButton("ctrl:reset", 470, 518, 142, 44, "Reset Body", {
+        onClick: () => m.resetAll(),
+      });
+      p.addButton("ctrl:exit", 620, 518, 140, 44, "Exit MR", {
+        onClick: () => m.exitVr(),
+      });
+    } else {
+      // Row 6 (VR): Labels / Height / Snap Floor / Recenter
+      p.addButton("ctrl:labels", 20, 464, 178, 42, labelsOn ? "Labels: ON" : "Labels: OFF", {
+        active: labelsOn,
+        onClick: () => m.toggleLabels?.(),
+      });
+      p.addButton("ctrl:height", 206, 464, 178, 42, hBtnLabel, {
+        active: hPreset !== "raw",
+        onClick: () => m.cycleHeightPreset?.(),
+      });
+      p.addButton("ctrl:floor", 392, 464, 178, 42, "Place Floor", {
+        onClick: () => m.snapToFloor?.(),
+      });
+      p.addButton("ctrl:recenter", 578, 464, 182, 42, "Recenter (A)", {
+        onClick: () => m.recenterPanels(),
+      });
+
+      // Row 7 (VR): Reset Body / Exit VR
+      p.addButton("ctrl:reset", 20, 518, 364, 44, "Reset Body", {
+        onClick: () => m.resetAll(),
+      });
+      p.addButton("ctrl:exit", 396, 518, 364, 44, "Exit VR", {
+        onClick: () => m.exitVr(),
+      });
+    }
   }
 
   _paintInfo(c, p) {
@@ -640,30 +816,60 @@ export class VrPanelRig {
     stats.forEach((txt, i) => {
       const col = i % 3;
       const row = Math.floor(i / 3);
-      drawText(c, txt, 20 + col * 245, 160 + row * 26, {
+      drawText(c, txt, 20 + col * 245, 158 + row * 24, {
         size: 16,
         font: MONO,
         color: "#cbd5e1",
       });
     });
 
-    // Divider
-    c.fillStyle = "#1e293b";
-    c.fillRect(20, 206, p.pw - 40, 2);
+    // Mandatory XR CAPABILITIES live runtime diagnostic readout
+    const diag = m.getXrDiagnostics?.() || {
+      handsText: "IDLE (0)",
+      depthText: "OFF",
+      roomMeshText: "UNSUPPORTED",
+      refSpace: "local-floor",
+      heightM: tel.standingHeightM || 1.75,
+      floorTrimCm: 0,
+    };
+    c.fillStyle = "#0b1424";
+    c.fillRect(20, 198, p.pw - 40, 62);
+    c.strokeStyle = "#1e3a5f";
+    c.lineWidth = 1.5;
+    c.strokeRect(20, 198, p.pw - 40, 62);
+    drawText(c, "XR CAPABILITIES", 30, 216, { size: 13, font: MONO, weight: 700, color: "#38bdf8" });
+    drawText(
+      c,
+      `H: ${Number(diag.heightM || 1.75).toFixed(2)}m · Floor ${diag.floorTrimCm >= 0 ? "+" : ""}${diag.floorTrimCm}cm · ${diag.refSpace}`,
+      p.pw - 30,
+      216,
+      { size: 13, font: MONO, align: "right", color: "#94a3b8" }
+    );
+    drawText(
+      c,
+      clipText(
+        c,
+        `Hands: ${diag.handsText} · Depth Occl: ${diag.depthText} · Room Mesh: ${diag.roomMeshText}`,
+        p.pw - 60
+      ),
+      30,
+      244,
+      { size: 15, font: MONO, color: "#e2e8f0" }
+    );
 
     // Info Panel Mode Switcher: Inspector vs 3D Pin Quiz (zero desktop keyboard needed)
     const quiz = m.getQuizSummary();
     const quizTab = m.getInfoTab() === "quiz" || quiz.active || quiz.finished;
-    p.addButton("info:tab:inspector", 20, 218, 220, 38, "Inspector", {
+    p.addButton("info:tab:inspector", 20, 270, 220, 38, "Inspector", {
       active: !quizTab,
       onClick: () => m.setInfoTab("inspector"),
     });
-    p.addButton("info:tab:quiz", 250, 218, 220, 38, "Pin Quiz", {
+    p.addButton("info:tab:quiz", 250, 270, 220, 38, "Pin Quiz", {
       active: quizTab,
       onClick: () => m.setInfoTab("quiz"),
     });
     const sseCode = m.getSseCode();
-    drawText(c, sseCode ? `SSE: ${sseCode}` : "SSE: OFF", p.pw - 20, 244, {
+    drawText(c, sseCode ? `SSE: ${sseCode}` : "SSE: OFF", p.pw - 20, 296, {
       size: 15,
       font: MONO,
       align: "right",
@@ -676,8 +882,8 @@ export class VrPanelRig {
     }
 
     if (m.isExamMode?.()) {
-      drawText(c, "EXAM MODE ACTIVE", 20, 296, { size: 18, font: MONO, color: "#f59e0b" });
-      drawText(c, "Inspector details are hidden during quiz.", 20, 334, {
+      drawText(c, "EXAM MODE ACTIVE", 20, 344, { size: 18, font: MONO, color: "#f59e0b" });
+      drawText(c, "Inspector details are hidden during quiz.", 20, 382, {
         size: 20,
         color: "#fde68a",
       });
@@ -687,39 +893,39 @@ export class VrPanelRig {
     // Selected Structure Inspector
     const detail = m.getSelectedDetail();
     const sState = m.getSceneState();
-    drawText(c, "SELECTED STRUCTURE", 20, 286, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, "SELECTED STRUCTURE", 20, 336, { size: 15, font: MONO, color: "#94a3b8" });
 
     if (!detail) {
-      drawText(c, "Point & pull Trigger on any organ", 20, 330, { size: 22, color: "#cbd5e1" });
-      drawText(c, "or use A-Z search on the left panel.", 20, 362, { size: 20, color: "#64748b" });
+      drawText(c, "Point & pull Trigger on any organ", 20, 378, { size: 22, color: "#cbd5e1" });
+      drawText(c, "or use A-Z search on the left panel.", 20, 410, { size: 20, color: "#64748b" });
 
-      drawText(c, "TOUCH PLUS SHORTCUTS", 20, 444, { size: 15, font: MONO, color: "#38bdf8" });
+      drawText(c, "TOUCH PLUS SHORTCUTS", 20, 488, { size: 15, font: MONO, color: "#38bdf8" });
       const help = [
-        "L-Stick: Smooth Move     R-Stick: ±30° Snap / Elev",
-        "Stick Click: Cycle LA/PL/EN Nomenclature",
-        "L-Grip: Grab Body        R-Grip: Grab Single Organ",
-        "Both Grips: 2-Hand Scale Both Triggers: Explode",
-        "A: Recenter · B: Explode · X: Visual · Y: UI",
+        "L-Stick: Move    R-Stick: Orbit/Spin Body",
+        "R-Trigger Swipe: Sword-Cut & Split 2 Halves",
+        "R-Trig+A: Labels ON/OFF · R-Trig+B: Rejoin/Undo",
+        "L-Grip: Body · R-Grip: Organ · 2-Grip: Scale",
+        "A: Recenter · B: Expl/Spread/Body · X: Vis · Y: UI",
       ];
       help.forEach((line, i) => {
-        drawText(c, line, 20, 478 + i * 32, { size: 17, font: MONO, color: "#94a3b8" });
+        drawText(c, line, 20, 522 + i * 32, { size: 17, font: MONO, color: "#94a3b8" });
       });
       return;
     }
 
     const s = detail.structure;
     c.font = `700 28px ${SANS}`;
-    drawText(c, clipText(c, m.formatName(s), p.pw - 40), 20, 324, {
+    drawText(c, clipText(c, m.formatName(s), p.pw - 40), 20, 374, {
       size: 28,
       weight: 700,
       color: "#fef3c7",
     });
-    drawText(c, `LA: ${clipText(c, s.name_la, p.pw - 90)}`, 20, 362, { size: 20, color: "#e2e8f0" });
-    drawText(c, `PL: ${clipText(c, s.name_pl, p.pw - 90)}`, 20, 392, { size: 20, color: "#cbd5e1" });
-    drawText(c, `EN: ${clipText(c, s.name_en, p.pw - 90)}`, 20, 422, { size: 20, color: "#cbd5e1" });
+    drawText(c, `LA: ${clipText(c, s.name_la, p.pw - 90)}`, 20, 412, { size: 20, color: "#e2e8f0" });
+    drawText(c, `PL: ${clipText(c, s.name_pl, p.pw - 90)}`, 20, 442, { size: 20, color: "#cbd5e1" });
+    drawText(c, `EN: ${clipText(c, s.name_en, p.pw - 90)}`, 20, 472, { size: 20, color: "#cbd5e1" });
 
     const metaLine = `${s.ta2_code ? `TA2 ${s.ta2_code}` : "No TA2"} · ${s.system_id} · ${s.region_id} · ${s.laterality}`;
-    drawText(c, clipText(c, metaLine, p.pw - 40), 20, 456, {
+    drawText(c, clipText(c, metaLine, p.pw - 40), 20, 506, {
       size: 16,
       font: MONO,
       color: "#38bdf8",
@@ -727,31 +933,31 @@ export class VrPanelRig {
 
     // Actions row
     const btnW = 172;
-    p.addButton("info:isolate", 20, 476, btnW, 48, "Isolate", {
+    p.addButton("info:isolate", 20, 526, btnW, 48, "Isolate", {
       active: sState.isolatedId === s.id,
       onClick: () => m.isolateSelected(),
     });
-    p.addButton("info:hide", 202, 476, btnW, 48, "Hide", {
+    p.addButton("info:hide", 202, 526, btnW, 48, "Hide", {
       onClick: () => m.hideSelected(),
     });
-    p.addButton("info:ghost", 384, 476, btnW, 48, "Ghost Others", {
+    p.addButton("info:ghost", 384, 526, btnW, 48, "Ghost Others", {
       active: sState.ghostOthers,
       onClick: () => m.toggleGhostOthers(),
     });
     const inDrill = sState.drilldownRootId !== null;
-    p.addButton("info:focus", 566, 476, btnW, 48, inDrill ? "Exit Drill" : "Drill-down", {
+    p.addButton("info:focus", 566, 526, btnW, 48, inDrill ? "Exit Drill" : "Drill-down", {
       active: inDrill,
       onClick: () => m.toggleDrilldown(),
     });
 
     // Provenance & License block
-    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 574, { size: 15, font: MONO, color: "#94a3b8" });
-    drawText(c, `License: ${s.license_tag}`, 20, 606, { size: 18, font: MONO, color: "#e2e8f0" });
-    drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 636, {
+    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 622, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, `License: ${s.license_tag}`, 20, 654, { size: 18, font: MONO, color: "#e2e8f0" });
+    drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 684, {
       size: 17,
       color: "#cbd5e1",
     });
-    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 666, {
+    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 714, {
       size: 15,
       font: MONO,
       color: "#64748b",
@@ -761,35 +967,36 @@ export class VrPanelRig {
   _paintQuizSection(c, p, quiz) {
     const m = this.model;
     if (!quiz.active && !quiz.finished) {
-      drawText(c, "3D PIN QUIZ (EGZAMIN SZPILKOWY)", 20, 296, { size: 17, font: MONO, color: "#38bdf8" });
-      drawText(c, "Choose a 5-question mode to start in VR:", 20, 334, { size: 20, color: "#cbd5e1" });
-      p.addButton("quiz:start:identify", 20, 360, 350, 56, "Identify the Pin (5Q)", {
+      drawText(c, "3D PIN QUIZ (EGZAMIN SZPILKOWY)", 20, 344, { size: 17, font: MONO, color: "#38bdf8" });
+      drawText(c, "Choose a 5-question mode to start in VR:", 20, 382, { size: 20, color: "#cbd5e1" });
+      p.addButton("quiz:exam",20,552,350,48,m.examSelected() ? "Exam · No hints" : "Practice · Hints",{onClick:()=>m.toggleExam()});
+      p.addButton("quiz:start:identify", 20, 408, 350, 56, "Identify the Pin (5Q)", {
         onClick: () => m.startQuiz("identify_pin", ""),
       });
-      p.addButton("quiz:start:find", 390, 360, 350, 56, "Find Structure 3D (5Q)", {
+      p.addButton("quiz:start:find", 390, 408, 350, 56, "Find Structure 3D (5Q)", {
         onClick: () => m.startQuiz("find_structure", ""),
       });
-      p.addButton("quiz:start:skel", 20, 434, 350, 50, "Skeletal Pin Quiz", {
+      p.addButton("quiz:start:skel", 20, 482, 350, 50, "Skeletal Pin Quiz", {
         onClick: () => m.startQuiz("identify_pin", "skeletal"),
       });
-      p.addButton("quiz:start:musc", 390, 434, 350, 50, "Muscular Pin Quiz", {
+      p.addButton("quiz:start:musc", 390, 482, 350, 50, "Muscular Pin Quiz", {
         onClick: () => m.startQuiz("identify_pin", "muscular"),
       });
       return;
     }
 
     if (quiz.finished) {
-      drawText(c, "QUIZ COMPLETE", 20, 306, { size: 22, font: MONO, color: "#34d399" });
-      drawText(c, `Final Score: ${quiz.score} / ${quiz.total}`, 20, 358, {
+      drawText(c, "QUIZ COMPLETE", 20, 354, { size: 22, font: MONO, color: "#34d399" });
+      drawText(c, `Final Score: ${quiz.score} / ${quiz.total}`, 20, 406, {
         size: 34,
         weight: 700,
         color: "#f8fafc",
       });
-      p.addButton("quiz:again", 20, 404, 240, 52, "Play Again", {
+      p.addButton("quiz:again", 20, 452, 240, 52, "Play Again", {
         active: true,
         onClick: () => m.startQuiz(quiz.mode || "identify_pin", ""),
       });
-      p.addButton("quiz:done", 276, 404, 220, 52, "Close Quiz", {
+      p.addButton("quiz:done", 276, 452, 220, 52, "Close Quiz", {
         onClick: () => m.stopQuiz(),
       });
       return;
@@ -800,10 +1007,10 @@ export class VrPanelRig {
       c,
       `${quiz.mode === "identify_pin" ? "IDENTIFY THE PIN" : "FIND IN 3D"}  (${quiz.index + 1}/${quiz.total})`,
       20,
-      292,
+      340,
       { size: 17, font: MONO, color: "#f59e0b" }
     );
-    drawText(c, `SCORE: ${quiz.score}`, p.pw - 20, 292, {
+    drawText(c, `SCORE: ${quiz.score}`, p.pw - 20, 340, {
       size: 18,
       font: MONO,
       align: "right",
@@ -812,7 +1019,7 @@ export class VrPanelRig {
 
     if (quiz.lastOutcome) {
       const ok = quiz.lastOutcome.correct;
-      drawText(c, ok ? "PREVIOUS: CORRECT" : `PREVIOUS: MISSED (${quiz.lastOutcome.expectedNameEn})`, 20, 326, {
+      drawText(c, ok ? "PREVIOUS: CORRECT" : `PREVIOUS: MISSED (${quiz.lastOutcome.expectedNameEn})`, 20, 374, {
         size: 16,
         font: MONO,
         color: ok ? "#34d399" : "#f87171",
@@ -820,7 +1027,7 @@ export class VrPanelRig {
     }
 
     if (quiz.mode === "identify_pin") {
-      let y = 350;
+      let y = 398;
       for (let i = 0; i < q.choices.length; i++) {
         const ch = q.choices[i];
         p.addButton(`quiz:ch:${ch.structure_id}`, 20, y, p.pw - 40, 56, `${i + 1}. ${m.formatName(ch)}`, {
@@ -833,27 +1040,27 @@ export class VrPanelRig {
       });
     } else {
       c.font = `700 28px ${SANS}`;
-      drawText(c, clipText(c, m.formatName(q), p.pw - 40), 20, 376, {
+      drawText(c, clipText(c, m.formatName(q), p.pw - 40), 20, 424, {
         size: 28,
         weight: 700,
         color: "#fef3c7",
       });
-      drawText(c, "Laser-pick the matching 3D structure with Trigger.", 20, 416, {
+      drawText(c, "Laser-pick the matching 3D structure with Trigger.", 20, 464, {
         size: 18,
         color: "#94a3b8",
       });
       for (let i = 0; i < quiz.hintLevel; i++) {
-        drawText(c, `Hint ${i + 1}: ${q.hints[i]}`, 20, 462 + i * 32, {
+        drawText(c, `Hint ${i + 1}: ${q.hints[i]}`, 20, 510 + i * 32, {
           size: 18,
           font: MONO,
           color: "#38bdf8",
         });
       }
-      p.addButton("quiz:hint", 20, 578, 240, 52, `Hint (${quiz.hintLevel}/3)`, {
+      if (!quiz.exam) p.addButton("quiz:hint", 20, 626, 240, 52, `Hint (${quiz.hintLevel}/3)`, {
         active: true,
         onClick: () => m.triggerQuizHint(),
       });
-      p.addButton("quiz:stop", 280, 578, 220, 52, "End Quiz", {
+      p.addButton("quiz:stop", 280, 626, 220, 52, "End Quiz", {
         onClick: () => m.stopQuiz(),
       });
     }

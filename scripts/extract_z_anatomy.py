@@ -46,6 +46,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Dump Z-Anatomy meshes and metadata from .blend")
     parser.add_argument("--blend", required=True, help="Path to Z-Anatomy Startup.blend")
     parser.add_argument("--out-dir", required=True, help="Output directory for raw dump")
+    parser.add_argument("--subsurf-object", action="append", default=[],
+                        help="Evaluate one existing subdivision level on this exact object for a separate macro dump")
     return parser.parse_args(argv)
 
 
@@ -86,7 +88,7 @@ def write_glb(out_path: Path, gltf_root: dict, bin_blob: bytearray) -> None:
         f.write(bin_blob)
 
 
-def run_extract(blend_path: Path, out_dir: Path) -> None:
+def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> None:
     import bpy  # type: ignore
     from mathutils import Matrix  # type: ignore
 
@@ -138,7 +140,11 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
         # Strip SUBSURF modifiers to avoid exponential poly/RAM blowup.
         for mod in list(obj.modifiers):
             if mod.type == "SUBSURF":
-                obj.modifiers.remove(mod)
+                if obj.name in subsurf_objects:
+                    mod.levels = 1
+                    mod.show_viewport = True
+                else:
+                    obj.modifiers.remove(mod)
 
         needs_eval = obj.type == "CURVE" or len(obj.modifiers) > 0
         if obj.type == "CURVE" and obj.data:
@@ -377,4 +383,4 @@ def run_extract(blend_path: Path, out_dir: Path) -> None:
 
 if __name__ == "__main__":
     args = parse_args()
-    run_extract(Path(args.blend), Path(args.out_dir))
+    run_extract(Path(args.blend), Path(args.out_dir), set(args.subsurf_object))

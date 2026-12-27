@@ -17,6 +17,7 @@ certs/
 /data/
 assets/raw/
 assets/baked/
+assets/experimental/
 web/assets/baked/
 *.blend
 *.blend1

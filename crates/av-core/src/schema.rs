@@ -108,6 +108,8 @@ pub enum LodLevel {
     Lod0,
     /// Quest 3 stereo full-body target (`<= 800k` visible triangles total).
     Lod1,
+    Ultra,
+    Macro,
 }
 
 /// Build provenance tracked inside every baked manifest.
@@ -215,7 +217,13 @@ pub struct AtlasManifest {
 impl AtlasManifest {
     /// Parse a baked manifest from UTF-8 JSON.
     pub fn from_json_str(raw: &str) -> anyhow::Result<Self> {
-        Ok(serde_json::from_str(raw)?)
+        let manifest: Self = serde_json::from_str(raw)?;
+        anyhow::ensure!(
+            (1..=SCHEMA_VERSION).contains(&manifest.schema_version),
+            "Unsupported manifest schema {}",
+            manifest.schema_version
+        );
+        Ok(manifest)
     }
 
     /// Serialize a baked manifest to pretty-printed JSON.

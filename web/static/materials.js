@@ -102,58 +102,135 @@ export function createTissuePaletteTexture(THREE) {
   return tex;
 }
 
+export function defaultTissueSide(THREE, systemId) {
+  // Connective system includes thin sheet membranes/fasciae; the other 6 systems (96% of tris)
+  // are outward-wound closed anatomical solids and benefit from hardware backface culling.
+  return systemId === "connective" ? THREE.DoubleSide : THREE.FrontSide;
+}
+
+export function clipTissueSide(THREE, systemId) {
+  // Fine tubular micro-fragment systems (vascular, nervous, lymphatic = 44.1% of LOD1 tris)
+  // stay FrontSide while clipping to prevent doubling fragment overdraw when `discard`
+  // disables Adreno Early-Z/LRZ. Solid structural systems (skeletal, muscular, visceral) and
+  // thin connective sheets use DoubleSide with the fast `!gl_FrontFacing` interior exit.
+  if (systemId === "vascular" || systemId === "nervous" || systemId === "lymphatic") {
+    return THREE.FrontSide;
+  }
+  return THREE.DoubleSide;
+}
+
 /**
- * Build a tissue-aware `MeshStandardMaterial` for a `THREE.BatchedMesh` anatomical system.
- * Preserves 1 draw call per system while rendering per-face muscles, tendons, bones,
- * cartilage, arteries, veins, ligaments, and viscera with crisp seam fidelity and
- * high-contrast cyan Fresnel selection highlighting.
+ * Build a tissue-aware `MeshStandardMaterial` for a `THREE.BatchedMesh` or shared-VBO static
+ * fast-path `THREE.Mesh` anatomical system.
+ * Preserves per-face muscles, tendons, bones, cartilage, arteries, veins, ligaments, and viscera
+ * while allowing hardware Early-Z/LRZ, backface culling, and lean XR fragment shading.
  */
-export function createTissueBatchedMaterial(THREE, systemId, defaultColorHex, sharedUniforms, activeClips) {
+export function createTissueBatchedMaterial(
+  THREE,
+  systemId,
+  defaultColorHex,
+  sharedUniforms,
+  activeClips,
+  { batched = true, forceSelected = false } = {}
+) {
   const sysLinear = new THREE.Color(defaultColorHex || "#cccccc");
+  const hasClips = Boolean(activeClips && activeClips.length > 0);
+  const side = hasClips ? clipTissueSide(THREE, systemId) : defaultTissueSide(THREE, systemId);
 
   // Material base color stays pure white so system color never double-tints tissues;
   // `uAvSystemColor` is applied selectively for `system` palette mode and `Unknown` (`tid == 0`).
+  // Omit `polygonOffset` on solid anatomy so mobile tiled GPUs (Adreno LRZ) keep Early-Z active.
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.5,
     metalness: 0.03,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
+    side,
     clippingPlanes: activeClips,
   });
 
-  mat.customProgramCacheKey = () => `av-tissue-pbr-v2-${systemId}`;
+  const variantKey = `${batched ? "b" : "s"}${forceSelected ? "h" : ""}`;
+  mat.userData.systemColor = sysLinear;
+  // All 7 systems share identical GLSL (per-system color/axes are uniforms), so sharing
+  // one cache key per variant collapses 15 PBR shader compilations down to 3 and avoids
+  // gl.useProgram() pipeline flushes between systems.
+  mat.customProgramCacheKey = () => `av-tissue-pbr-v4-${variantKey}`;
   mat.onBeforeCompile = (shader) => {
+    if (batched && sharedUniforms.axes) {
+      shader.uniforms.uAvAxes = sharedUniforms.axes;
+    }
+    shader.uniforms.uAvPca = sharedUniforms.pca;
+    shader.uniforms.uAvTransmission = sharedUniforms.transmission;
+    shader.uniforms.uAvDepth = sharedUniforms.depth;
+    shader.uniforms.uAvViewport = sharedUniforms.viewport;
     shader.uniforms.uAvPaletteTex = sharedUniforms.paletteTex;
     shader.uniforms.uAvPaletteMode = sharedUniforms.paletteMode;
     shader.uniforms.uAvShaderQuality = sharedUniforms.shaderQuality;
     shader.uniforms.uAvAoStrength = sharedUniforms.aoStrength;
     shader.uniforms.uAvCurvStrength = sharedUniforms.curvStrength;
     shader.uniforms.uAvSystemColor = { value: sysLinear };
+    const useExplodeAttr = !batched && !forceSelected;
+    if (useExplodeAttr) {
+      shader.uniforms.uAvExplodeFactor = sharedUniforms.explodeFactor || { value: 0 };
+      shader.uniforms.uAvRadialLiftY = sharedUniforms.radialLiftY || { value: 0 };
+    }
 
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        "#include <common>",
-        `#include <common>
+    const vertCommon = batched
+      ? `#include <common>
 attribute vec4 avTissue;
+uniform sampler2D uAvAxes;
+uniform float uAvPca;
+uniform float uAvShaderQuality;
 varying vec3 vAvLocalPos;
 varying vec4 vAvTissue;`
-      )
-      .replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
+      : useExplodeAttr
+        ? `#include <common>
+attribute vec4 avTissue;
+attribute vec3 avExplode;
+uniform float uAvExplodeFactor;
+uniform float uAvRadialLiftY;
+varying vec3 vAvLocalPos;
+varying vec4 vAvTissue;`
+        : `#include <common>
+attribute vec4 avTissue;
+varying vec3 vAvLocalPos;
+varying vec4 vAvTissue;`;
+
+    const vertBegin = batched
+      ? `#include <begin_vertex>
 vAvLocalPos = transformed;
+#ifdef USE_BATCHING
+if (uAvShaderQuality > 0.5 && uAvPca > 0.5 && avTissue.r > 0. && avTissue.r < 2.5/255.) {
+  vec3 axis=texelFetch(uAvAxes,ivec2(int(getIndirectIndex(gl_DrawID)),0),0).xyz;
+  if(length(axis)>.5){
+    axis=normalize(axis);
+    vec3 side=normalize(cross(axis,abs(axis.z)<.9?vec3(0,0,1):vec3(1,0,0)));
+    vAvLocalPos=vec3(dot(transformed,side),dot(transformed,axis),dot(transformed,cross(axis,side)));
+  }
+}
+#endif
 vAvTissue = avTissue;`
-      )
+      : useExplodeAttr
+        ? `#include <begin_vertex>
+vAvLocalPos = transformed;
+if (uAvExplodeFactor > 0.0) {
+  transformed += avExplode * uAvExplodeFactor;
+  transformed.y += uAvRadialLiftY;
+}
+vAvTissue = avTissue;`
+        : `#include <begin_vertex>
+vAvLocalPos = transformed;
+vAvTissue = avTissue;`;
+
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", vertCommon)
+      .replace("#include <begin_vertex>", vertBegin)
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
 {
   // Distance-adaptive minimum strand thickness stabilizer for sub-millimeter peripheral
   // nerves (tid=16) and thin capillaries (tid=11..14): prevents sub-pixel rasterization
-  // shimmer ("drżenie") at mid/far zoom while smoothly fading to 0.0 mm up close (< 0.65 m).
+  // shimmer at mid/far zoom while smoothly fading to 0.0 mm up close (< 0.65 m).
   float avVtid = floor(avTissue.r * 255.0 + 0.5);
   float avViewDist = max(0.0, -mvPosition.z);
   float avFarRamp = smoothstep(0.65, 2.4, avViewDist);
@@ -171,11 +248,33 @@ vAvTissue = avTissue;`
 }`
       );
 
+    const selectInit = forceSelected
+      ? `float avSelectFlag = 1.0;`
+      : `float avSelectFlag = 0.0;
+  // Detect BatchedMesh selection / hover sentinel instance colors cleanly before tissue tinting:
+  // Normal instances have white (1,1,1); selected uses high-blue/cyan sentinel; hover uses mint.
+  #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR ) || defined( USE_BATCHING_COLOR )
+    vec3 instTint = diffuseColor.rgb;
+    if (instTint.r < 0.35 && instTint.g > 0.72 && instTint.b > 0.88) {
+      avSelectFlag = 1.0; // Selected structure -> crisp cyan Fresnel highlight
+      diffuseColor.rgb = vec3(1.0);
+    } else if (instTint.r < 0.52 && instTint.g > 0.78 && instTint.b > 0.65) {
+      avSelectFlag = 0.5; // Hover structure -> gentle teal lift
+      diffuseColor.rgb = vec3(1.0);
+    }
+  #endif`;
+
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
 uniform sampler2D uAvPaletteTex;
+uniform sampler2D uAvDepth;
+uniform vec4 uAvViewport;
+uniform float uAvTransmission;
+float avDistance(float depth) {
+  return uAvViewport.z*uAvViewport.w / (uAvViewport.w - depth*(uAvViewport.w-uAvViewport.z));
+}
 uniform float uAvPaletteMode;
 uniform float uAvShaderQuality;
 uniform float uAvAoStrength;
@@ -202,25 +301,36 @@ float avNoise3(vec3 x) {
 }`
       )
       .replace(
+        "#include <clipping_planes_fragment>",
+        `#include <clipping_planes_fragment>
+#if NUM_CLIPPING_PLANES > 0
+if (!gl_FrontFacing) {
+  // Fast early-exit for sliced interior backfaces: skips 100% of PBR lighting,
+  // noise, normal derivatives, and Fresnel math on Adreno/Quest 3 when discard disables Early-Z.
+  float avBfTid = floor(vAvTissue.r * 255.0 + 0.5);
+  vec3 avBfRgb = uAvSystemColor;
+  if (uAvPaletteMode < 1.5 && avBfTid >= 0.5 && avBfTid <= 24.5) {
+    float avBfU = (avBfTid + 0.5) / 32.0;
+    float avBfV = uAvPaletteMode < 0.5 ? 0.25 : 0.75;
+    avBfRgb = texture2D(uAvPaletteTex, vec2(avBfU, avBfV)).rgb;
+  }
+  gl_FragColor = vec4(avBfRgb * 0.42, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  return;
+}
+#endif`
+      )
+      .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
 float avTissueRough = 0.48;
 float avTissueId = floor(vAvTissue.r * 255.0 + 0.5);
-float avSelectFlag = 0.0;
+float avDetailFade = 0.0;
+float avDetailNoise = 0.0;
+float avGradN = 0.0;
+${selectInit}
 {
-  // Detect BatchedMesh selection / hover sentinel instance colors cleanly before tissue tinting:
-  // Normal instances have white (1,1,1); selected uses high-blue/cyan sentinel; hover uses mint.
-  #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR ) || defined( USE_BATCHING_COLOR )
-    vec3 instTint = diffuseColor.rgb;
-    if (instTint.r < 0.35 && instTint.g > 0.72 && instTint.b > 0.88) {
-      avSelectFlag = 1.0; // Selected structure -> crisp cyan Fresnel highlight
-      diffuseColor.rgb = vec3(1.0);
-    } else if (instTint.r < 0.52 && instTint.g > 0.78 && instTint.b > 0.65) {
-      avSelectFlag = 0.5; // Hover structure -> gentle teal lift
-      diffuseColor.rgb = vec3(1.0);
-    }
-  #endif
-
   vec3 baseTissueRgb = uAvSystemColor;
   if (uAvPaletteMode < 1.5 && avTissueId >= 0.5 && avTissueId <= 24.5) {
     float uCoord = (avTissueId + 0.5) / 32.0;
@@ -235,42 +345,51 @@ float avSelectFlag = 0.0;
   float avCurv = (vAvTissue.b - 0.5) * 0.24 * uAvCurvStrength;
   vec3 shadedRgb = baseTissueRgb * clamp(avAo + avCurv, 0.32, 1.18);
 
-  // Screen-space mip-faded procedural micro-detail keyed by actual per-face tissue class.
-  vec3 avP = vAvLocalPos;
-  float avPxSize = length(fwidth(avP));
-  float avDetailFade = (1.0 - smoothstep(0.0014, 0.0065, avPxSize)) * uAvShaderQuality;
-  if (avDetailFade > 0.001) {
-    vec3 avTint = vec3(1.0);
-    if (abs(avTissueId - 1.0) < 0.5) {
-      // Muscle belly: fine longitudinal-biased fibrous bundles
-      float fibA = avNoise3(vec3(avP.x * 160.0, avP.y * 34.0, avP.z * 160.0));
-      float fibB = avNoise3(vec3(avP.x * 58.0, avP.y * 18.0, avP.z * 58.0));
-      float det = (fibA * 0.6 + fibB * 0.4) - 0.5;
-      avTint = mix(vec3(0.86, 0.77, 0.76), vec3(1.11, 1.01, 0.98), det + 0.5);
-    } else if (avTissueId >= 1.5 && avTissueId <= 6.5) {
-      // Tendon, ligament, fascia, bursa, capsule: silky pearlescent collagen sheen
-      float colN = avNoise3(vec3(avP.x * 130.0, avP.y * 42.0, avP.z * 130.0)) - 0.5;
-      avTint = mix(vec3(0.93, 0.92, 0.89), vec3(1.06, 1.05, 1.03), colN + 0.5);
-    } else if (avTissueId >= 6.5 && avTissueId <= 10.5) {
-      // Bone, cartilage, teeth: mineral micro-grain
-      float bN = (avNoise3(avP * 105.0) * 0.5 + avNoise3(avP * 24.0) * 0.5) - 0.5;
-      avTint = mix(vec3(0.91, 0.89, 0.84), vec3(1.06, 1.05, 1.02), bN + 0.5);
-    } else if (avTissueId >= 19.5 && avTissueId <= 22.5) {
-      // Viscera & mucosa: subtle organic lobular variation
-      float oN = (avNoise3(avP * 48.0) * 0.65 + avNoise3(avP * 130.0) * 0.35) - 0.5;
-      avTint = mix(vec3(0.88, 0.82, 0.80), vec3(1.09, 1.03, 1.00), oN + 0.5);
-    } else {
-      // Vessels, nerves, brain, fat: clean low-aliasing surface grain
-      float gN = avNoise3(avP * 55.0) - 0.5;
-      avTint = mix(vec3(0.94, 0.93, 0.92), vec3(1.05, 1.05, 1.03), gN + 0.5);
+  // Screen-space mip-faded procedural micro-detail (completely skipped when uAvShaderQuality < 0.5).
+  if (uAvShaderQuality > 0.5) {
+    vec3 avP = vAvLocalPos;
+    float avPxSize = length(fwidth(avP));
+    avDetailFade = 1.0 - smoothstep(0.0014, 0.0065, avPxSize);
+    if (avDetailFade > 0.01) {
+      vec3 avTint = vec3(1.0);
+      if (abs(avTissueId - 1.0) < 0.5) {
+        float fibA = avNoise3(vec3(avP.x * 160.0, avP.y * 34.0, avP.z * 160.0));
+        float fibB = avNoise3(vec3(avP.x * 58.0, avP.y * 18.0, avP.z * 58.0));
+        avDetailNoise = (fibA * 0.6 + fibB * 0.4) - 0.5;
+        avTint = mix(vec3(0.86, 0.77, 0.76), vec3(1.11, 1.01, 0.98), avDetailNoise + 0.5);
+      } else if (avTissueId >= 1.5 && avTissueId <= 6.5) {
+        avDetailNoise = avNoise3(vec3(avP.x * 130.0, avP.y * 42.0, avP.z * 130.0)) - 0.5;
+        avTint = mix(vec3(0.93, 0.92, 0.89), vec3(1.06, 1.05, 1.03), avDetailNoise + 0.5);
+      } else if (avTissueId >= 6.5 && avTissueId <= 10.5) {
+        avDetailNoise = (avNoise3(avP * 105.0) * 0.5 + avNoise3(avP * 24.0) * 0.5) - 0.5;
+        avTint = mix(vec3(0.91, 0.89, 0.84), vec3(1.06, 1.05, 1.02), avDetailNoise + 0.5);
+      } else if (avTissueId >= 19.5 && avTissueId <= 22.5) {
+        avDetailNoise = (avNoise3(avP * 48.0) * 0.65 + avNoise3(avP * 130.0) * 0.35) - 0.5;
+        avTint = mix(vec3(0.88, 0.82, 0.80), vec3(1.09, 1.03, 1.00), avDetailNoise + 0.5);
+      } else {
+        avDetailNoise = avNoise3(avP * 55.0) - 0.5;
+        avTint = mix(vec3(0.94, 0.93, 0.92), vec3(1.05, 1.05, 1.03), avDetailNoise + 0.5);
+      }
+      shadedRgb *= mix(vec3(1.0), avTint, avDetailFade);
     }
-    shadedRgb *= mix(vec3(1.0), avTint, avDetailFade);
   }
 
   if (avSelectFlag > 0.75) {
     shadedRgb = mix(shadedRgb * 1.18, vec3(0.14, 0.78, 0.92), 0.24);
   } else if (avSelectFlag > 0.25) {
     shadedRgb = mix(shadedRgb * 1.10, vec3(0.32, 0.88, 0.82), 0.16);
+  }
+  if(uAvViewport.x>0.){
+    vec2 uv=gl_FragCoord.xy/uAvViewport.xy;
+    float z=avDistance(gl_FragCoord.z);
+    float occlusion=0.;
+    for(int i=0;i<8;i++){
+      float a=float(i)*2.39996;
+      vec2 offset=vec2(cos(a),sin(a))*(3.+float(i)*1.25)/uAvViewport.xy;
+      float dz=z-avDistance(texture2D(uAvDepth,uv+offset).r);
+      occlusion+=smoothstep(.001,.006,dz)*(1.-smoothstep(.01,.04,dz));
+    }
+    shadedRgb*=1.-.052*occlusion;
   }
   diffuseColor.rgb *= shadedRgb;
 }`
@@ -279,13 +398,13 @@ float avSelectFlag = 0.0;
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
 {
-  float avPxR = length(fwidth(vAvLocalPos));
-  float avRFade = (1.0 - smoothstep(0.0014, 0.0065, avPxR)) * uAvShaderQuality;
-  float avRVar = (avNoise3(vAvLocalPos * 90.0) - 0.5) * avRFade;
-  vec3 avDNx = dFdx(vNormal);
-  vec3 avDNy = dFdy(vNormal);
-  float avSpecAA = clamp((dot(avDNx, avDNx) + dot(avDNy, avDNy)) * 0.55, 0.0, 0.48);
-  roughnessFactor = clamp(avTissueRough + avRVar * 0.12 + avSpecAA, 0.18, 0.94);
+  if (uAvShaderQuality > 0.5) {
+    vec3 avDNx = dFdx(vNormal);
+    vec3 avDNy = dFdy(vNormal);
+    avGradN = dot(avDNx, avDNx) + dot(avDNy, avDNy);
+  }
+  float avSpecAA = clamp(avGradN * 0.55, 0.0, 0.48);
+  roughnessFactor = clamp(avTissueRough + avDetailNoise * avDetailFade * 0.12 + avSpecAA, 0.18, 0.94);
 }`
       )
       .replace(
@@ -294,10 +413,12 @@ float avSelectFlag = 0.0;
 {
   vec3 avN = normalize(vNormal);
   vec3 avV = normalize(vViewPosition);
-  vec3 avRNx = dFdx(vNormal);
-  vec3 avRNy = dFdy(vNormal);
-  float avRimAA = 1.0 - clamp((dot(avRNx, avRNx) + dot(avRNy, avRNy)) * 1.4, 0.0, 0.85);
+  float avRimAA = 1.0 - clamp(avGradN * 1.4, 0.0, 0.85);
   float avFresnel = pow(1.0 - clamp(abs(dot(avN, avV)), 0.0, 1.0), 2.4);
+  if(uAvTransmission>0. && (avTissueId==1. || (avTissueId>=18. && avTissueId<=22.))){
+    float back=pow(max(0.,dot(-avN,normalize(vec3(.4,.6,-.65)))),2.);
+    totalEmissiveRadiance+=vec3(.13,.034,.018)*back*(.2+avFresnel);
+  }
   if (avSelectFlag > 0.75) {
     // High-contrast cyan selection rim (#22d3ee) visible over red muscle, bone, or vessels.
     totalEmissiveRadiance += vec3(0.06, 0.62, 0.78) * (0.14 + 0.95 * avFresnel);

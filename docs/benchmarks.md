@@ -89,3 +89,22 @@ Measured against the baked `--publishable` dataset (`2,799` structures, `7` syst
 | `/api/v1/structures/search` latency (`Server-Timing`) | **`0.50–0.78 ms`** | **`< 5 ms`** (PASS) |
 | `/api/v1/manifest` payload (raw / gzip / brotli) | `1.74 MiB` / `244 KiB` / `230 KiB` | — |
 | `/assets/baked/shards/*.glb` cache headers | `public, max-age=31536000, immutable` + `nosniff` | Immutable caching (PASS) |
+
+## Experimental inspection bake (2026-12-26)
+
+A local release bake on AMD Ryzen 9 7950X3D with Blender 3.6.23 and the Z-Anatomy master export took 5.18 s for the baker stage. The [inspection configuration](study-tools.md#optional-detail-levels) retained 2,799 structures (2,669 matched, 130 unmatched) and excluded 25. Base LOD0 contained 2,491,736 triangles at 18.02 MiB and LOD1 contained 662,410 triangles at 8.64 MiB. These totals exclude the extra Ultra and Macro shards. This measurement predates final client integration.
+
+## Stage 4 — Clipping Plane CPU/GPU Optimization Profile (2026-12-26)
+
+Measured on the live `2,799`-structure `--publishable` dataset (`662,410` `LOD1` triangles across 7 systems) before vs after eliminating per-frame material/picker mutations, restricting `DoubleSide` off fine vessels/nerves/lymphatics, injecting a `!gl_FrontFacing` early-exit interior shader, and adding debounced coarse CPU bounding-sphere culling:
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Material `.clippingPlanes` / `.side` mutations per 120-frame freehand sweep | `120 × 14` (`1,680`) | **`1 × 14`** (on enable only; `0` during sweep) |
+| `picker.markDirty()` invalidations per 120-frame freehand sweep | `120` (forced full CPU raycast every frame) | **`0`** during sweep |
+| Fine micro-fragment systems (`vascular`, `nervous`, `lymphatic`) under clip | `DoubleSide` (`292,090` tris = `44.1%` doubled) | **`FrontSide`** (`0%` backface overdraw) |
+| Solid interior cut backfaces (`skeletal`, `muscular`, `visceral`, `connective`) | Full PBR + 4 lights + Fresnel + noise | **`!gl_FrontFacing` early-exit** (1 palette fetch, `0` PBR lighting) |
+| Coarse CPU sphere culling time (`2,799` structures) | `n/a` (`0%` culled) | **`0.005–0.129 ms`** (`2.5 cm` / `2.5°` debounced) |
+| Culled structures — Axial mid-cut (`y = 0.5`) / lower (`y = 0.3`) / upper (`y = 0.7`) | `0` (`0%`) | **`1,793` (`64.1%`)** / **`2,307` (`82.4%`)** / **`1,282` (`45.8%`)** |
+| Culled structures — Sagittal (`x = 0.5`) / Coronal (`z = 0.5`) | `0` (`0%`) | **`780` (`27.9%`)** / **`723` (`25.8%`)** |
+| MR depth-only hand occluder geometry (`XRHand`) | Not implemented (`renderOrder = 94` CGI overlay) | **`3` `InstancedMesh` draws** (`renderOrder = -10`, `colorWrite: false, depthWrite: true`) |

@@ -44,7 +44,7 @@ export function computeSystemSpreadOffset(spreadSlot, totalSystems, factor) {
 export function computeDynamicSpreadOffsets(
   visibleSystems,
   factor,
-  { layout = "gallery", activeSystemId = null, gapMeters = 0.24 } = {}
+  { layout = "gallery", activeSystemId = null, gapMeters = 0.24, wrapCarousel = false } = {}
 ) {
   const out = new Map();
   const t = clamp01(factor);
@@ -53,6 +53,15 @@ export function computeDynamicSpreadOffsets(
   if (n === 1 || t <= 0) {
     for (const s of visibleSystems) out.set(s.id, [0, 0, 0]);
     return out;
+  }
+
+  // In a room, wrap the row around the active system instead of pushing its far end through a wall.
+  if (layout === "carousel" && wrapCarousel) {
+    const active = visibleSystems.findIndex(s => s.id === activeSystemId);
+    if (active >= 0) {
+      const start = (active - Math.floor(n / 2) + n) % n;
+      visibleSystems = visibleSystems.slice(start).concat(visibleSystems.slice(0, start));
+    }
   }
 
   // Compute cumulative non-overlapping horizontal centers from real system widths.
@@ -347,8 +356,8 @@ export function computeDrilldownFraming(
   targetStructures,
   viewerPos = [0, 1.45, 0],
   forwardDir = [0, 0, -1],
-  desiredSpan = 0.85,
-  distance = 1.05
+  desiredSpan = 0.55,
+  distance = 0.95
 ) {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -361,12 +370,13 @@ export function computeDrilldownFraming(
     maxZ = Math.max(maxZ, s.bbox_max[2]);
   }
   if (!Number.isFinite(minX)) {
-    return { centroid: [0, 1.0, 0], diag: 0.5, scale: 1.5, rootPos: [0, 0, -1.2] };
+    return { centroid: [0, 1.0, 0], diag: 0.5, scale: 1.25, rootPos: [0, 0, -1.2] };
   }
 
   const centroid = [0.5 * (minX + maxX), 0.5 * (minY + maxY), 0.5 * (minZ + maxZ)];
-  const diag = Math.max(0.08, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ));
-  const scale = Math.max(1.2, Math.min(4.5, desiredSpan / diag));
+  const diag = Math.max(0.12, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ));
+  // Cap inspection scale to a sane range (~0.45-0.65 m target organ span, max 3.0x)
+  const scale = Math.max(1.0, Math.min(3.0, desiredSpan / diag));
 
   const flen = Math.hypot(forwardDir[0], forwardDir[1], forwardDir[2]) || 1.0;
   const anchor = [
@@ -393,6 +403,7 @@ export function computeDrilldownFraming(
  * 6. Deep fascia envelope toggle (`showFascia === false`)
  */
 export function isStructureVisible(structure, state) {
+  if (state.compareIds) return state.compareIds.has(structure.id);
   if (state.drilldownIds && state.drilldownIds.size > 0) {
     if (state.drilldownHideOthers) {
       return state.drilldownIds.has(structure.id);

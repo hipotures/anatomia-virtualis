@@ -20,7 +20,9 @@ export class RemoteSessionClient {
     const es = new EventSource(url);
     this._source = es;
 
-    es.addEventListener("connected", () => {
+    es.addEventListener("connected", (e) => {
+      if(es!==this._source)return;
+      for(const event of JSON.parse(e.data).snapshot || [])this.onCommand?.(event.command,event);
       this.onStatusChange?.("connected", code);
     });
     es.addEventListener("command", (e) => {

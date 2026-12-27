@@ -261,6 +261,8 @@ pub fn write_minimal_glb(node_name: &str, za_name: &str, mesh: &IndexedMesh) -> 
 /// Optional provenance inputs supplied from CLI (`--source-sha256`, `--dataset-revision`).
 #[derive(Debug, Clone, Default)]
 pub struct BakeOptions {
+    pub emit_ultra: bool,
+    pub macro_glb: Option<std::path::PathBuf>,
     pub dataset_revision: String,
     pub source_sha256: String,
     pub retain_unmatched_geometry: bool,
@@ -597,10 +599,63 @@ pub fn bake_atlas_with_geometry(
         }
         s.primary_tissue = analysis.primary_tissue as u8;
         s.fiber_axis = analysis.fiber_axis;
-        s.dissection_layer =
-            infer_dissection_layer(&s.system_id, analysis.primary_tissue, &s.za_name);
+        // Teaching groups for the shoulder cuff and posterior knee, not surgical planes.
+        s.dissection_layer = match s.ta2_code.as_deref() {
+            Some("2457" | "2458" | "2459" | "2460" | "2665" | "2619") => 4,
+            Some("2453" | "2454" | "2455" | "2658" | "2659" | "2614") => 5,
+            Some("1885" | "1888" | "1890" | "1891" | "1765") => 1,
+            _ => infer_dissection_layer(&s.system_id, analysis.primary_tissue, &s.za_name),
+        };
     }
 
+    // Only structures present in the filtered base catalog can supply macro geometry.
+    let mut macro_meshes = HashMap::new();
+    if let Some(path) = &options.macro_glb {
+        let bytes = fs::read(path)?;
+        let allowed: HashMap<_, _> = manifest
+            .structures
+            .iter()
+            .map(|s| (s.za_name.as_str(), s))
+            .collect();
+        let mut changed = Vec::new();
+        for item in read_glb_meshes(&bytes)? {
+            let name = item.za_name.unwrap_or(item.node_name);
+            let Some(s) = allowed.get(name.as_str()) else {
+                continue;
+            };
+            let mut mesh = item.mesh;
+            let source = &mesh_by_za[&name];
+            if mesh.indices.len() <= source.mesh.indices.len() {
+                continue;
+            }
+            anyhow::ensure!(
+                source.material_slots == item.material_slots
+                    && item.tri_material_slots.len() == mesh.indices.len() / 3,
+                "Incompatible macro materials on {name}"
+            );
+            mesh.tri_tissue_ids = item
+                .tri_material_slots
+                .iter()
+                .map(|&idx| {
+                    item.material_slots.get(idx as usize).map_or(0, |mat| {
+                        classify_blender_material(mat, &s.system_id, &name) as u8
+                    })
+                })
+                .collect();
+            analyze_and_populate_surface_attributes(&mut mesh);
+            changed.push(name.clone());
+            macro_meshes.insert(name, mesh);
+        }
+        anyhow::ensure!(!changed.is_empty(), "No publishable macro geometry changed");
+        changed.sort();
+        fs::create_dir_all(out_dir)?;
+        fs::write(
+            out_dir.join("macro_source.json"),
+            serde_json::to_string_pretty(
+                &serde_json::json!({"source_sha256":sha256_hex(&bytes),"objects":changed}),
+            )?,
+        )?;
+    }
     let shards_dir = out_dir.join("shards");
     fs::create_dir_all(&shards_dir)
         .with_context(|| format!("failed to create {}", shards_dir.display()))?;
@@ -644,6 +699,26 @@ pub fn bake_atlas_with_geometry(
 
         let lod0 = build_system_shard_glb(&lod0_file, &entries, LodLevel::Lod0)?;
         let lod1 = build_system_shard_glb(&lod1_file, &entries, LodLevel::Lod1)?;
+        let mut extras = Vec::new();
+        if options.emit_ultra {
+            let path = format!("shards/{}_ultra.glb", sys.id);
+            extras.push((
+                LodLevel::Ultra,
+                build_system_shard_glb(&path, &entries, LodLevel::Ultra)?,
+            ));
+        }
+        if entries.iter().any(|e| macro_meshes.contains_key(e.za_name)) {
+            for entry in &mut entries {
+                if let Some(m) = macro_meshes.get(entry.za_name) {
+                    entry.mesh = m;
+                }
+            }
+            let path = format!("shards/{}_macro.glb", sys.id);
+            extras.push((
+                LodLevel::Macro,
+                build_system_shard_glb(&path, &entries, LodLevel::Macro)?,
+            ));
+        }
         let structure_count = entries.len();
         drop(entries);
 
@@ -661,6 +736,16 @@ pub fn bake_atlas_with_geometry(
             }
         }
 
+        for (lod, shard) in extras {
+            fs::write(out_dir.join(&shard.meta.file), &shard.glb_bytes)?;
+            for &idx in indices {
+                let s = &mut manifest.structures[idx];
+                if let Some(anchors) = shard.pin_anchors.get(&s.id) {
+                    s.pin_anchors.insert(lod, anchors.clone());
+                }
+            }
+            sys.shards.insert(lod, shard.meta);
+        }
         total_raw_tris += sys_raw_tris;
         total_lod0_tris += u64::from(lod0.meta.triangle_count);
         total_lod1_tris += u64::from(lod1.meta.triangle_count);

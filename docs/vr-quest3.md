@@ -55,30 +55,47 @@ Executed via `scripts/verify_m3.mjs` against live `./target/release/av-server`:
 - On-panel A–Z VR keyboard search against live `/api/v1/structures/search` (`kosc udowa` → `Kość udowa`, `sternum` → `Sternum`): **PASS**
 - Live HTTP `200 OK` delivery for all VR modules: **PASS**
 
-## 6. Mixed Reality Passthrough, Freehand Clipping & Focus Drill-down (M4)
+## 6. Mixed Reality Passthrough, Real-World Depth Occlusion, Central Pivot & Floor Calibration (M4)
 
-- **VR ↔ MR Passthrough (`immersive-vr` ↔ `immersive-ar`):**
-  - Triggered from the desktop `MR` button or the VR `ctrl` panel (`Switch -> MR` / `Switch -> VR`).
-  - Sets transparent clear color (`renderer.setClearColor(0x000000, 0.0)`), clears scene background, and hides the studio floor grid so the `1:1` body stands cleanly in room space; cleanly restores `#060910` backdrop and floor grid on exit or return to VR.
-- **Freehand Oblique Clipping Plane:**
-  - Selecting `Freehand` on the `ctrl` panel binds the shared `THREE.Plane` and wireframe/translucent cut-frame indicator directly to the left Touch Plus controller pose.
-  - `Freeze` / `Unfreeze` locks the oblique cut plane in world space so the user can inspect the cross-section hands-free; `polygonOffset` on anatomical materials prevents coplanar z-fighting.
-- **Focus Drill-down:**
-  - Triggered from Desktop Inspector or VR `info` panel (`Drill-down` / `Exit Drill`).
-  - Collects the selected structure + logical descendants (or regional/system sub-assembly for leaf structures), frames it ~`1.05 m` ahead at ~`0.85 m` span (`1.2×–4.5×`), switches explosion vectors solely for the target group to `explode_local`, and triggers a non-blocking Web Worker `LOD0` upgrade for the target system(s).
-- **Automated M4 checks (`scripts/verify_m4.mjs`):**
-  - Freehand oblique plane normalization, origin distance `= 0`, and flip inversion: **PASS**
-  - Focus Drill-down grouping, front-of-viewer framing, `explode_local` isolation, and visibility filtering: **PASS**
-  - Live `Frontal bone` cranial drill-down + skeletal `LOD0` WASM decode over HTTP: **PASS**
+- **WebXR Session Feature Request & Live `XR CAPABILITIES` Diagnostics:**
+  - Both `<a-scene webxr="...">` and the tiered AR entry wrapper (`buildMrSessionInitTiers()` in `web/static/mr-occlusion.js`) request `requiredFeatures: ["local-floor"]` and `optionalFeatures: ["local-floor", "bounded-floor", "hand-tracking", "depth-sensing", "mesh-detection", "plane-detection", "hit-test"]` with `depthSensing: { usagePreference: ["gpu-optimized", "cpu-optimized"], dataFormatPreference: ["luminance-alpha", "float32", "unsigned-short"] }`, falling back gracefully if a browser rejects GPU depth or optional features.
+  - The right VR/MR telemetry panel (`info`) displays a live **`XR CAPABILITIES`** readout from the active `XRSession` / `XRFrame`:
+    - `Hands: ACTIVE (N) / IDLE (0) / UNSUPPORTED`
+    - `Depth Occl: GPU / CPU / WAIT / OFF / UNSUPPORTED`
+    - `Room Mesh: N meshes / UNSUPPORTED`
+    - `Ref Space` (`local-floor`), active standing height in meters, and calibrated floor trim offset (`±cm`).
+- **Real Physical Occlusion in MR (`web/static/mr-occlusion.js`, `web/static/vr-hands.js`):**
+  - **WebXR Depth Sensing (primary):** runs a lightweight 2-triangle per-eye hardware depth pre-pass (`renderOrder = -12`, `colorWrite: false, depthWrite: true, depthFunc: AlwaysDepth`) supporting both `gpu-optimized` (`XRWebGLBinding.getDepthInformation`, linear & hyperbolic finite/infinite far) and `cpu-optimized` (`XRFrame.getDepthInformation`) depth buffers with a `+2.5 cm` anti-shimmer bias. Real furniture (piano, desk, walls) AND real hands (even while holding Touch Plus controllers) occlude farther virtual anatomy with zero `discard` penalty inside PBR anatomy shaders.
+  - **WebXR Room Mesh / Plane Occlusion (`mesh-detection` / `plane-detection`):** builds depth-only room occluders (`renderOrder = -10`) updated strictly on `lastChangedTime` changes, with a 3-second **`Room Wire`** verification toggle on `ctrl`.
+  - **`XRHand` Depth Occluders (fallback / `HandsOnly` mode):** 3 lightweight `InstancedMesh` depth-only occluders (joints, phalanges, palm hulls) at `renderOrder = -10` whenever `Env Occlusion` is set to `HandsOnly` or depth sensing is unavailable.
+  - Toggleable directly on the MR control panel: **`Occl:Depth` → `Occl:RoomMesh` → `Occl:HandsOnly` → `Occl:Off`**.
+- **Canonical Central-Axis Rotation Pivot & `1.75 m` Standing Height Normalization:**
+  - `computeCanonicalAnatomyPivot()` computes `(pivotX, pivotZ)` from the **skeletal system** bounding box midpoint and `pivotY` from the full-body lowest foot vertex (`bbox_min.y = 0.0034 m`, raw baked height `1.7041 m`).
+  - All inner anatomy meshes live inside `pivotGroup` offset by `(-pivotX, -pivotY, -pivotZ)` and scaled uniformly to **`1.75 m`** by default (selectable in Settings and VR/MR `ctrl` panel: `1.65 m` / `1.75 m` / `1.85 m` / `Raw`). All user rotation, grabbing, scaling, and floor placement operate exclusively on `#anatomy-root`, ensuring `180°` yaw rotation spins cleanly through the central vertical spine/pelvis axis (`< 1 cm` drift, `minY === 0`).
+  - In MR, Right Stick X spins `#anatomy-root` in place around its central vertical axis so the body stays planted on the physical floor instead of rotating the room frame.
+- **Non-Scaling Organ Selection & Safe Drill-down:**
+  - Clicking/picking any anatomical structure with mouse, controller Trigger, or hand pinch **never** mutates `#anatomy-root.scale`, `.position`, or `.rotation`; it only highlights the organ and populates the Inspector.
+  - Region preset buttons in VR/MR keep `1:1` scale on the floor rather than inflating the assembled body. Explicit `Drill-down` hides unrelated structures, caps inspection span to ~`0.55 m` (`max 3.0×`), and restores the exact prior `position`, `scale`, and `yaw` on `Exit Drill`.
+- **Fast MR Floor Calibration:**
+  - Baseline `local-floor` (`y = 0`) plus MR `ctrl` panel tools: **`Touch Floor`** (touch controller to real floor + pull Trigger to sample `floorYOffset`), **`Floor -2cm`** / **`Floor +2cm`** trim buttons, and **`Place Floor`** (`1.5 m` ahead, facing user, clamped to `y >= floorYOffset` with `12 cm` magnetic floor snap on release).
+  - **Platform caveat (Meta Horizon OS Stationary Guardian):** Meta Quest OS's own blue/red Stationary Boundary circle is enforced by the OS and cannot be disabled by WebXR; switch to *Roomscale Boundary* in Quest Quick Settings for unrestricted walking.
+- **WebXR Hand Tracking Gestures (`web/static/vr-hands.js`, `web/static/hand-logic.js`):**
+  - Auto-switches per hand the instant `inputSource.hand` appears; combines native `targetRaySpace`, `selectstart`/`selectend`, and `22 mm / 35 mm` hysteresis pinch with visible hand rays + pinch rings.
+  - 1-hand pinch clicks/drags panels, taps to select/peel, or holds & drags to move/rotate the body (`y >= floorYOffset`); 2-hand index pinch scales; 2-hand middle pinch sculpts zero-CPU `Explode`.
+- **Clipping Plane & 2-Halves Split Optimization (`web/static/anatomy-scene.js`, `web/static/materials.js`):**
+  - Persistent `THREE.Plane` arrays (zero per-frame material mutations or `picker.markDirty()`), `FrontSide` preserved on fine tubular systems (`vascular`, `nervous`, `lymphatic` = `44.1%` of `LOD1` tris), `!gl_FrontFacing` fast interior exit on solid systems, and debounced coarse CPU sphere culling (`26–82%` structures culled).
+- **Automated M4 & MR/Hand checks (`scripts/verify_m4.mjs`, `scripts/verify_hands.mjs`):**
+  - Freehand oblique plane, Focus Drill-down, central-axis `180°` pivot (`< 1 cm` drift, `minY === 0`), `1.75 m` height normalization, non-scaling organ selection, WebXR AR session feature tiers, depth-to-NDC math, and mocked `XRHand` occlusion/gestures: **PASS**
 
 ## 7. 3D Pin Quizzes ("Egzamin szpilkowy") & Remote Instructor SSE (M5)
 
 - **3D Pin Quiz API (`POST /api/v1/quiz/generate`) & Client (`web/static/quiz.js`):**
-  - **`identify_pin`:** places a depth-tested 3D exam pin (`quiz-pin-marker`) on the target structure's centroid (ghosting surrounding layers for deeper structures) and presents 4 deduplicated LA/PL/EN choices.
-  - **`find_structure`:** prompts the user with a structure name and evaluates direct 3D mouse clicks or VR Touch Plus laser picks, accepting bilateral twins that share the same TA2 code (e.g. `Femur.l` / `Femur.r`), with 3 progressive hints (`System` → `Region` → `Ghost Reveal`).
+  - **`identify_pin`:** places a depth-tested 3D exam pin (`quiz-pin-marker`) on a visible surface anchor when available, falling back to the centroid (ghosting surrounding layers for deeper structures) and presents 4 deduplicated LA/PL/EN choices.
+  - **`find_structure`:** prompts the user with a structure name and evaluates direct 3D mouse clicks or VR Touch Plus laser picks, accepting bilateral twins that share the same TA2 code (e.g. `Femur.l` / `Femur.r`), with 3 progressive hints in study mode (`System` → `Region` → `Ghost Reveal`).
   - **VR-native loop:** selectable from the right spatial panel (`info` → `Pin Quiz` tab) with zero desktop keyboard required.
 - **Remote Instructor SSE (`GET /api/v1/session/{code}/events`, `POST /api/v1/session/{code}/command`):**
   - In-memory `tokio::sync::broadcast` rooms keyed by short room codes (e.g. `MED1`), with 15 s SSE keep-alive and optional `?session=MED1` auto-join URL parameter for Quest 3 Browser.
+  - Writes require the server instructor token. See [session setup](study-tools.md#instructor-sessions). Exam mode ignores remote commands.
   - Supported live commands: `highlight`, `explode`, `toggle_system`, `clip`, `push_pin`, `clear_pin`, and `reset`.
 - **Automated M5 checks (`scripts/verify_m5.mjs`):**
   - ES module syntax across `quiz.js`, `remote-sse.js`, `api.js`, `anatomy-scene.js`, `ui.js`, `vr-panels.js`, `app.js`: **PASS**

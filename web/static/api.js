@@ -47,9 +47,10 @@ export async function generateQuiz(payload) {
 }
 
 export async function sendSessionCommand(code, command) {
+  const token=document.getElementById("instructor-key").value;
   const resp = await fetch(`/api/v1/session/${encodeURIComponent(code)}/command`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization:"Bearer "+token },
     body: JSON.stringify(command),
   });
   if (!resp.ok) {

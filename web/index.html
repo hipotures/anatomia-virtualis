@@ -16,8 +16,8 @@
     background="color: #060910"
     renderer="antialias: true; alpha: true; colorManagement: true; foveationLevel: 1"
     loading-screen="enabled: false"
-    webxr="optionalFeatures: local-floor, bounded-floor, hand-tracking"
-    vr-mode-ui="enabled: true"
+    webxr="referenceSpaceType: local-floor; requiredFeatures: local-floor; optionalFeatures: local-floor, bounded-floor, hand-tracking, depth-sensing, mesh-detection, plane-detection, hit-test"
+    xr-mode-ui="enabled: true; XRMode: xr"
     keyboard-shortcuts="enterVR: false"
   >
     <a-entity id="world"></a-entity>
@@ -30,6 +30,27 @@
   </a-scene>
 
   <div id="ui-layer" class="av-ui">
+    <div id="global-search" class="tm-panel av-panel">        <!-- Multilingual Search -->
+        <section class="av-section">
+          <label class="av-label" for="search-input" data-i18n="lblSearch">Search Structures</label>
+          <div class="tm-clearable">
+            <input
+              id="search-input"
+              class="tm-input av-input"
+              type="search"
+              placeholder="e.g. sternum, kość udowa, aorta…"
+              autocomplete="off"
+            >
+            <span class="tm-input-clear">
+              <button id="btn-search-clear" type="button" class="tm-input-clear__btn" aria-label="Clear search">×</button>
+            </span>
+          </div>
+          <div id="search-results" class="av-search-results" hidden></div>
+        </section></div>
+    <div class="av-panel av-toolbar" id="view-tools">
+      <canvas id="view-cube" width="120" height="120" aria-label="Orientation cube"></canvas>
+      <button type="button" class="tm-btn tm-btn--sm" data-view="Front">Front</button><button type="button" class="tm-btn tm-btn--sm" data-view="Back">Back</button><button type="button" class="tm-btn tm-btn--sm" data-view="Left">Left</button><button type="button" class="tm-btn tm-btn--sm" data-view="Right">Right</button><button type="button" class="tm-btn tm-btn--sm" data-view="Top">Top</button><button type="button" class="tm-btn tm-btn--sm" data-view="Bottom">Bottom</button><button type="button" class="tm-btn tm-btn--sm" data-view="Fit">Fit</button>
+    </div>
     <!-- Left Control Deck (The Mechanics) -->
     <aside id="control-panel" class="tm-panel av-panel av-panel--left">
       <header class="av-panel__head">
@@ -49,6 +70,7 @@
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Environment mode">
             <button type="button" class="tm-segmented__option" data-env-mode="studio" aria-pressed="true" data-i18n="envStudio">Studio</button>
             <button type="button" class="tm-segmented__option" data-env-mode="theatrum" aria-pressed="false" data-i18n="envTheatrum">Theatrum</button>
+            <button type="button" class="tm-segmented__option" data-env-mode="lab">Lab</button>
             <button type="button" class="tm-segmented__option" data-env-mode="mr" aria-pressed="false" data-i18n="envMr" title="Enter Mixed Reality Passthrough (Quest 3) or Theatrum fallback on desktop">MR</button>
           </div>
           <div class="av-label-row">
@@ -62,23 +84,7 @@
           </div>
         </section>
 
-        <!-- Multilingual Search -->
-        <section class="av-section">
-          <label class="av-label" for="search-input" data-i18n="lblSearch">Search Structures</label>
-          <div class="tm-clearable">
-            <input
-              id="search-input"
-              class="tm-input av-input"
-              type="search"
-              placeholder="e.g. sternum, kość udowa, aorta…"
-              autocomplete="off"
-            >
-            <span class="tm-input-clear">
-              <button id="btn-search-clear" type="button" class="tm-input-clear__btn" aria-label="Clear search">×</button>
-            </span>
-          </div>
-          <div id="search-results" class="av-search-results" hidden></div>
-        </section>
+
 
         <!-- Dissection Modes & Continuous Explosion -->
         <section class="av-section">
@@ -127,11 +133,7 @@
             <button type="button" class="tm-segmented__option" data-pose="prone" aria-pressed="false" data-i18n="poseProne">Prone</button>
           </div>
 
-          <span class="av-label" data-i18n="lblGeometry">Geometry Detail</span>
-          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Geometry detail">
-            <button type="button" class="tm-segmented__option" data-lod="lod1" aria-pressed="true" data-i18n="lod1">LOD1 (Quest)</button>
-            <button type="button" class="tm-segmented__option" data-lod="lod0" aria-pressed="false" data-i18n="lod0">LOD0 (High)</button>
-          </div>
+
           <span class="av-label" data-i18n="lblPalette">Tissue Palette</span>
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Tissue palette">
             <button type="button" class="tm-segmented__option" data-palette="realistic" aria-pressed="true" data-i18n="palRealistic">Realistic</button>
@@ -172,13 +174,62 @@
           </div>
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Clipping plane axis">
             <button type="button" class="tm-segmented__option" data-clip="off" aria-pressed="true" data-i18n="clipOff">Off</button>
-            <button type="button" class="tm-segmented__option" data-clip="x" aria-pressed="false">X</button>
-            <button type="button" class="tm-segmented__option" data-clip="y" aria-pressed="false">Y</button>
-            <button type="button" class="tm-segmented__option" data-clip="z" aria-pressed="false">Z</button>
+            <button type="button" class="tm-segmented__option" data-clip="x" aria-pressed="false">Sagittal</button>
+            <button type="button" class="tm-segmented__option" data-clip="y" aria-pressed="false">Axial</button>
+            <button type="button" class="tm-segmented__option" data-clip="z" aria-pressed="false">Coronal</button>
           </div>
           <input id="clip-slider" class="av-range" type="range" min="0" max="100" value="50" aria-label="Clipping plane position">
         </section>
 
+        <details class="av-tools">
+          <summary>Section lab</summary>
+          <div class="av-section">
+          <label>Slab thickness (mm) <input type="number" id="slab" min="0" max="1700" value="0" class="tm-input"></label>
+          <label>Second plane <select id="plane2" class="tm-select"><option value="off">Off</option><option value="x">Sagittal</option><option value="y">Axial</option><option value="z">Coronal</option></select></label>
+          <input type="range" class="av-range" id="plane2-pos" value="50" aria-label="Second plane offset">
+          <label><input id="plane2-flip" type="checkbox" class="tm-switch"> Flip second</label>
+          <label><input id="crop" type="checkbox" class="tm-switch"> Crop box · XYZ and size</label>
+          <input type="range" class="av-range" id="crop-x" min="1" value="50" aria-label="Crop x"><input type="range" class="av-range" id="crop-y" min="1" value="50" aria-label="Crop y"><input type="range" class="av-range" id="crop-z" min="1" value="50" aria-label="Crop z"><input type="range" class="av-range" id="crop-size" min="1" value="50" aria-label="Crop size">
+          <label><input id="slice" type="checkbox" class="tm-switch"> Contours + 2D section</label>
+          <label><input id="fill" type="checkbox" checked class="tm-switch"> Fill closed paths</label>
+          <small class="av-subtitle">Select a plane above. Primary cut only. Approximate surface reconstruction.</small>
+          <canvas id="slice-map" width="1024" height="1024" hidden></canvas>
+          <output id="slice-status" class="av-subtitle"></output>
+          </div>
+        </details>
+        <details class="av-tools">
+          <summary>Study tools</summary>
+          <div class="av-section">
+          <label>Measure <select id="measure" class="tm-select"><option value="0">Off</option><option value="2">Distance</option><option value="3">Angle</option></select></label>
+          <output id="measurement" class="av-mono"></output>
+          <small class="av-subtitle">Click two or three surfaces. Measures displayed geometry including moved parts.</small>
+          <label>Local explode radius (cm) <input type="number" min="1" max="100" value="24" id="radius" class="tm-input"></label>
+          <label>Hidden parts <select class="tm-select" id="hidden-parts"></select></label>
+          <button class="tm-btn tm-btn--sm" id="reveal">Restore part</button>
+          <small class="av-subtitle">Layer order is approximate. Drag an extracted part to move it. Shift-drag to rotate.</small>
+          </div>
+        </details>
+        <details class="av-tools">
+          <summary>Registered reference</summary>
+          <div class="av-section">
+            <label for="reference-file">CT / MRI · joint / cardiac frames</label>
+            <input id="reference-file" type="file" accept=".json">
+            <input id="reference-index" type="range" min="0" max="0" class="av-range" disabled aria-label="Frame">
+            <button type="button" class="tm-btn tm-btn--sm" id="reference-close">Close reference</button>
+            <output id="reference-status" class="av-subtitle"></output>
+          </div>
+        </details>
+        <details class="av-tools">
+          <summary>My preparations</summary>
+          <div class="av-section">
+          <input id="prep-name" class="tm-input" maxlength="64" placeholder="Preparation name" aria-label="Preparation name">
+          <textarea id="notes" class="tm-input" maxlength="8192" placeholder="Study notes" aria-label="Study notes"></textarea>
+          <select id="prep-list" class="tm-select" aria-label="Saved preparations"></select>
+          <div class="av-btn-row"><button class="tm-btn tm-btn--sm" id="prep-save">Save</button><button class="tm-btn tm-btn--sm" id="prep-load">Load</button><button class="tm-btn tm-btn--sm" id="prep-export">Export</button><button class="tm-btn tm-btn--sm" id="prep-import">Import</button></div>
+          <input type="file" id="prep-file" accept=".json" hidden>
+          <output id="prep-status" class="av-subtitle"></output>
+          </div>
+        </details>
         <!-- M5: 3D Pin Quiz ("Egzamin szpilkowy") -->
         <section class="av-section">
           <span class="av-label" data-i18n="lblQuiz">3D Pin Quiz</span>
@@ -186,46 +237,34 @@
             <button id="btn-quiz-identify" type="button" class="tm-btn tm-btn--sm" data-i18n="quizIdentify">Identify Pin (5Q)</button>
             <button id="btn-quiz-find" type="button" class="tm-btn tm-btn--sm" data-i18n="quizFind">Find 3D (5Q)</button>
           </div>
+          <label class="av-switch-label"><input type="checkbox" class="tm-switch" id="quiz-exam"> Exam · no hints</label>
+          <select id="quiz-region" class="tm-select av-input" aria-label="Quiz region"><option value="">All regions</option></select>
           <select id="quiz-system-select" class="tm-select av-input" aria-label="Quiz system filter">
             <option value="">All Systems</option>
           </select>
         </section>
 
-        <!-- M5: Remote Instructor SSE Channel -->
-        <section class="av-section">
-          <div class="av-label-row">
-            <span class="av-label" data-i18n="lblSse">Remote Session (SSE)</span>
-            <span id="sse-status" class="av-mono av-subtitle">offline</span>
-          </div>
-          <div class="av-btn-row">
-            <input id="sse-code-input" class="tm-input av-input av-mono" type="text" maxlength="16" placeholder="Room code (e.g. MED1)" style="flex: 1">
-            <button id="btn-sse-connect" type="button" class="tm-btn tm-btn--sm" data-i18n="sseJoin">Join</button>
-          </div>
-          <div class="av-btn-row av-btn-row--fill">
-            <button id="btn-sse-push-pin" type="button" class="tm-btn tm-btn--sm" data-i18n="ssePushPin">Push Pin</button>
-            <button id="btn-sse-sync-explode" type="button" class="tm-btn tm-btn--sm" data-i18n="sseSyncExplode">Sync Explode</button>
-            <button id="btn-sse-clear" type="button" class="tm-btn tm-btn--sm" data-i18n="sseClearPin">Clear Pin</button>
-          </div>
-        </section>
-      </div>
 
-      <footer class="av-panel__foot">
-        <span class="av-subtitle av-mono">L: LA/PL/EN</span>
-        <button id="btn-settings" type="button" class="tm-btn tm-btn--sm" title="Menu language & browser preferences">
-          ⚙ <span data-i18n="btnSettings">Settings</span>
-        </button>
-      </footer>
-    </aside>
-
-    <!-- Right Structure Inspector, Telemetry & Quiz HUD (The Mechanics) -->
-    <aside id="inspector-panel" class="tm-panel av-panel av-panel--right">
-      <header class="av-panel__head">
-        <span class="tm-panel__title av-brand" data-i18n="inspectorTitle">INSPECTOR</span>
-        <span class="av-subtitle av-mono" data-i18n="inspectorSub">TA2 · LA/PL/EN</span>
-      </header>
-      <div id="quiz-hud" class="av-stack" hidden></div>
-      <div id="inspector-body" class="av-stack"></div>
-      <details class="av-debug-panel">
+        <details class="av-tools"><summary>Technical settings</summary><div class="av-section">
+                    <span class="av-label" data-i18n="lblGeometry">Geometry Detail</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Geometry detail">
+            <button type="button" class="tm-segmented__option" data-lod="lod1" aria-pressed="true" data-i18n="lod1">LOD1 (Quest)</button>
+            <button type="button" class="tm-segmented__option" data-lod="lod0" aria-pressed="false" data-i18n="lod0">LOD0 (High)</button>
+          </div>
+          <label>Inspection <select id="inspection-lod" class="tm-select" aria-describedby="inspection-status">
+            <option value="auto">Auto</option>
+            <option value="lod0">High</option>
+            <option value="ultra">Ultra</option>
+            <option value="macro">Macro</option>
+          </select></label>
+          <output id="inspection-status" for="inspection-lod" class="av-mono" aria-live="polite"></output>
+          <label><input class="tm-switch" id="pca" type="checkbox" checked> Longitudinal fibers</label>
+          <label><input class="tm-switch" id="cavity" type="checkbox" checked> Cavity and curvature</label>
+          <label><input class="tm-switch" id="translucency" type="checkbox"> Soft tissue transmission</label>
+          <label><input class="tm-switch" id="ssao" type="checkbox"> Screen-space AO · desktop</label>
+          <label><input class="tm-switch" id="ibl" type="checkbox"> Studio HDR lighting</label>
+          <label><input class="tm-switch" id="seated" type="checkbox"> Seated XR · no locomotion</label>
+                <details class="av-debug-panel">
         <summary class="av-debug-panel__summary av-mono" data-i18n="lblDebug">Telemetry &amp; Debug</summary>
         <div class="av-stack av-debug-panel__body">
           <div class="av-telemetry av-mono">
@@ -250,6 +289,46 @@
           <div id="debug-shards" class="av-debug-shards av-mono"></div>
         </div>
       </details>
+          </div></details>
+        <details class="av-tools"><summary>Instructor session</summary>
+          <input id="instructor-key" class="tm-input" type="password" placeholder="Instructor token" aria-label="Instructor token" autocomplete="off">
+          <button id="point" class="tm-btn tm-btn--sm">Point at selected part</button>
+                  <!-- M5: Remote Instructor SSE Channel -->
+        <section class="av-section">
+          <div class="av-label-row">
+            <span class="av-label" data-i18n="lblSse">Remote Session (SSE)</span>
+            <span id="sse-status" class="av-mono av-subtitle">offline</span>
+          </div>
+          <div class="av-btn-row">
+            <input id="sse-code-input" class="tm-input av-input av-mono" type="text" maxlength="16" placeholder="Room code (e.g. MED1)" style="flex: 1">
+            <button id="btn-sse-connect" type="button" class="tm-btn tm-btn--sm" data-i18n="sseJoin">Join</button>
+          </div>
+          <div class="av-btn-row av-btn-row--fill">
+            <button id="btn-sse-push-pin" type="button" class="tm-btn tm-btn--sm" data-i18n="ssePushPin">Push Pin</button>
+            <button id="btn-sse-sync-explode" type="button" class="tm-btn tm-btn--sm" data-i18n="sseSyncExplode">Sync Explode</button>
+            <button id="btn-sse-clear" type="button" class="tm-btn tm-btn--sm" data-i18n="sseClearPin">Clear Pin</button>
+          </div>
+        </section>
+        </details>
+      </div>
+
+      <footer class="av-panel__foot">
+        <span class="av-subtitle av-mono">L: LA/PL/EN</span>
+        <button id="btn-settings" type="button" class="tm-btn tm-btn--sm" title="Menu language & browser preferences">
+          ⚙ <span data-i18n="btnSettings">Settings</span>
+        </button>
+      </footer>
+    </aside>
+
+    <!-- Right Structure Inspector, Telemetry & Quiz HUD (The Mechanics) -->
+    <aside id="inspector-panel" class="tm-panel av-panel av-panel--right">
+      <header class="av-panel__head">
+        <span class="tm-panel__title av-brand" data-i18n="inspectorTitle">INSPECTOR</span>
+        <span class="av-subtitle av-mono" data-i18n="inspectorSub">TA2 · LA/PL/EN</span>
+      </header>
+      <div id="quiz-hud" class="av-stack" hidden></div>
+      <div id="inspector-body" class="av-stack"></div>
+
     </aside>
   </div>
 
@@ -287,6 +366,15 @@
           <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Default geometry detail">
             <button type="button" class="tm-segmented__option" data-pref-lod="lod1" aria-pressed="true" data-i18n="lod1">LOD1 (Quest)</button>
             <button type="button" class="tm-segmented__option" data-pref-lod="lod0" aria-pressed="false" data-i18n="lod0">LOD0 (High)</button>
+          </div>
+        </section>
+        <section class="av-section">
+          <span class="av-label">Standing Height (1:1 Scale)</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Default standing height">
+            <button type="button" class="tm-segmented__option" data-pref-height="1.65" aria-pressed="false">1.65 m</button>
+            <button type="button" class="tm-segmented__option" data-pref-height="1.75" aria-pressed="true">1.75 m</button>
+            <button type="button" class="tm-segmented__option" data-pref-height="1.85" aria-pressed="false">1.85 m</button>
+            <button type="button" class="tm-segmented__option" data-pref-height="raw" aria-pressed="false">Raw</button>
           </div>
         </section>
         <section class="av-section">

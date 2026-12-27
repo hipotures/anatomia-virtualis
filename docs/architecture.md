@@ -51,9 +51,9 @@ av-bake (Rust CLI)
    7. Write versioned manifest.json (or compact binary manifest) + build_report.json + ATTRIBUTIONS.md
 ```
 
-### Versioned inter-stage contracts (`schema_version = 1`)
+### Versioned inter-stage contracts
 
-To keep the minimal Blender dumper, offline Rust baker, HTTP/SSE server, and browser WebXR client cleanly decoupled, every boundary exchanges an explicit `schema_version: 1` contract (mirrored in `crates/av-core/src/schema.rs`):
+To keep the minimal Blender dumper, offline Rust baker, HTTP/SSE server, and browser WebXR client cleanly decoupled, each boundary has its own versioned contract (mirrored in `crates/av-core/src/schema.rs`):
 
 1. **`scripts/extract_z_anatomy.py` → `av-bake`**
    - `raw_geometry.glb`: Binary glTF 2.0 containing world-space flattened anatomical mesh nodes (parents unparented with world transforms baked, `.j`/`.g` labels and `<= 1` polygon markers excluded). Every exported node carries `extras.za_name` (exact original Blender object name) and `extras.za_collections` (array of Blender collection names).
@@ -79,6 +79,7 @@ To keep the minimal Blender dumper, offline Rust baker, HTTP/SSE server, and bro
      ```
 2. **`av-bake` → `av-server` & `web/`**
    - `manifest.json` (`schema_version = 2`, backwards-compatible with reading `v1`): build provenance (`dataset_revision`, `source_sha256`, `blender_version`, `baker_version`, `license_profile`: `"publishable" | "all"`), `systems[]`, `structures[]` (including `primary_tissue`, `dissection_layer`, `fiber_axis`, and per-LOD surface `pin_anchors`), and `attributions[]`.
+   - Optional Ultra and Macro system shards extend the detail choices. See [study tools](study-tools.md) for the bake flags and independent version 1 local file formats.
    - `shards/<system_id>_<lod>.glb`: Per-system compressed binary glTF shards (`lod0`, `lod1`) using `EXT_meshopt_compression` + `KHR_mesh_quantization`. All primitives in a shard share a uniform vertex attribute layout (`POSITION`, `NORMAL`, `_AV_TISSUE` `u8x4` normalized `[tissueId, ao, curvature, longCoord]`), zero post-quantization degenerate triangles, split material seams, and deterministic node order matching `StructureRecord.batch_index` (`0..N-1`).
    - `build_report.json`: Deterministic summary of matched structures, unmatched/orphan objects (never silently dropped), filtered counts, excluded NC/unlicensed entries, tissue classification metrics (`tissue_report`), degenerate triangle removals, triangle counts, and shard byte sizes.
    - `ATTRIBUTIONS.md`: Generated third-party provenance and license attribution file reflecting the active build profile.

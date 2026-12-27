@@ -6,6 +6,8 @@ Anatomia Virtualis is a browser-based, self-hosted anatomical exploration and di
 
 Anatomia Virtualis is an educational and visual exploration tool, not a certified clinical, diagnostic, or surgical navigation system.
 
+See [experimental study tools](docs/study-tools.md) for higher-detail baking, preparations, reference packs and instructor access.
+
 ## Planned experience
 
 - Explore the full human body at room scale (`1:1`) in VR or Mixed Reality passthrough, or inspect it on a standard desktop browser.

@@ -32,3 +32,7 @@ Health, readiness and telemetry: /health/live 200 (heartbeat:count 1 -> 2 over 1
 Restart / fresh-root result: Clean restart in 13.44 ms (cold boot 14.97 ms), /health/ready 200 immediately
 Not tested: Incus/Proxmox LXC system container deployment and Pangolin public resource routing (tested in unprivileged Podman OCI runtime)
 ```
+
+### Optional instructor access
+
+Supply `AV_INSTRUCTOR_TOKEN` as a runtime secret to enable session writes. See [instructor sessions](../docs/study-tools.md#instructor-sessions) for the token format and viewer access.

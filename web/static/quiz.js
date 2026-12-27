@@ -116,6 +116,7 @@ export class PinQuizController {
   summary() {
     const total = this.session?.questions?.length || 0;
     return {
+      exam: Boolean(this.exam),
       active: this.isActive(),
       finished: this.finished,
       mode: this.session?.mode || null,

@@ -193,6 +193,7 @@ pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
     }
 
     let (min_tris_floor, ratio, abs_error_min, diag_error_frac) = match lod {
+        LodLevel::Ultra | LodLevel::Macro => (1, 1.0, 0.0, 0.0),
         // High detail for desktop & Focus Drill-down
         LodLevel::Lod0 => (48usize, 0.45f32, 0.0012f32, 0.006f32),
         // Quest 3 stereo full-body budget (<= 800k visible tris across all systems)

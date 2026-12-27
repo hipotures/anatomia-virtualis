@@ -32,13 +32,18 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: ES Module & WebXR Math Verification (M2-M5)
+      - name: ES Module & WebXR Math Verification (M2-M9 and hands)
         run: |
           for f in web/static/*.js; do node --check "$f"; done
           node scripts/verify_m2.mjs
           node scripts/verify_m3.mjs
           node scripts/verify_m4.mjs
           node scripts/verify_m5.mjs
+          node scripts/verify_m6.mjs
+          node scripts/verify_m7.mjs
+          node scripts/verify_m8.mjs
+          node scripts/verify_hands.mjs
+          node scripts/verify_m9.mjs
 
   publish-image:
     name: Build & Publish OCI Image (linux/amd64)

@@ -105,17 +105,6 @@ pub fn generate_quiz(catalog: &AtlasCatalog, req: &QuizGenerateRequest) -> QuizS
         })
         .collect();
 
-    if pool.is_empty() {
-        pool = all
-            .iter()
-            .filter(|s| {
-                req.system
-                    .as_deref()
-                    .is_none_or(|sys| sys.is_empty() || s.system_id == sys)
-            })
-            .collect();
-    }
-
     let total_candidates = pool.len();
     shuffle(&mut pool, &mut rng);
 

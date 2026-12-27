@@ -25,6 +25,12 @@ struct Cli {
     /// If omitted, only catalog metadata (`manifest.json` + `build_report.json`) is generated.
     #[arg(long)]
     raw_glb: Option<PathBuf>,
+    /// Emit optional full-resolution system shards for local inspection.
+    #[arg(long, requires = "raw_glb")]
+    emit_ultra: bool,
+    /// Separate raw export of the same source with selective SUBSURF evaluation.
+    #[arg(long, requires = "raw_glb")]
+    macro_glb: Option<PathBuf>,
 
     /// Path to Z-Anatomy `TA2.csv` multilingual terminology table.
     #[arg(long)]
@@ -80,6 +86,11 @@ fn main() -> Result<()> {
     let raw_meta: RawSceneMeta =
         serde_json::from_str(&raw_meta_str).context("failed to parse raw_scene_meta.json")?;
 
+    anyhow::ensure!(
+        (1..=av_core::schema::SCHEMA_VERSION).contains(&raw_meta.schema_version),
+        "Unsupported raw schema {}",
+        raw_meta.schema_version
+    );
     let ta2_file = fs::File::open(&cli.ta2_csv)
         .with_context(|| format!("failed to open {}", cli.ta2_csv.display()))?;
     let ta2_rows = parse_ta2_csv(ta2_file)?;
@@ -93,6 +104,8 @@ fn main() -> Result<()> {
     };
 
     let opts = BakeOptions {
+        emit_ultra: cli.emit_ultra,
+        macro_glb: cli.macro_glb,
         dataset_revision: cli.dataset_revision,
         source_sha256: cli.source_sha256,
         retain_unmatched_geometry: cli.retain_unmatched,

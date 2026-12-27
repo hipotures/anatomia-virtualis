@@ -2,6 +2,8 @@
 
 Follow a milestone-driven, measurement-first execution strategy. Every milestone must end with reproducible verification and updated documentation. Automated browser checks validate logic, APIs, and WebGL pipelines; physical Meta Quest 3 comfort and stereo frame pacing are tracked separately in [quest3-acceptance-checklist.md](quest3-acceptance-checklist.md).
 
+The [experimental study tools](study-tools.md) implementation is available for evaluation. Final regression and on-device acceptance remain pending.
+
 ---
 
 ## M0 — Workspace Bootstrap, Z-Anatomy Extraction & Rust Baker

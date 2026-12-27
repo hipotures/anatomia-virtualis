@@ -51,6 +51,7 @@ pub struct AppState {
     pub shard_versions: Arc<HashMap<String, String>>,
     pub load_time_ms: f64,
     pub sessions: Arc<SessionHub>,
+    instructor_token: Option<String>,
     pub heartbeat: Arc<HeartbeatTracker>,
 }
 
@@ -93,6 +94,9 @@ impl AppState {
             shard_versions: Arc::new(versions),
             load_time_ms: started.elapsed().as_secs_f64() * 1000.0,
             sessions: Arc::new(SessionHub::new()),
+            instructor_token: std::env::var("AV_INSTRUCTOR_TOKEN")
+                .ok()
+                .filter(|v| v.len() >= 24 && v.bytes().all(|c| c.is_ascii_graphic())),
             heartbeat: Arc::new(HeartbeatTracker::from_env()),
         })
     }
@@ -488,12 +492,17 @@ async fn get_session_events(
         ));
     };
 
-    let mut rx = state.sessions.subscribe(&code).await;
+    let (mut rx, snapshot) = state
+        .sessions
+        .subscribe(&code)
+        .await
+        .map_err(|s| ApiError(s, "Room capacity reached".into()))?;
     let (tx, out_rx) = mpsc::channel::<Result<SseEvent, Infallible>>(32);
 
     let init_payload = json!({
         "session_code": code,
         "status": "connected",
+        "snapshot":snapshot,
     })
     .to_string();
     let _ = tx
@@ -504,7 +513,7 @@ async fn get_session_events(
 
     tokio::spawn(async move {
         loop {
-            match rx.recv().await {
+            match tokio::select! { _=tx.closed()=>break, result=rx.recv()=>result } {
                 Ok(evt) => {
                     if let Ok(data) = serde_json::to_string(&evt)
                         && tx
@@ -515,7 +524,7 @@ async fn get_session_events(
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
@@ -531,6 +540,7 @@ async fn get_session_events(
 async fn post_session_command(
     State(state): State<AppState>,
     Path(raw_code): Path<String>,
+    headers: axum::http::HeaderMap,
     Json(command): Json<RemoteCommand>,
 ) -> Result<Json<Value>, ApiError> {
     let Some(code) = normalize_session_code(&raw_code) else {
@@ -539,7 +549,56 @@ async fn post_session_command(
             "session code must be 1-16 alphanumeric characters".to_string(),
         ));
     };
-    let (event, delivered) = state.sessions.publish(&code, command).await;
+    use subtle::ConstantTimeEq;
+    let token = state
+        .instructor_token
+        .as_ref()
+        .ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "Instructor disabled".into()))?;
+    let supplied = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or_default();
+    if !bool::from(token.as_bytes().ct_eq(supplied.as_bytes())) {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Instructor token required".into(),
+        ));
+    }
+    let catalog = state
+        .catalog
+        .as_ref()
+        .ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "No catalog".into()))?;
+    let valid = match &command {
+        RemoteCommand::ToggleSystem { system_id, .. } => catalog
+            .manifest()
+            .systems
+            .iter()
+            .any(|s| s.id == *system_id),
+        RemoteCommand::Highlight { structure_id, .. }
+        | RemoteCommand::Pointer { structure_id }
+        | RemoteCommand::PushPin { structure_id, .. } => catalog
+            .manifest()
+            .structures
+            .iter()
+            .any(|s| s.id == *structure_id),
+        RemoteCommand::Explode { mode, factor } => {
+            matches!(mode.as_str(), "radial" | "assembled" | "spread")
+                && (0.0..=1.0).contains(factor)
+        }
+        RemoteCommand::Clip { axis, pos, .. } => {
+            matches!(axis.as_str(), "off" | "x" | "y" | "z") && (0.0..=1.0).contains(pos)
+        }
+        _ => true,
+    };
+    if !valid || matches!(&command,RemoteCommand::PushPin{prompt:Some(p),..} if p.len()>1024) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid command".into()));
+    }
+    let (event, delivered) = state
+        .sessions
+        .publish(&code, command)
+        .await
+        .map_err(|s| ApiError(s, "Room command limit".into()))?;
     Ok(Json(json!({
         "delivered_to": delivered,
         "event": event,
@@ -847,6 +906,8 @@ mod tests {
             Some(synthetic_manifest()),
         )
         .expect("state");
+        let mut state = state;
+        state.instructor_token = Some("test-only-instructor-credential".into());
         let sessions = state.sessions.clone();
         let app = build_router(state).await.expect("build router");
 
@@ -870,12 +931,26 @@ mod tests {
         assert_eq!(quiz_json["questions"].as_array().unwrap().len(), 2);
 
         // 2. Subscribe to room MED1 and POST /api/v1/session/med1/command
-        let mut rx = sessions.subscribe("MED1").await;
+        let (mut rx, _) = sessions.subscribe("MED1").await.unwrap();
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/session/med1/command")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"type":"reset"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
         let cmd_resp = app
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/api/v1/session/med1/command")
+                    .header(header::AUTHORIZATION,"Bearer test-only-instructor-credential")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         r#"{"type":"push_pin","structure_id":1,"prompt":"Locate bone","ghost_others":true}"#,
