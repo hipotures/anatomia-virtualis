@@ -1,0 +1,754 @@
+{
+  "schemaVersion": 1,
+  "pack": "red-thread",
+  "revision": 1,
+  "editions": {
+    "quick": {
+      "phases": {
+        "transitionSec": 4,
+        "settleSec": 0.5,
+        "settleFrames": 2,
+        "minHoldSec": 4.5,
+        "watchdogSec": 25,
+        "capture": true,
+        "outroSec": 1
+      },
+      "order": [
+        "hall",
+        "wrist",
+        "route",
+        "peel",
+        "split",
+        "reveal",
+        "gallery",
+        "radial",
+        "return"
+      ]
+    },
+    "full": {
+      "phases": {
+        "transitionSec": 6,
+        "settleSec": 0.5,
+        "settleFrames": 2,
+        "minHoldSec": 7.5,
+        "watchdogSec": 25,
+        "capture": true,
+        "outroSec": 1
+      },
+      "order": [
+        "hall",
+        "wrist",
+        "arm",
+        "shoulder",
+        "route",
+        "table",
+        "peel",
+        "split",
+        "question",
+        "reveal",
+        "neck",
+        "skull",
+        "eyes",
+        "gallery",
+        "radial",
+        "return"
+      ]
+    }
+  },
+  "lesson": {
+    "id": "find-the-arch",
+    "order": [
+      "wrist",
+      "route",
+      "table",
+      "peel",
+      "split",
+      "question",
+      "reveal",
+      "return"
+    ],
+    "checkpoints": [
+      "wrist",
+      "peel",
+      "question"
+    ]
+  },
+  "groups": {
+    "forearm": [
+      "Radial artery.l",
+      "Ulnar artery.l",
+      "Radius.l",
+      "Ulna.l"
+    ],
+    "hand": [
+      "Scaphoid bone.l",
+      "Capitate bone.l",
+      "Lunate bone.l",
+      "Hamate bone.l",
+      "Pisiform bone.l",
+      "Trapezium bone.l",
+      "First metacarpal bone.l",
+      "Second metacarpal bone.l",
+      "Third metacarpal bone.l",
+      "Fourth metacarpal bone.l",
+      "Fifth metacarpal bone.l",
+      "Proximal phalanx of first finger of hand.l",
+      "Distal phalanx of first finger of hand.l",
+      "Triquetrum bone.l",
+      "Distal phalanx of fifth finger of hand.l",
+      "Distal phalanx of fourth finger of hand.l",
+      "Distal phalanx of second finger of hand.l",
+      "Distal phalanx of third finger of hand.l",
+      "Middle phalanx of fifth finger of hand.l",
+      "Middle phalanx of fourth finger of hand.l",
+      "Middle phalanx of second finger of hand.l",
+      "Middle phalanx of third finger of hand.l",
+      "Proximal phalanx of fifth finger of hand.l",
+      "Proximal phalanx of fourth finger of hand.l",
+      "Proximal phalanx of second finger of hand.l",
+      "Proximal phalanx of third finger of hand.l",
+      "Trapezoid bone.l"
+    ],
+    "arm": [
+      "Brachial artery.l",
+      "Median nerve.l",
+      "Humerus.l"
+    ],
+    "shoulder": [
+      "Axillary artery.l",
+      "Left subclavian artery",
+      "Clavicle.l",
+      "Scapula.l"
+    ],
+    "chest": [
+      "Body of sternum",
+      "Manubrium of sternum",
+      "Clavicle.r",
+      "Clavicle.l"
+    ],
+    "muscles": [
+      "Clavicular head of pectoralis major muscle.l",
+      "Sternocostal head of pectoralis major muscle.l",
+      "Pectoralis minor muscle.l"
+    ],
+    "ribs": [
+      "Third rib.l",
+      "Fourth rib.l",
+      "Fifth rib.l",
+      "Sixth rib.l"
+    ],
+    "vessels": [
+      "Ascending aorta",
+      "Aortic arch",
+      "Thoracic aorta",
+      "Brachiocephalic trunk",
+      "Left common carotid artery",
+      "Left subclavian artery"
+    ],
+    "neck": [
+      "Right common carotid artery",
+      "Left common carotid artery",
+      "Mandible",
+      "Right subclavian artery"
+    ],
+    "eyes": [
+      "Sclera.l",
+      "Sclera.r",
+      "Iris.l",
+      "Iris.r",
+      "Cornea.l",
+      "Cornea.r",
+      "Optic nerve (II).l",
+      "Optic nerve (II).r",
+      "Optic chiasm.l",
+      "Optic chiasm.r",
+      "Optic tract.l",
+      "Optic tract.r"
+    ]
+  },
+  "targets": {
+    "radial": "Radial artery.l",
+    "brachial": "Brachial artery.l",
+    "nerve": "Median nerve.l",
+    "clavicle": "Clavicle.l",
+    "axillary": "Axillary artery.l",
+    "subclavian": "Left subclavian artery",
+    "arch": "Aortic arch",
+    "trunk": "Brachiocephalic trunk",
+    "carotid": "Left common carotid artery",
+    "rightCarotid": "Right common carotid artery",
+    "sternum": "Body of sternum"
+  },
+  "views": {
+    "body": {
+      "center": [
+        0,
+        0.85,
+        0
+      ],
+      "size": [
+        0.71,
+        1.77
+      ],
+      "yawDeg": 0,
+      "pitchDeg": 4,
+      "arcDeg": 12
+    },
+    "wrist": {
+      "center": [
+        0.264,
+        0.844,
+        0.03
+      ],
+      "size": [
+        0.174,
+        0.35
+      ],
+      "yawDeg": 20,
+      "pitchDeg": 5,
+      "arcDeg": -12
+    },
+    "arm": {
+      "center": [
+        0.176,
+        1.223,
+        -0.02
+      ],
+      "size": [
+        0.18,
+        0.39
+      ],
+      "yawDeg": -47,
+      "pitchDeg": 3,
+      "arcDeg": 14
+    },
+    "shoulder": {
+      "center": [
+        0.12,
+        1.356,
+        0
+      ],
+      "size": [
+        0.39,
+        0.3
+      ],
+      "yawDeg": 24,
+      "pitchDeg": 10,
+      "arcDeg": -16
+    },
+    "route": {
+      "center": [
+        0.09,
+        1.14,
+        0
+      ],
+      "size": [
+        0.6,
+        0.7
+      ],
+      "yawDeg": 10,
+      "pitchDeg": 2,
+      "arcDeg": -12
+    },
+    "table": {
+      "center": [
+        0,
+        1.22,
+        0
+      ],
+      "size": [
+        1.16,
+        0.65
+      ],
+      "yawDeg": -90,
+      "pitchDeg": 38,
+      "arcDeg": -8
+    },
+    "peel": {
+      "center": [
+        0.055,
+        1.315,
+        0.04
+      ],
+      "size": [
+        0.52,
+        0.42
+      ],
+      "yawDeg": -90,
+      "pitchDeg": 63,
+      "arcDeg": 8
+    },
+    "split": {
+      "center": [
+        0,
+        1.32,
+        0
+      ],
+      "size": [
+        0.82,
+        0.57
+      ],
+      "yawDeg": -6,
+      "pitchDeg": 7,
+      "arcDeg": 16
+    },
+    "great-vessels": {
+      "center": [
+        0.018,
+        1.353,
+        0
+      ],
+      "size": [
+        0.19,
+        0.315
+      ],
+      "yawDeg": 52,
+      "pitchDeg": 10,
+      "arcDeg": 0
+    },
+    "neck": {
+      "center": [
+        0,
+        1.45,
+        0.02
+      ],
+      "size": [
+        0.38,
+        0.42
+      ],
+      "yawDeg": 0,
+      "pitchDeg": 0,
+      "arcDeg": -12
+    },
+    "skull": {
+      "center": [
+        0,
+        1.59,
+        0
+      ],
+      "size": [
+        0.26,
+        0.32
+      ],
+      "yawDeg": 8,
+      "pitchDeg": 5,
+      "arcDeg": 26
+    },
+    "eyes": {
+      "center": [
+        0,
+        1.6,
+        0.036
+      ],
+      "size": [
+        0.127,
+        0.115
+      ],
+      "yawDeg": 0,
+      "pitchDeg": 63,
+      "arcDeg": -12
+    },
+    "gallery": {
+      "center": [
+        0,
+        0.85,
+        0
+      ],
+      "size": [
+        6.4,
+        1.87
+      ],
+      "yawDeg": 0,
+      "pitchDeg": 0,
+      "arcDeg": 0
+    },
+    "radial": {
+      "center": [
+        0,
+        1.15,
+        0
+      ],
+      "size": [
+        2.12,
+        2.65
+      ],
+      "yawDeg": 14,
+      "pitchDeg": 5,
+      "arcDeg": -18
+    }
+  },
+  "scenes": [
+    {
+      "id": "hall",
+      "view": "body",
+      "room": "theatrum",
+      "groups": [],
+      "action": "accent",
+      "target": "radial",
+      "dip": true,
+      "en": {
+        "title": "The red thread",
+        "caption": "Where do you usually feel your pulse? Look at the model’s left wrist.",
+        "compactCaption": "Wrist",
+        "narration": "Where do you usually feel your pulse? Look at the model’s left wrist."
+      },
+      "pl": {
+        "title": "Czerwona nić",
+        "caption": "Gdzie wyczuwasz tętno? Spójrz na lewy nadgarstek modelu.",
+        "compactCaption": "Nadgarstek",
+        "narration": "Gdzie wyczuwasz tętno? Spójrz na lewy nadgarstek modelu."
+      }
+    },
+    {
+      "id": "wrist",
+      "view": "wrist",
+      "room": "studio",
+      "groups": [
+        "forearm",
+        "hand"
+      ],
+      "action": "accent",
+      "target": "radial",
+      "dip": true,
+      "en": {
+        "title": "The thumb side",
+        "caption": "At the wrist, the highlighted radial artery runs beside the radius.",
+        "compactCaption": "Radial artery",
+        "narration": "At the wrist, the highlighted radial artery runs beside the radius."
+      },
+      "pl": {
+        "title": "Od strony kciuka",
+        "caption": "Przy nadgarstku wyróżniona tętnica promieniowa biegnie obok kości promieniowej.",
+        "compactCaption": "Tętnica promieniowa",
+        "narration": "Przy nadgarstku wyróżniona tętnica promieniowa biegnie obok kości promieniowej."
+      }
+    },
+    {
+      "id": "arm",
+      "view": "arm",
+      "room": "studio",
+      "groups": [
+        "arm",
+        "forearm"
+      ],
+      "action": "trace",
+      "target": [
+        "brachial",
+        "nerve"
+      ],
+      "dip": true,
+      "en": {
+        "title": "Two different paths",
+        "caption": "Compare the median nerve with the brachial artery in the upper arm.",
+        "compactCaption": "Median nerve",
+        "narration": "Compare the median nerve with the brachial artery in the upper arm."
+      },
+      "pl": {
+        "title": "Dwie różne drogi",
+        "caption": "Porównaj przebieg nerwu pośrodkowego i tętnicy ramiennej w ramieniu.",
+        "compactCaption": "Nerw pośrodkowy",
+        "narration": "Porównaj przebieg nerwu pośrodkowego i tętnicy ramiennej w ramieniu."
+      }
+    },
+    {
+      "id": "shoulder",
+      "view": "shoulder",
+      "room": "studio",
+      "groups": [
+        "shoulder",
+        "arm",
+        "chest"
+      ],
+      "action": "lift",
+      "target": "clavicle",
+      "dip": true,
+      "en": {
+        "title": "Under the clavicle",
+        "caption": "Moving the left clavicle aside reveals the subclavian artery.",
+        "compactCaption": "Left clavicle",
+        "narration": "Moving the left clavicle aside reveals the subclavian artery."
+      },
+      "pl": {
+        "title": "Pod obojczykiem",
+        "caption": "Odsunięcie lewego obojczyka odsłania tętnicę podobojczykową.",
+        "compactCaption": "Lewy obojczyk",
+        "narration": "Odsunięcie lewego obojczyka odsłania tętnicę podobojczykową."
+      }
+    },
+    {
+      "id": "route",
+      "view": "route",
+      "room": "studio",
+      "groups": [
+        "forearm",
+        "arm",
+        "shoulder",
+        "chest",
+        "vessels"
+      ],
+      "action": "trace",
+      "target": [
+        "radial",
+        "brachial",
+        "axillary",
+        "subclavian"
+      ],
+      "dip": true,
+      "en": {
+        "title": "Wrist to chest",
+        "caption": "Follow the highlighted arteries of the left upper limb into the chest.",
+        "compactCaption": "Left upper limb",
+        "narration": "Follow the highlighted arteries of the left upper limb into the chest."
+      },
+      "pl": {
+        "title": "Droga od nadgarstka",
+        "caption": "Podążaj za wyróżnionymi tętnicami lewej kończyny górnej.",
+        "compactCaption": "Lewa kończyna górna",
+        "narration": "Podążaj za wyróżnionymi tętnicami lewej kończyny górnej."
+      }
+    },
+    {
+      "id": "table",
+      "view": "table",
+      "room": "lab",
+      "groups": [],
+      "action": "accent",
+      "target": "sternum",
+      "dip": true,
+      "en": {
+        "title": "At the table",
+        "caption": "Find both clavicles and the sternum on the supine model.",
+        "compactCaption": "Sternum",
+        "narration": "Find both clavicles and the sternum on the supine model."
+      },
+      "pl": {
+        "title": "Przy stole sekcyjnym",
+        "caption": "Na modelu leżącym na plecach odszukaj oba obojczyki i mostek.",
+        "compactCaption": "Mostek",
+        "narration": "Na modelu leżącym na plecach odszukaj oba obojczyki i mostek."
+      }
+    },
+    {
+      "id": "peel",
+      "view": "peel",
+      "room": "lab",
+      "groups": [],
+      "action": "brush",
+      "dip": false,
+      "en": {
+        "title": "Layer by layer",
+        "caption": "Two brush strokes expose the ribs on the left side of the chest.",
+        "compactCaption": "Left chest",
+        "narration": "Two brush strokes expose the ribs on the left side of the chest."
+      },
+      "pl": {
+        "title": "Warstwa po warstwie",
+        "caption": "Dwa ruchy pędzla odsłaniają żebra po lewej stronie klatki piersiowej.",
+        "compactCaption": "Lewa strona klatki",
+        "narration": "Dwa ruchy pędzla odsłaniają żebra po lewej stronie klatki piersiowej."
+      }
+    },
+    {
+      "id": "split",
+      "view": "split",
+      "room": "studio",
+      "groups": [],
+      "action": "split",
+      "dip": true,
+      "en": {
+        "title": "Through the chest",
+        "caption": "The separated sections reveal what lies behind the sternum.",
+        "compactCaption": "Oblique section",
+        "narration": "The separated sections reveal what lies behind the sternum."
+      },
+      "pl": {
+        "title": "Przekrój klatki piersiowej",
+        "caption": "Rozsunięte części modelu pokazują, co znajduje się za mostkiem.",
+        "compactCaption": "Przekrój skośny",
+        "narration": "Rozsunięte części modelu pokazują, co znajduje się za mostkiem."
+      }
+    },
+    {
+      "id": "question",
+      "view": "great-vessels",
+      "room": "studio",
+      "groups": [
+        "vessels"
+      ],
+      "action": "pin",
+      "target": "arch",
+      "dip": true,
+      "en": {
+        "title": "Name the structure",
+        "caption": "What is the curved section of the vessel marked by the pin?",
+        "compactCaption": "Identify the pin",
+        "narration": "Look at the bend in the vessel. Can you name the segment marked by the pin?"
+      },
+      "pl": {
+        "title": "Rozpoznaj strukturę",
+        "caption": "Jak nazywa się zaznaczony łukowaty odcinek naczynia?",
+        "compactCaption": "Zadanie ze szpilką",
+        "narration": "Spójrz na zakręt naczynia. Czy potrafisz nazwać odcinek wskazany szpilką?"
+      }
+    },
+    {
+      "id": "reveal",
+      "view": "great-vessels",
+      "room": "studio",
+      "groups": [
+        "vessels"
+      ],
+      "action": "trace",
+      "target": [
+        "arch",
+        "trunk",
+        "carotid",
+        "subclavian"
+      ],
+      "dip": false,
+      "en": {
+        "title": "The aortic arch",
+        "caption": "Three branches are visible. Which one did we trace from the wrist?",
+        "compactCaption": "Left subclavian artery",
+        "narration": "Three branches are visible. Which one did we trace from the wrist?"
+      },
+      "pl": {
+        "title": "Łuk aorty",
+        "caption": "Widzisz trzy gałęzie łuku. Do której prowadził ślad od nadgarstka?",
+        "compactCaption": "Tętnica podobojczykowa lewa",
+        "narration": "Widzisz trzy gałęzie łuku. Do której prowadził ślad od nadgarstka?"
+      }
+    },
+    {
+      "id": "neck",
+      "view": "neck",
+      "room": "studio",
+      "groups": [
+        "neck",
+        "chest",
+        "vessels"
+      ],
+      "action": "trace",
+      "target": [
+        "carotid",
+        "rightCarotid"
+      ],
+      "dip": true,
+      "en": {
+        "title": "The paired arteries",
+        "caption": "Compare the left and right common carotid arteries against the outline of the jaw.",
+        "compactCaption": "Common carotids",
+        "narration": "Compare the left and right common carotid arteries against the outline of the jaw."
+      },
+      "pl": {
+        "title": "Po obu stronach szyi",
+        "caption": "Porównaj lewą i prawą tętnicę szyjną wspólną na tle żuchwy.",
+        "compactCaption": "Tętnice szyjne wspólne",
+        "narration": "Porównaj lewą i prawą tętnicę szyjną wspólną na tle żuchwy."
+      }
+    },
+    {
+      "id": "skull",
+      "view": "skull",
+      "room": "studio",
+      "groups": [],
+      "action": "ghost",
+      "dip": true,
+      "en": {
+        "title": "Beneath the face",
+        "caption": "The translucent tissues reveal the orbital rims and the mandible.",
+        "compactCaption": "Orbital rims",
+        "narration": "The translucent tissues reveal the orbital rims and the mandible."
+      },
+      "pl": {
+        "title": "Pod mięśniami twarzy",
+        "caption": "Przez półprzezroczyste tkanki widać brzegi oczodołów i żuchwę.",
+        "compactCaption": "Brzegi oczodołów",
+        "narration": "Przez półprzezroczyste tkanki widać brzegi oczodołów i żuchwę."
+      }
+    },
+    {
+      "id": "eyes",
+      "view": "eyes",
+      "room": "studio",
+      "groups": [
+        "eyes"
+      ],
+      "action": "study",
+      "dip": true,
+      "en": {
+        "title": "Behind the eyes",
+        "caption": "Trace both optic nerves from the eyeballs to the optic chiasm.",
+        "compactCaption": "Optic chiasm",
+        "narration": "Trace both optic nerves from the eyeballs to the optic chiasm."
+      },
+      "pl": {
+        "title": "Za oczami",
+        "caption": "Prześledź oba nerwy wzrokowe od gałek ocznych do skrzyżowania wzrokowego.",
+        "compactCaption": "Skrzyżowanie wzrokowe",
+        "narration": "Prześledź oba nerwy wzrokowe od gałek ocznych do skrzyżowania wzrokowego."
+      }
+    },
+    {
+      "id": "gallery",
+      "view": "gallery",
+      "room": "studio",
+      "groups": [],
+      "action": "spread",
+      "dip": true,
+      "en": {
+        "title": "Seven systems",
+        "caption": "Every system keeps the same scale. Compare the reach of vessels and nerves.",
+        "compactCaption": "System spread",
+        "narration": "Every system keeps the same scale. Compare the reach of vessels and nerves."
+      },
+      "pl": {
+        "title": "Siedem układów",
+        "caption": "Każdy układ zachowuje tę samą skalę. Porównaj zasięg naczyń i nerwów.",
+        "compactCaption": "Układy obok siebie",
+        "narration": "Każdy układ zachowuje tę samą skalę. Porównaj zasięg naczyń i nerwów."
+      }
+    },
+    {
+      "id": "radial",
+      "view": "radial",
+      "room": "studio",
+      "groups": [],
+      "action": "explode",
+      "dip": false,
+      "en": {
+        "title": "Exploded view",
+        "caption": "Individual structures move apart to reveal deeper layers.",
+        "compactCaption": "Radial separation",
+        "narration": "Individual structures move apart to reveal deeper layers."
+      },
+      "pl": {
+        "title": "Widok rozstrzelony",
+        "caption": "Poszczególne struktury odsuwają się od siebie, odsłaniając głębsze warstwy.",
+        "compactCaption": "Rozsunięcie struktur",
+        "narration": "Poszczególne struktury odsuwają się od siebie, odsłaniając głębsze warstwy."
+      }
+    },
+    {
+      "id": "return",
+      "view": "body",
+      "room": "theatrum",
+      "groups": [],
+      "action": "close",
+      "target": "radial",
+      "dip": true,
+      "en": {
+        "title": "Whole again",
+        "caption": "Look back at the wrist. Can you retrace the route to the aortic arch?",
+        "compactCaption": "Wrist to chest",
+        "narration": "Look back at the wrist. Can you retrace the route to the aortic arch?"
+      },
+      "pl": {
+        "title": "Znów w całości",
+        "caption": "Spójrz jeszcze raz na nadgarstek. Potrafisz odtworzyć drogę do łuku aorty?",
+        "compactCaption": "Od nadgarstka do klatki",
+        "narration": "Spójrz jeszcze raz na nadgarstek. Potrafisz odtworzyć drogę do łuku aorty?"
+      }
+    }
+  ]
+}

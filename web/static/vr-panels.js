@@ -867,19 +867,25 @@ export class VrPanelRig {
     const quiz = m.getQuizSummary();
     const quizTab = m.getInfoTab() === "quiz" || quiz.active || quiz.finished;
     const debug = !quizTab && m.getInfoTab() === "debug";
-    p.addButton("info:tab:inspector", 20, 270, 158, 42, "Inspector", {
-      active: !quizTab && !debug,
+    const watch = !quizTab && m.getInfoTab() === "watch" && !m.getSceneState().passthroughActive;
+    p.addButton("info:tab:inspector", 20, 270, 140, 42, "Inspector", {
+      active: !quizTab && !debug && !watch,
       onClick: () => m.setInfoTab("inspector"),
     });
-    p.addButton("info:tab:quiz", 188, 270, 158, 42, "Pin Quiz", {
+    p.addButton("info:tab:quiz", 168, 270, 135, 42, "Pin Quiz", {
       active: quizTab,
       onClick: () => m.setInfoTab("quiz"),
     });
     if (!quiz.active && !quiz.finished) {
-      p.addButton("info:tab:debug", 356, 270, 158, 42, "Debug", {
+      p.addButton("info:tab:debug", 311, 270, 110, 42, "Debug", {
         active: debug,
         onClick: () => m.setInfoTab("debug"),
       });
+      if (!m.getSceneState().passthroughActive) {
+        p.addButton("info:tab:watch", 429, 270, 105, 42, "Demo", {
+          active: watch, onClick: () => m.setInfoTab("watch"),
+        });
+      }
     }
     const sseCode = m.getSseCode();
     drawText(c, sseCode ? `SSE: ${sseCode}` : "SSE: OFF", p.pw - 20, 296, {
@@ -889,6 +895,22 @@ export class VrPanelRig {
       color: sseCode ? "#34d399" : "#64748b",
     });
 
+    if (watch) {
+      const { mode, options, start, select, title, pause, message, previewLabel, preview } = m.watchMenu();
+      drawText(c, title, 20, 375, { size: 26, weight: 700 });
+      p.addButton("info:watch:preview", 508, 337, 232, 54, previewLabel, { onClick: preview });
+      options.forEach(({ value, label }, i) => {
+        p.addButton("info:watch:" + value, 20 + i * 243, 417, 232, 60, label,
+          { active: value === mode, onClick: () => select(value) });
+      });
+      for (const [i, id] of ["quick", "full"].entries()) {
+        p.addButton("info:watch:" + id, 20 + i * 365, 510, 355, 68, i ? "▶ 4 min" : "▶ 90 s",
+          { active: true, onClick: () => start(id) });
+      }
+      drawText(c, "A · " + pause + "       B · Stop", 20, 631, { size: 22, color: "#fbbf24" });
+      drawText(c, message, 20, 692, { size: 18 });
+      return;
+    }
     if (debug) {
       this._paintBenchmark(c, p);
       return;

@@ -556,6 +556,7 @@ class MobileUI {
   schedulePortraitFrame() {
     const attempt = (tries = 0) => {
       if (this.layout !== "mobile" || this.orientation !== "portrait") return;
+      if (window.__AV__?.watch?.running) return;
       const scene = window.__AV__?.scene;
       if (scene?.systems?.size) {
         if (scene.state.mode === "assembled" && scene.state.selectedId === null) {
@@ -859,6 +860,7 @@ class MobileUI {
 
     handle.addEventListener("pointerdown", (e) => {
       if (this.layout !== "mobile" || this.orientation !== "portrait") return;
+      if (window.__AV__?.watch?.running) return;
       drag = {
         id: e.pointerId,
         startY: e.clientY,

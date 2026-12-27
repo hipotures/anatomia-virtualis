@@ -55,3 +55,11 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 - [ ] Inspect section contours in both eyes and verify freehand clipping.
 - [ ] Check study hints, exam isolation and scene restoration after leaving XR.
 - [ ] Measure frame pacing and memory during optional Ultra and Macro loading.
+
+## Watch scenarios
+
+- [ ] In an immersive VR session, open Demo. Test the voice in English and Polish. Check that unavailable audio is reported and never stalls playback.
+- [ ] Run both editions, inspect wrist, table, arch, eye and gallery framing, and check both eyes for caption overlap. Check that voice-only hides the caption while retaining the pin.
+- [ ] Confirm that tracking and the horizon remain comfortable throughout the moves. Check peak memory, frame intervals and the left-eye readback at maximum quality.
+- [ ] Press A during narration and resume. Stop with B during loading, brush, split and speech. End the XR session mid-cue. Verify audio cancellation, panel recovery, quality, visibility, undo history and pose restoration.
+- [ ] Verify that Debug can start the benchmark after Watch ends and that only one player can own the scene at a time.

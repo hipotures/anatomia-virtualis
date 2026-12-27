@@ -95,6 +95,25 @@
 
 
 
+        <details class="av-tools" id="watch-menu">
+          <summary>Demo</summary>
+          <div class="av-section">
+            <label for="watch-mode" data-i18n="watchMode">Presentation</label>
+            <select class="tm-select" id="watch-mode">
+              <option value="text-only" data-i18n="watchText">Text only</option>
+              <option value="text-voice" data-i18n="watchBoth">Text and voice</option>
+              <option value="voice-only" data-i18n="watchVoice">Voice only</option>
+            </select>
+            <button type="button" class="tm-btn" id="watch-preview" data-i18n="watchPreview" disabled>Test voice</button>
+            <div class="av-btn-row av-btn-row--fill">
+              <button type="button" class="tm-btn tm-btn--primary" data-watch="quick" disabled>▶ 90 s</button>
+              <button type="button" class="tm-btn" data-watch="full" disabled>▶ 4 min</button>
+            </div>
+            <small class="av-subtitle" data-i18n="watchNote">Automatic motion · Esc to stop</small>
+            <output id="watch-result" class="av-subtitle"></output>
+            <a id="watch-vtt" hidden>WebVTT</a>
+          </div>
+        </details>
         <!-- Dissection Modes & Continuous Explosion -->
         <section class="av-section" data-mobile-section="dissection">
           <div class="av-mobile-slider-unit" data-slider-peek="explode">
@@ -357,6 +376,14 @@
     </aside>
   </div>
 
+  <div id="watch-screen">
+    <div id="watch-shade"></div>
+    <div id="watch-controls">
+      <button id="watch-pause" type="button" class="tm-btn">Ⅱ</button>
+      <button id="watch-stop" type="button" class="tm-btn">■ Stop</button>
+    </div>
+    <output id="watch-loading" aria-live="polite"></output>
+  </div>
   <div id="settings-backdrop" class="av-modal-backdrop" hidden>
     <div id="settings-modal" class="tm-panel av-panel av-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <header class="av-panel__head">

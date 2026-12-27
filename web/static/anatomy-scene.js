@@ -1143,7 +1143,10 @@ export class AnatomyScene {
 
     this.sceneEl._avSceneDriver = {
       onTick: (_time, timeDelta) => self._stepFrame(timeDelta),
-      onTock: () => self._capturePostRenderTelemetry(),
+      onTock: () => {
+        self._capturePostRenderTelemetry();
+        self.callbacks.afterFrame?.();
+      },
     };
     if (!this._frameDriverBound) {
       this._frameDriverBound = true;
@@ -1243,7 +1246,7 @@ export class AnatomyScene {
     if (this.splitState) {
       const sp = this.splitState;
       if (!sp.closing && sp.pendingSystems.size) this._refineSplitSystem();
-      const rawT = Math.min(1, (now - sp.startMs) / Math.max(1, sp.durationMs));
+      const rawT = Math.min(1, ((sp.pausedAt ?? now) - sp.startMs) / Math.max(1, sp.durationMs));
       const eased = 1 - Math.pow(1 - rawT, 3);
       const nextGap = sp.startGap + (sp.targetGap - sp.startGap) * eased;
       const finish = rawT >= 1 && (sp.closing || sp.currentGap !== sp.targetGap);

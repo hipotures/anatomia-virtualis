@@ -510,3 +510,45 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
 .av-quizzing #panel-body > section:has(#systems-list),.av-quizzing #panel-body > section:has(#clip-slider) {display:none}
 .av-tools input[type=file] {max-width:100%}
 .av-tools output {overflow-wrap:anywhere}
+
+/* Watch owns the viewport until the saved atlas state is restored. */
+#watch-screen { display: none; }
+.watch-active #ui-layer,
+.watch-active .a-enter-vr,
+.watch-active .a-enter-ar,
+.watch-active #hover-pill { display: none !important; }
+.watch-active #watch-screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 99;
+  touch-action: none;
+  user-select: none;
+}
+#watch-shade { position: absolute; inset: 0; background: #060910; }
+#watch-screen canvas {
+  position: absolute;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+#watch-screen canvas.watch-side {
+  left: auto;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: 50%;
+  transform: translateY(50%);
+}
+#watch-controls {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  gap: 8px;
+  z-index: 2;
+}
+#watch-controls button, #watch-menu button, #watch-mode { min-height: 44px; }
+#watch-controls button { background: #0b1424ef; color: #e2e8f0; }
+#watch-loading { position: relative; color: #f8fafc; }
+#watch-menu a { color: #56c7ff; }

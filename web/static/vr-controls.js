@@ -229,6 +229,12 @@ export class VrControllerManager {
       for (const type of ["triggerdown", "gripdown", "thumbstickdown", "abuttondown",
                           "bbuttondown", "xbuttondown", "ybuttondown"]) {
         el.addEventListener(type, (event) => {
+          if (this.panelRig.model.isWatching?.()) {
+            event.stopImmediatePropagation();
+            if (type === "bbuttondown") this.panelRig.model.stopWatch();
+            if (type === "abuttondown") this.panelRig.model.pauseWatch();
+            return;
+          }
           if (!this.panelRig.model.isBenchmarkRunning?.()) return;
           event.stopImmediatePropagation();
           if (type === "triggerdown" || type === "bbuttondown") this.panelRig.model.stopBenchmark();

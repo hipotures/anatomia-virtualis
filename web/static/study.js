@@ -206,6 +206,7 @@ export function installStudy(scene, manifest, ui, restore) {
   let line = null,
     points = [],
     version = -1;
+  scene.showMeasurement = visible => { if (line) line.visible = visible; };
   scene.clearMeasure = () => {
     if (line) {
       line.removeFromParent();

@@ -21,6 +21,7 @@ import { renderStudyCard } from "./knowledge.js";
 import { installStudy } from "./study.js";
 import { TelemetryLogger, gazeAngleDeg } from "./telemetry-log.js";
 import { XrBenchmark } from "./xr-benchmark.js";
+import { installWatch } from "./watch.js";
 import { AtlasUI } from "./ui.js";
 import {
   MrOcclusionManager,
@@ -67,6 +68,7 @@ async function boot() {
   let activeLod = prefs.lod;
   let telemetryLog = null;
   let benchmark = null;
+  let watch = null;
   let currentDetail = null;
   let vrSearchResults = [];
   let countsBySystem = new Map();
@@ -245,7 +247,7 @@ async function boot() {
   }
 
   function applyRemoteCommand(cmd) {
-    if (!cmd || !cmd.type || quiz.isActive() || benchmark?.running) return;
+    if (!cmd || !cmd.type || quiz.isActive() || benchmark?.running || watch?.running) return;
     switch (cmd.type) {
       case "highlight":
         scene.selectStructure(cmd.structure_id, { focusCamera: Boolean(cmd.focus) });
@@ -667,6 +669,7 @@ async function boot() {
   }
 
   function onXrSessionEntered(mode, session = null) {
+    watch?.stop();
     if (uiLayer) uiLayer.hidden = true;
     const xrSession = session || sceneEl.renderer?.xr?.getSession?.() || null;
     // Prefer locked 72 Hz (13.9 ms budget) over 90 Hz (11.1 ms) on Quest 3 so ~12-13 ms
@@ -710,6 +713,7 @@ async function boot() {
   }
 
   function onXrSessionExited() {
+    watch?.stop();
     benchmark?.stop("exit");
     if (quiz.isActive()) stopQuiz();
     scene.setPassthroughVisuals(false);
@@ -1057,6 +1061,7 @@ async function boot() {
       vrHands?.markWristDirty();
     },
     onPeelBatch: (count, mode) => {
+      if (watch?.running) return;
       syncDissectionControls();
       vrControls?.showToast(
         count > 1 ? `Peeled ${count} parts (${mode}, Undo)` : "Peeled part (Undo)"
@@ -1083,6 +1088,7 @@ async function boot() {
         telemetryLog?.tickTiming.add(performance.now() - tickT0);
       }
     },
+    afterFrame: () => watch?.afterFrame(),
     onFrameTickInner: (dtMs, dtSec, xrFrame) => {
       if (benchmark?.running) benchmark.tick();
       scene.updateStudyView?.();
@@ -1109,7 +1115,7 @@ async function boot() {
         syncVrSelectionLabel();
       }
       const refreshHz = inVr && sceneEl.renderer.xr.getSession()?.frameRate;
-      if (refreshHz >= 45 && refreshHz <= 144 && refreshHz !== quality.targetRefreshHz) {
+      if (!watch?.running && refreshHz >= 45 && refreshHz <= 144 && refreshHz !== quality.targetRefreshHz) {
         const settings = quality.setSessionMode(quality.sessionMode, { refreshHz });
         scene.resetTelemetryWindow();
         applyQualitySettings(settings);
@@ -1189,7 +1195,7 @@ async function boot() {
   const vrLabelBodyCenter = new window.AFRAME.THREE.Vector3();
   function syncVrSelectionLabel() {
     if (!panelRig || !vrControls?.inVr) return;
-    const s = benchmark?.running ? null : currentDetail?.structure || null;
+    const s = benchmark?.running || watch?.running ? null : currentDetail?.structure || null;
     if (!s) {
       panelRig.updateSelectionLabel(null);
       return;
@@ -1521,13 +1527,17 @@ async function boot() {
       toggleDrilldown();
     },
     getInfoTab: () => vrInfoTab,
-    isBenchmarkRunning: () => Boolean(benchmark?.running),
+    isBenchmarkRunning: () => Boolean(benchmark?.running || watch?.running),
+    isWatching: () => watch?.running,
+    watchMenu: () => watch.menu(),
+    stopWatch: () => watch.stop(),
+    pauseWatch: () => watch.toggle(),
     getBenchmark: () => benchmark.status(),
     stopBenchmark: () => benchmark.stop(),
     startBenchmark: () => {
       const session = sceneEl.renderer.xr.getSession();
       const warn = (message) => vrControls.showToast(message);
-      if (!session || !vrControls.inVr || benchmark.running) return;
+      if (!session || !vrControls.inVr || benchmark.running || watch?.running) return;
       if (quiz.isActive() || preQuizSnapshot) return warn("Finish the quiz first");
       if (scene.state.drilldownRootId !== null) return warn("Exit drill-down first");
       if (scene.splitState) return warn("Rejoin the body first");
@@ -1933,7 +1943,52 @@ async function boot() {
   syncDissectionControls();
   panelRig.markDirty();
 
+  watch = installWatch({
+    scene, controls: vrControls, ui, panelRig, manifest,
+    busy: () => benchmark.running || quiz.isActive() || preQuizSnapshot || scene.state.passthroughActive ||
+      scene.state.drilldownRootId !== null || scene.splitState || scene._dissectionAnim ||
+      scene._activePeelStroke || scene._returnAnims.size || scene.orbit.dragging ||
+      vrControls.leftGrip || vrControls.rightGrip || vrControls.twoTrigExplode || vrControls.swipeCut ||
+      vrControls.draggingSlider || vrControls.draggingPanel || vrHands.organGrab || vrHands.bodyGrab ||
+      vrHands.twoPinchScale || vrHands.twoPinchExplode || vrHands.draggingSlider || vrHands.draggingPanel ||
+      [...scene.systems.values()].some(system => !system.batchedMesh),
+    lockQuality: run => {
+      quizRequest++;
+      const saved = { profile: quality.profile, tier: quality.autoTierIndex,
+        desktop: quality.desktopProfile, lod: activeLod, inspection: lodQueue.inspection };
+      // The demo overrides inspection for every system, including immersive
+      // playback. Keep ordinary XR adaptation independent of this override.
+      const levels = new Map(systemsMeta.map(({ id, shards }) =>
+        [id, shards.macro ? "macro" : shards.ultra ? "ultra" : "lod0"]));
+      run.mountedLods = Object.fromEntries(levels);
+      quality.setProfile("high");
+      quality.setDesktopProfile("high");
+      activeLod = "lod0";
+      scene.setShaderQuality(1);
+      if (vrControls.inVr) {
+        try { sceneEl.renderer.xr.setFoveation?.(0); } catch { /* Optional XR feature. */ }
+      }
+      runLodTasks(lodQueue.setBaseLod(activeLod, levels, false));
+      syncVrSelectionLabel();
+      return () => {
+        quality.setProfile(saved.profile);
+        quality.autoTierIndex = saved.tier;
+        quality.setDesktopProfile(saved.desktop);
+        activeLod = saved.lod;
+        runLodTasks(lodQueue.setBaseLod(activeLod, saved.inspection, quality.sessionMode !== "desktop"));
+        applyQualitySettings(quality.currentSettings());
+      };
+    },
+    refresh: () => {
+      scene.syncStudy?.();
+      scene.refreshHidden?.();
+      syncDissectionControls();
+      syncVrSelectionLabel();
+    },
+  });
+
   window.__AV__ = {
+    watch,
     scene,
     ui,
     manifest,

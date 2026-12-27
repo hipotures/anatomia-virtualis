@@ -148,6 +148,10 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .route_service("/", ServeFile::new(web_dir.join("index.html")))
         .nest_service("/static", ServeDir::new(web_dir.join("static")))
         .nest_service("/vendor", ServeDir::new(web_dir.join("vendor")))
+        .nest_service(
+            "/assets/scenarios",
+            ServeDir::new(web_dir.join("assets/scenarios")),
+        )
         .nest("/assets/baked", baked_service)
         .route("/health", get(health))
         .route("/health/live", get(health_live))

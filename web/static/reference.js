@@ -27,6 +27,7 @@ export function installReference(scene, manifest) {
     status.textContent = "";
   }
   scene.clearReference = clear;
+  scene.showReference = visible => { if (surface) surface.visible = visible; };
   async function show() {
     const token = ++serial;
     const frame = pack.frames[Number(control.value)];
