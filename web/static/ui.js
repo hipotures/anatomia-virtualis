@@ -424,7 +424,9 @@ export class AtlasUI {
     if (this.els.layerLabel) {
       const def = DISSECTION_LAYERS[clamped] || DISSECTION_LAYERS[6];
       const name = this.uiLang === "pl" ? def.pl : def.en;
-      this.els.layerLabel.textContent = `${clamped}/6 · ${name}`;
+      const text = `${clamped}/6 · ${name}`;
+      this.els.layerLabel.textContent = text;
+      this.els.layerLabel.title = text;
     }
   }
 
