@@ -788,10 +788,22 @@ export class AnatomyScene {
     });
 
     canvas.addEventListener("dblclick", (e) => {
+      if (this.sceneEl.is("vr-mode") || this.state.passthroughActive) return;
       const hitId = this._pickAtClientPos(e.clientX, e.clientY);
       if (hitId !== null) {
         this.selectStructure(hitId, { focusCamera: true });
+        return;
       }
+      if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
+      this.rootGroup.updateMatrixWorld(true);
+      const center = this._tmpVec3.set(0, 0.86, 0).applyMatrix4(this.rootGroup.matrixWorld);
+      if (this.state.bodyPose === "standing") {
+        this.orbit.goalTarget.x = center.x;
+        this.orbit.goalTarget.z = center.z;
+      } else {
+        this.orbit.goalTarget.copy(center);
+      }
+      this._constrainOrbitGoals();
     });
 
     canvas.addEventListener(
