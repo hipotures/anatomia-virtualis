@@ -41,26 +41,20 @@ export class TheatrumAnatomicum {
     const friezeTex = this._makeFriezeTexture();
 
     const matStone = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: floorTex,
-        roughness: 0.82,
-        metalness: 0.04,
       })
     );
     const matMarble = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: marbleTex,
         color: 0x6c7076,
-        roughness: 0.64,
-        metalness: 0.05,
       })
     );
     const matTableStone = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: marbleTex,
         color: 0x8a8d92,
-        roughness: 0.58,
-        metalness: 0.06,
       })
     );
     const matBrass = this._trackMat(
@@ -71,27 +65,21 @@ export class TheatrumAnatomicum {
       })
     );
     const matWoodDark = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: woodTex,
         color: 0x6b472b,
-        roughness: 0.68,
-        metalness: 0.04,
         side: THREE.DoubleSide,
       })
     );
     const matWoodTrim = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: woodTex,
         color: 0x4c301c,
-        roughness: 0.62,
-        metalness: 0.06,
       })
     );
     const matPlaster = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         color: 0x2a241e,
-        roughness: 0.92,
-        metalness: 0.0,
         side: THREE.BackSide,
       })
     );
@@ -329,10 +317,8 @@ export class TheatrumAnatomicum {
     cabinetGroup.add(cabCornice);
 
     const matPlaque = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: plaqueTex,
-        roughness: 0.48,
-        metalness: 0.12,
       })
     );
     const plaqueMesh = new THREE.Mesh(this._trackGeo(new THREE.PlaneGeometry(1.86, 2.35)), matPlaque);
@@ -340,10 +326,8 @@ export class TheatrumAnatomicum {
     cabinetGroup.add(plaqueMesh);
 
     const matFrieze = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: friezeTex,
-        roughness: 0.42,
-        metalness: 0.2,
       })
     );
     const friezeMesh = new THREE.Mesh(this._trackGeo(new THREE.PlaneGeometry(3.4, 0.62)), matFrieze);
@@ -600,17 +584,13 @@ export class TheatrumAnatomicum {
   _buildHumanScaleFurniture(matWoodDark, matWoodTrim, matTableStone, matBrass) {
     const THREE = this.THREE;
     const matParchment = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         color: 0x9e927c,
-        roughness: 0.88,
-        metalness: 0.0,
       })
     );
     const matLeather = this._trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         color: 0x3b1f14,
-        roughness: 0.65,
-        metalness: 0.05,
       })
     );
 

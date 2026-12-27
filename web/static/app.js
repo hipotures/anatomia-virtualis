@@ -19,6 +19,7 @@ import { PinQuizController } from "./quiz.js";
 import { RemoteSessionClient } from "./remote-sse.js";
 import { renderStudyCard } from "./knowledge.js";
 import { installStudy } from "./study.js";
+import { TelemetryLogger, gazeAngleDeg } from "./telemetry-log.js";
 import { AtlasUI } from "./ui.js";
 import {
   MrOcclusionManager,
@@ -62,6 +63,7 @@ async function boot() {
   let systemsMeta = [];
   let regionsMeta = [];
   let activeLod = prefs.lod;
+  let telemetryLog = null;
   let currentDetail = null;
   let vrSearchResults = [];
   let countsBySystem = new Map();
@@ -627,7 +629,10 @@ async function boot() {
     const renderer = sceneEl.renderer;
     const isXr = settings.sessionMode === "vr" || settings.sessionMode === "mr";
 
-    scene.setShaderQuality(settings.shaderQuality ?? 1);
+    // Disable dual-3D-value-noise micro-detail (`avNoise3`) in WebXR: Quest 3 telemetry showed
+    // close-up views (d < 0.5 m) dropping from 77 FPS (sq=0) to 19-31 FPS (sq=1) at 3360x1760
+    // once `avPxSize < 0.0065` activated procedural noise across overlapping anatomical layers.
+    scene.setShaderQuality(isXr ? 0 : (settings.shaderQuality ?? 1));
 
     if (renderer) {
       if (!isXr) {
@@ -653,6 +658,18 @@ async function boot() {
   function onXrSessionEntered(mode, session = null) {
     if (uiLayer) uiLayer.hidden = true;
     const xrSession = session || sceneEl.renderer?.xr?.getSession?.() || null;
+    // Prefer locked 72 Hz (13.9 ms budget) over 90 Hz (11.1 ms) on Quest 3 so ~12-13 ms
+    // MR stereo frames hit native refresh without falling into 45 Hz reprojection jitter/blur.
+    if (
+      xrSession &&
+      typeof xrSession.updateTargetFrameRate === "function" &&
+      xrSession.supportedFrameRates
+    ) {
+      const rates = [...xrSession.supportedFrameRates];
+      if (rates.some((r) => Math.abs(r - 72) < 1) && Math.abs((xrSession.frameRate || 0) - 72) >= 1) {
+        xrSession.updateTargetFrameRate(72).catch(() => {});
+      }
+    }
     const isArBlend =
       xrSession?.environmentBlendMode === "alpha-blend" ||
       xrSession?.environmentBlendMode === "additive";
@@ -1002,11 +1019,20 @@ async function boot() {
       vrHands?.markWristDirty();
     },
     onFrameTick: (dtMs, dtSec, xrFrame) => {
+      const tickT0 = performance.now();
+      try {
+        scene.callbacks.onFrameTickInner(dtMs, dtSec, xrFrame);
+      } finally {
+        telemetryLog?.tickTiming.add(performance.now() - tickT0);
+      }
+    },
+    onFrameTickInner: (dtMs, dtSec, xrFrame) => {
       scene.updateStudyView?.();
       const inVr = Boolean(vrControls?.inVr);
       const step = quality.recordFrame(dtMs, { inVr });
       if (step.changed) {
         applyQualitySettings(step.settings);
+        telemetryLog?.flush("quality-step");
       }
       if (
         inVr &&
@@ -1030,9 +1056,18 @@ async function boot() {
         scene.resetTelemetryWindow();
         applyQualitySettings(settings);
       }
+      const tOccl = performance.now();
       mrOcclusion?.update(xrFrame);
+      const tHands = performance.now();
       vrHands?.update(dtSec, xrFrame);
+      const tCtrl = performance.now();
       vrControls?.update(dtSec, vrHands?.activeHands || null);
+      const tEnd = performance.now();
+      if (telemetryLog) {
+        telemetryLog.occlTiming.add(tHands - tOccl);
+        telemetryLog.handsTiming.add(tCtrl - tHands);
+        telemetryLog.ctrlTiming.add(tEnd - tCtrl);
+      }
     },
     onTelemetry: (tel) => {
       ui.updateTelemetry(tel);
@@ -1252,6 +1287,7 @@ async function boot() {
     cycleEnvOcclusionMode: () => {
       const next = cycleEnvOcclusionMode(mrOcclusion?.getMode() || "depth");
       mrOcclusion?.setMode(next);
+      telemetryLog?.flush(`occl:${next}`);
       persistPrefs({ envOcclusionMode: next });
       panelRig.markDirty();
       vrControls?.showToast(`Env Occlusion: ${envOcclusionModeLabel(next)}`);
@@ -1581,6 +1617,76 @@ async function boot() {
   mrOcclusion = new MrOcclusionManager(window.AFRAME.THREE, sceneEl, rigEl);
   vrHands.setMrOcclusion(mrOcclusion);
   vrControls.mrOcclusion = mrOcclusion;
+
+  // Periodic debug telemetry (VR/MR always; desktop with `?debuglog=1`) for Quest 3 analysis.
+  const debugLogDesktop = new URLSearchParams(location.search).get("debuglog") === "1";
+  const telHead = new window.AFRAME.THREE.Vector3();
+  const telFwd = new window.AFRAME.THREE.Vector3();
+  const telQuat = new window.AFRAME.THREE.Quaternion();
+  const telModel = new window.AFRAME.THREE.Vector3();
+  const r2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  telemetryLog = new TelemetryLogger({
+    isActive: () => Boolean(vrControls?.inVr) || debugLogDesktop,
+    collect: () => {
+      const tel = scene.telemetry;
+      const session = sceneEl.renderer?.xr?.getSession?.() || null;
+      const caps = mrOcclusion?.capabilities || {};
+      const camObj = camEl.getObject3D("camera") || camEl.object3D;
+      camObj.getWorldPosition(telHead);
+      camObj.getWorldQuaternion(telQuat);
+      telFwd.set(0, 0, -1).applyQuaternion(telQuat);
+      scene.rootGroup.getWorldPosition(telModel);
+      const heightM = scene.getStandingHeightMeters?.() ?? 1.75;
+      const modelCenter = [telModel.x, telModel.y + heightM * 0.5, telModel.z];
+      const head = [telHead.x, telHead.y, telHead.z];
+      const st = scene.state;
+      return {
+        xr: vrControls?.inVr ? (st.passthroughActive ? "mr" : "vr") : "desktop",
+        fps: tel.fps,
+        frameMs: tel.frameMs,
+        p50: tel.p50FrameMs,
+        p95: tel.p95FrameMs,
+        p99: tel.p99FrameMs,
+        longFrames: tel.longFrameCount,
+        dc: tel.drawCalls,
+        tris: tel.triangles,
+        dpr: tel.pixelRatio,
+        buf: tel.bufferWidth ? `${tel.bufferWidth}x${tel.bufferHeight}` : null,
+        foveation: tel.foveation,
+        refreshHz: session?.frameRate ?? null,
+        targetHz: quality.targetRefreshHz,
+        quality: quality.profile,
+        lod: activeLod,
+        shaderQuality: tel.shaderQuality,
+        clipCulled: tel.clipCulledCount,
+        occl: mrOcclusion?.getMode?.() ?? null,
+        depthUsage: caps.depthUsage ?? null,
+        depthFormat: caps.depthFormat ?? null,
+        depthLive: Boolean(caps.depthLive),
+        roomMeshes: caps.roomMeshCount ?? 0,
+        roomPlanes: caps.roomPlaneCount ?? 0,
+        features: caps.enabledFeatures?.join(",") || null,
+        hands:
+          (vrHands?.activeHands?.left ? 1 : 0) + (vrHands?.activeHands?.right ? 1 : 0),
+        env: st.environment,
+        dissection: st.mode,
+        explode: r2(st.explodeFactor),
+        clip: st.clipAxis,
+        visual: st.visualMode,
+        ui: vrControls?.uiVisibility ?? null,
+        head: head.map(r2),
+        gazeToModelDeg: r2(gazeAngleDeg(head, [telFwd.x, telFwd.y, telFwd.z], modelCenter)),
+        modelDistM: r2(Math.hypot(modelCenter[0] - head[0], modelCenter[2] - head[2])),
+        modelScale: r2(scene.getWorldScale?.()),
+        heightM: r2(heightM),
+        gpu: tel.gpuRenderer,
+      };
+    },
+  });
+  telemetryLog.instrumentRenderer(sceneEl.renderer);
+  telemetryLog.start();
+  sceneEl.addEventListener("enter-vr", () => setTimeout(() => telemetryLog.flush("enter-xr"), 1500));
+  sceneEl.addEventListener("exit-vr", () => telemetryLog.flush("exit-xr"));
 
   // Seamless Desktop <-> VR lifecycle
   sceneEl.addEventListener("enter-vr", () => {

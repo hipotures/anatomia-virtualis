@@ -82,6 +82,11 @@ async fn main() -> Result<()> {
         );
     }
 
+    match state.telemetry.file_path() {
+        Some(path) => info!(path = %path.display(), "client telemetry JSONL logging enabled"),
+        None => info!("client telemetry kept in memory only (set AV_TELEMETRY_LOG to persist)"),
+    }
+
     let heartbeat = state.heartbeat.clone();
     let sessions = state.sessions.clone();
     tokio::spawn(async move {

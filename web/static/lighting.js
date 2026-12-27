@@ -129,7 +129,7 @@ export function buildLab(T) {
   box(1.7, 0.06, -0.5, 0.68, 0.12, 1.6, 0x173b4a);
   const mesh = new T.InstancedMesh(
     new T.BoxGeometry(),
-    new T.MeshStandardMaterial({ roughness: 0.65 }),
+    new T.MeshLambertMaterial(),
     panels.length,
   );
   panels.forEach(({ x, y, z, w, h, d, color }, i) => {

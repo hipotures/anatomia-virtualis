@@ -6,6 +6,7 @@
 
 pub mod health;
 pub mod session;
+pub mod telemetry;
 
 use anyhow::Result;
 use av_core::quiz::{QuizGenerateRequest, generate_quiz};
@@ -53,6 +54,7 @@ pub struct AppState {
     pub sessions: Arc<SessionHub>,
     instructor_token: Option<String>,
     pub heartbeat: Arc<HeartbeatTracker>,
+    pub telemetry: Arc<telemetry::TelemetrySink>,
 }
 
 fn short_shard_version(sha256: &str) -> String {
@@ -98,6 +100,7 @@ impl AppState {
                 .ok()
                 .filter(|v| v.len() >= 24 && v.bytes().all(|c| c.is_ascii_graphic())),
             heartbeat: Arc::new(HeartbeatTracker::from_env()),
+            telemetry: Arc::new(telemetry::TelemetrySink::from_env()),
         })
     }
 }
@@ -158,6 +161,13 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .route("/api/v1/quiz/generate", post(post_quiz_generate))
         .route("/api/v1/session/{code}/events", get(get_session_events))
         .route("/api/v1/session/{code}/command", post(post_session_command))
+        .route(
+            "/api/v1/telemetry",
+            post(post_telemetry).layer(axum::extract::DefaultBodyLimit::max(
+                telemetry::MAX_SNAPSHOT_BYTES,
+            )),
+        )
+        .route("/api/v1/telemetry/recent", get(get_telemetry_recent))
         .layer(CompressionLayer::new())
         .layer(cors)
         .layer(axum::middleware::map_response(
@@ -172,6 +182,56 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .with_state(state);
 
     Ok(application.into_router().merge(api))
+}
+
+/// Accept one client debug telemetry snapshot (JSON object) and store it.
+async fn post_telemetry(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<StatusCode, ApiError> {
+    let Value::Object(obj) = body else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "telemetry snapshot must be a JSON object".into(),
+        ));
+    };
+    let rec = state.telemetry.record(obj);
+    let text = |k: &str| {
+        rec.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("-")
+            .to_string()
+    };
+    let num = |k: &str| rec.get(k).and_then(|v| v.as_f64()).unwrap_or(-1.0);
+    let (sid, mode, occl) = (text("sid"), text("xr"), text("occl"));
+    let (fps, p95_ms, dc) = (num("fps"), num("p95"), num("dc"));
+    tracing::info!(
+        target: "av_telemetry",
+        %sid,
+        %mode,
+        fps,
+        p95_ms,
+        dc,
+        %occl,
+        "client telemetry"
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct TelemetryRecentParams {
+    n: Option<usize>,
+    sid: Option<String>,
+}
+
+/// Return the most recent telemetry snapshots (oldest first).
+async fn get_telemetry_recent(
+    State(state): State<AppState>,
+    Query(params): Query<TelemetryRecentParams>,
+) -> Json<Value> {
+    let n = params.n.unwrap_or(200).clamp(1, telemetry::RING_CAPACITY);
+    let items = state.telemetry.recent(n, params.sid.as_deref());
+    Json(json!({ "count": items.len(), "items": items }))
 }
 
 fn extract_query_param<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
@@ -1083,5 +1143,64 @@ mod tests {
             .unwrap();
         assert_eq!(status_fail.status(), StatusCode::OK);
         assert_eq!(read_json(status_fail).await["status"], "fail");
+    }
+
+    #[tokio::test]
+    async fn telemetry_endpoints_store_and_filter_snapshots() {
+        let state = AppState::from_manifest(
+            PathBuf::from("./web"),
+            PathBuf::from("./assets/baked"),
+            None,
+        )
+        .unwrap();
+        let app = build_router(state).await.unwrap();
+
+        let bad = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/telemetry")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("[1,2,3]"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        for (sid, fps) in [("q3", 41), ("other", 90), ("q3", 72)] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/telemetry")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({ "sid": sid, "fps": fps, "xr": "mr" }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        }
+
+        let recent = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/telemetry/recent?n=5&sid=q3")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(recent.status(), StatusCode::OK);
+        let body = read_json(recent).await;
+        assert_eq!(body["count"], 2);
+        assert_eq!(body["items"][0]["fps"], 41);
+        assert_eq!(body["items"][1]["fps"], 72);
+        assert!(body["items"][1].get("server_ts_ms").is_some());
     }
 }

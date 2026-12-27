@@ -94,7 +94,7 @@ export function buildMrSessionInitTiers() {
  */
 export function linearMetersToFragDepth(meters, proj22, proj32, biasMeters = 0.025) {
   if (!Number.isFinite(meters) || meters <= 0.05 || meters > 12.0) return 1.0;
-  const z = meters + biasMeters;
+  const z = meters + biasMeters + meters * 0.04;
   const ndcZ = (proj22 * -z + proj32) / z;
   return Math.max(0.0, Math.min(1.0, ndcZ * 0.5 + 0.5));
 }
@@ -162,7 +162,9 @@ void main() {
   if (meters <= 0.05 || meters > 12.0) {
     gl_FragDepth = 1.0;
   } else {
-    float z = meters + uBiasMeters;
+    // Distance-proportional bias: Quest depth maps are low-res and noisy (~cm per meter),
+    // so a fixed 2.5 cm bias makes feet touching the real floor flicker in and out.
+    float z = meters + uBiasMeters + meters * 0.04;
     float ndcZ = (uProj22 * (-z) + uProj32) / z;
     gl_FragDepth = clamp(ndcZ * 0.5 + 0.5, 0.0, 1.0);
   }

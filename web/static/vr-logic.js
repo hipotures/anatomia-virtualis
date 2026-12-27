@@ -25,7 +25,7 @@ const AUTO_TIERS = [
   { name: "perf-min", dpr: 0.72, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
   { name: "perf", dpr: 0.85, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
   { name: "balanced", dpr: 1.0, lod: "lod1", foveation: 0.9, shaderQuality: 0 },
-  { name: "high", dpr: 1.15, lod: "lod0", foveation: 0.75, shaderQuality: 1 },
+  { name: "high", dpr: 1.15, lod: "lod0", foveation: 0.85, shaderQuality: 0 },
 ];
 
 function computePercentile(sorted, p) {
