@@ -115,10 +115,15 @@
 
           <div class="av-label-row">
             <span class="av-label" data-i18n="lblDissectionTools">Dissection Tools</span>
-            <label class="av-switch-label" title="Click structures to peel away layer by layer (Shortcut: P)">
+            <label class="av-switch-label" title="Click or drag to peel structures (Shortcut: P). Shift+H hides group/layer.">
               <span data-i18n="lblPeel">Peel (P)</span>
               <input id="toggle-peel" type="checkbox" class="tm-switch" aria-label="Toggle peeling mode">
             </label>
+          </div>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-label="Peel mode" title="Peel tool mode (Single click, 6 cm AABB Window, or Drag Brush; drag always brushes same layer)">
+            <button type="button" class="tm-segmented__option" data-peel-mode="single" aria-pressed="false" data-i18n="peelSingle">Single</button>
+            <button type="button" class="tm-segmented__option" data-peel-mode="window" aria-pressed="true" data-i18n="peelWindow">Window</button>
+            <button type="button" class="tm-segmented__option" data-peel-mode="brush" aria-pressed="false" data-i18n="peelBrush">Brush</button>
           </div>
           <div class="av-btn-row av-btn-row--fill">
             <button id="btn-undo" type="button" class="tm-btn tm-btn--sm" disabled data-i18n="btnUndo">Undo</button>

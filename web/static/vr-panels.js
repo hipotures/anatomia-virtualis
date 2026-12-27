@@ -668,9 +668,15 @@ export class VrPanelRig {
     drawText(c, "DISSECTION TOOLS & POSE", 20, 326, { size: 15, font: MONO, color: "#94a3b8" });
     const detachedCount = m.getDetachedCount?.() || 0;
     const canUndo = Boolean(m.canUndo?.());
-    p.addButton("ctrl:peel", 20, 336, 132, 40, "Peel", {
+    p.addButton("ctrl:peel", 20, 336, 74, 40, "Peel", {
       active: Boolean(s.peelingMode),
       onClick: () => m.togglePeelingMode?.(),
+    });
+    const pmLabel =
+      s.peelMode === "brush" ? "Brsh" : s.peelMode === "single" ? "1×" : "Win";
+    p.addButton("ctrl:peel_mode", 98, 336, 56, 40, pmLabel, {
+      active: Boolean(s.peelingMode),
+      onClick: () => m.cyclePeelMode?.(),
     });
     p.addButton("ctrl:grab", 160, 336, 152, 40, "Organ Grab", {
       active: Boolean(s.organGrabMode),
@@ -961,14 +967,36 @@ export class VrPanelRig {
       onClick: () => m.toggleDrilldown(),
     });
 
+    // Group & depth-stack row
+    const grp = m.getGroupCounts?.(s.id) || { branchCount: 0, branchTotal: 0, regionLayerCount: 0 };
+    const layerIdx = s.dissection_layer ?? s.layer_depth ?? 3;
+    const gBtnW = 232;
+    p.addButton(
+      "info:hide_branch",
+      20,
+      582,
+      gBtnW,
+      44,
+      grp.branchTotal > 1 ? `Branch (${grp.branchCount})` : "Hide Group",
+      {
+        onClick: () => m.hideGroupSelected?.(),
+      }
+    );
+    p.addButton("info:hide_layer", 262, 582, gBtnW, 44, `Region L${layerIdx} (${grp.regionLayerCount})`, {
+      onClick: () => m.hideRegionLayerSelected?.(),
+    });
+    p.addButton("info:next_behind", 504, 582, gBtnW, 44, "Next Behind", {
+      onClick: () => m.selectNextBehind?.(),
+    });
+
     // Provenance & License block
-    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 622, { size: 15, font: MONO, color: "#94a3b8" });
-    drawText(c, `License: ${s.license_tag}`, 20, 654, { size: 18, font: MONO, color: "#e2e8f0" });
-    drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 684, {
+    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 668, { size: 15, font: MONO, color: "#94a3b8" });
+    drawText(c, `License: ${s.license_tag}`, 20, 700, { size: 18, font: MONO, color: "#e2e8f0" });
+    drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 730, {
       size: 17,
       color: "#cbd5e1",
     });
-    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 714, {
+    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 760, {
       size: 15,
       font: MONO,
       color: "#64748b",

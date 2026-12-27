@@ -54,6 +54,7 @@ export class VrControllerManager {
     this.twoGripScale = null; // { startDist, startScale, pivotWorld, startRootPos }
     this.twoTrigExplode = null; // { startDist, startFactor }
     this.pendingPick = null; // { hand, structureId, startDir }
+    this.peelStroke = null; // { hand, initialId, initialPoint, startDir, dragging, lastMs }
     this.swipeCut = null; // { hand, startPoint, startDir, curPoint, curDir, active }
     this._rightChordUsed = false;
     this._leftChordUsed = false;
@@ -331,6 +332,10 @@ export class VrControllerManager {
       el.addEventListener("controllerdisconnected", () => {
         this._suppressBuiltinLine(el);
         this.pendingPick=null;
+        if (this.peelStroke?.hand === hand) {
+          this.peelStroke = null;
+          this.anatomyScene.endPeelStroke?.();
+        }
         this._cancelSwipeCut();
         this.twoTrigExplode=null;
         this._onGripUp(hand);
@@ -397,6 +402,10 @@ export class VrControllerManager {
     this.twoGripScale = null;
     this.twoTrigExplode = null;
     this.pendingPick = null;
+    if (this.peelStroke) {
+      this.peelStroke = null;
+      this.anatomyScene.endPeelStroke?.();
+    }
     this._cancelSwipeCut();
     this._rightChordUsed = false;
     this._leftChordUsed = false;
@@ -731,9 +740,13 @@ export class VrControllerManager {
     }
 
     // Both triggers held in open space (neither hand aiming at a panel) -> 2-hand explosion sculpting!
-    // Cancel any pending single-hand pick or right-hand sword cut cleanly.
+    // Cancel any pending single-hand pick, peel stroke, or right-hand sword cut cleanly.
     if (this.leftTrigger && this.rightTrigger && !this.draggingPanel && !this.draggingSlider) {
       this.pendingPick = null;
+      if (this.peelStroke) {
+        this.peelStroke = null;
+        this.anatomyScene.endPeelStroke?.();
+      }
       this._cancelSwipeCut();
       if (this._getHandPos("left", this._tmpHandL) && this._getHandPos("right", this._tmpHandR)) {
         this.twoTrigExplode = {
@@ -746,6 +759,32 @@ export class VrControllerManager {
     }
 
     const hasRay = this._getHandRay(hand, this._tmpOrigin, this._tmpDir);
+
+    // In active Peel mode, single-trigger on anatomy runs Click-Window/Single or
+    // layer-locked Drag-Peel (never sword-swipe Split-Body cut).
+    if (
+      this.anatomyScene.state.peelingMode &&
+      !this.anatomyScene.state.examMode &&
+      closest?.kind === "anatomy" &&
+      hasRay
+    ) {
+      this._cancelSwipeCut();
+      this.pendingPick = null;
+      const immediateBrush = this.anatomyScene.state.peelMode === "brush";
+      this.anatomyScene.beginPeelStroke?.();
+      this.peelStroke = {
+        hand,
+        initialId: closest.hit.structureId,
+        initialPoint: closest.hit.point?.clone?.() || null,
+        startDir: this._tmpDir.clone(),
+        dragging: immediateBrush,
+        lastMs: performance.now(),
+      };
+      if (immediateBrush) {
+        this.anatomyScene.stepPeelStroke?.(closest.hit.structureId);
+      }
+      return;
+    }
 
     // Right Trigger in open space: arm sword-swipe Split-Body cut (activates only if dragged >= 12 cm).
     if (hand === "right" && hasRay && !this.anatomyScene.state.examMode) {
@@ -831,6 +870,22 @@ export class VrControllerManager {
       }
     }
 
+    // Commit active VR Peel stroke or single-click Window/Single peel as one Undo step.
+    if (this.peelStroke?.hand === hand) {
+      const ps = this.peelStroke;
+      this.peelStroke = null;
+      if (chordUsed || wasTwoHandExplode) {
+        this.anatomyScene.endPeelStroke?.();
+      } else if (ps.dragging) {
+        const count = this.anatomyScene.endPeelStroke?.() || 0;
+        if (count > 0) this.actions.onPeelBatch?.(count, "brush");
+      } else {
+        this.anatomyScene._activePeelStroke = null;
+        this.actions.onPeelAtHit?.(ps.initialId, ps.initialPoint);
+      }
+      return;
+    }
+
     // Commit deferred anatomy pick only if single-hand release stayed within 4° angular tolerance.
     if (this.pendingPick?.hand === hand) {
       const pending = this.pendingPick;
@@ -838,11 +893,18 @@ export class VrControllerManager {
       if (!chordUsed && !wasTwoHandExplode && this._getHandRay(hand, this._tmpOrigin, this._tmpDir)) {
         const cos4Deg = Math.cos((4 * Math.PI) / 180);
         if (this._tmpDir.dot(pending.startDir) >= cos4Deg) {
+          this.anatomyScene._lastPickRay = {
+            origin: this._tmpOrigin.clone(),
+            direction: this._tmpDir.clone(),
+          };
           const confirm = this._raycastClosest(hand, { allowCache: false });
           const targetId =
             confirm?.kind === "anatomy" ? confirm.hit.structureId : pending.structureId;
           if (this.anatomyScene.state.peelingMode && !this.anatomyScene.state.examMode) {
-            this.actions.onPeelStructure?.(targetId);
+            this.actions.onPeelAtHit?.(
+              targetId,
+              confirm?.kind === "anatomy" ? confirm.hit.point?.clone?.() || null : null
+            );
           } else {
             this.actions.onSelectStructure?.(targetId);
           }
@@ -1146,6 +1208,30 @@ export class VrControllerManager {
         const w = this.draggingSlider.widget;
         const norm = Math.max(0, Math.min(1, (hit.px - w.x) / w.w));
         w.onChange?.(norm);
+      }
+    }
+
+    // 3a. Active VR Touch Plus Drag-Peel (throttled to 25 Hz / 40 ms to protect 72 Hz pacing)
+    if (
+      this.peelStroke &&
+      !this.twoTrigExplode &&
+      !this._rightChordUsed &&
+      !this._leftChordUsed &&
+      this._getHandRay(this.peelStroke.hand, this._tmpOrigin, this._tmpDir)
+    ) {
+      const ps = this.peelStroke;
+      const cos25Deg = Math.cos((2.5 * Math.PI) / 180);
+      if (!ps.dragging && this._tmpDir.dot(ps.startDir) < cos25Deg) {
+        ps.dragging = true;
+        this.anatomyScene.stepPeelStroke?.(ps.initialId);
+      }
+      if (ps.dragging) {
+        const now = performance.now();
+        if (now - ps.lastMs >= 40) {
+          ps.lastMs = now;
+          const hit = this._raycastAnatomy(ps.hand);
+          if (hit) this.anatomyScene.stepPeelStroke?.(hit.structureId);
+        }
       }
     }
 

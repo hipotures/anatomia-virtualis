@@ -438,6 +438,157 @@ export class AnatomyPicker {
     return bestResult;
   }
 
+  /**
+   * On-demand depth stack pick: returns up to `maxHits` unique visible structures
+   * intersected by `worldRay`, sorted ascending by world distance (nearest first).
+   * Never call this in per-frame hover loops; reserve for Alt+Scroll / "Next Behind".
+   */
+  pickAll(worldRay, rootGroup, systemsMap, { clipPlane = null, maxDistance = Infinity, maxHits = 24 } = {}) {
+    rootGroup.updateMatrixWorld(true);
+    this._invRootMat.copy(rootGroup.matrixWorld).invert();
+    this._localRay.copy(worldRay).applyMatrix4(this._invRootMat);
+    const localOrigin = this._localRay.origin;
+    const localDir = this._localRay.direction;
+
+    this._tmpPoint
+      .copy(localOrigin)
+      .add(localDir)
+      .applyMatrix4(rootGroup.matrixWorld);
+    const worldUnitLen = this._tmpPoint.distanceTo(worldRay.origin) || 1.0;
+    const maxLocalDist = Number.isFinite(maxDistance) ? maxDistance / worldUnitLen : Infinity;
+
+    const ox = localOrigin.x;
+    const oy = localOrigin.y;
+    const oz = localOrigin.z;
+    const invDx = 1 / localDir.x;
+    const invDy = 1 / localDir.y;
+    const invDz = 1 / localDir.z;
+
+    const candidates = this._candidates;
+    candidates.length = 0;
+
+    for (const [systemId, bucket] of this._systemBuckets.entries()) {
+      const rec = systemsMap.get(systemId);
+      if (!rec?.batchedMesh) continue;
+      this._syncBucket(bucket, rec);
+      if (!bucket.systemVisible || !Number.isFinite(bucket.sysMinX)) continue;
+      if (
+        intersectRayAabb(
+          ox, oy, oz, invDx, invDy, invDz,
+          bucket.sysMinX, bucket.sysMinY, bucket.sysMinZ,
+          bucket.sysMaxX, bucket.sysMaxY, bucket.sysMaxZ,
+          maxLocalDist
+        ) < 0
+      ) continue;
+
+      const { count, liveBounds, visibleFlags } = bucket;
+      for (let i = 0; i < count; i++) {
+        if (!visibleFlags[i]) continue;
+        const o = i * 6;
+        const t = intersectRayAabb(
+          ox, oy, oz, invDx, invDy, invDz,
+          liveBounds[o], liveBounds[o + 1], liveBounds[o + 2],
+          liveBounds[o + 3], liveBounds[o + 4], liveBounds[o + 5],
+          maxLocalDist
+        );
+        if (t >= 0) {
+          candidates.push({ bucket, rec, index: i, tMin: t });
+        }
+      }
+    }
+
+    if (candidates.length === 0) return [];
+    candidates.sort((a, b) => a.tMin - b.tMin || a.bucket.structureIds[a.index] - b.bucket.structureIds[b.index]);
+
+    const results = [];
+    const scratchMesh = this._scratchMesh;
+    const scratchRc = this._scratchRaycaster;
+    scratchMesh.matrixWorld.identity();
+
+    for (let c = 0; c < candidates.length; c++) {
+      const cand = candidates[c];
+      // Once we already have maxHits sorted results, stop as soon as no later AABB can beat the farthest.
+      if (results.length >= maxHits && cand.tMin > results[maxHits - 1].distance / worldUnitLen + 1e-5) {
+        break;
+      }
+
+      const { bucket, rec, index } = cand;
+      const instId = bucket.instanceIds[index];
+      const structId = bucket.structureIds[index];
+      const geo = bucket.geometries[index];
+      if (!geo) continue;
+
+      rec.batchedMesh.getMatrixAt(instId, this._partMat);
+      this._invPartMat.copy(this._partMat).invert();
+      this._partRay.copy(this._localRay).applyMatrix4(this._invPartMat);
+
+      scratchRc.ray.copy(this._partRay);
+      scratchRc.near = 0;
+      scratchRc.far = maxLocalDist;
+      scratchMesh.geometry = geo;
+      scratchMesh.material.side = rec.batchedMesh.material.side;
+
+      const blocks = geo.userData.faceBounds;
+      const hits = [];
+      if (!blocks) {
+        scratchMesh.raycast(scratchRc, hits);
+      } else {
+        const { origin: o, direction: d } = scratchRc.ray;
+        const bInvDx = 1 / d.x;
+        const bInvDy = 1 / d.y;
+        const bInvDz = 1 / d.z;
+        const { start, count } = geo.drawRange;
+        try {
+          for (let offset = 0; offset < blocks.length; offset += 6) {
+            if (
+              intersectRayAabb(
+                o.x, o.y, o.z, bInvDx, bInvDy, bInvDz,
+                blocks[offset], blocks[offset + 1], blocks[offset + 2],
+                blocks[offset + 3], blocks[offset + 4], blocks[offset + 5],
+                maxLocalDist
+              ) < 0
+            ) continue;
+            geo.setDrawRange(offset * 32, 192);
+            scratchMesh.raycast(scratchRc, hits);
+          }
+        } finally {
+          geo.setDrawRange(start, count);
+        }
+      }
+      if (hits.length === 0) continue;
+      hits.sort((a, b) => a.distance - b.distance);
+
+      this._worldMat.multiplyMatrices(rootGroup.matrixWorld, this._partMat);
+      this._normalMat.getNormalMatrix(this._worldMat);
+
+      for (let h = 0; h < hits.length; h++) {
+        const hit = hits[h];
+        this._tmpPoint.copy(hit.point).applyMatrix4(this._worldMat);
+        if (clipPlane && clipPlane.some(p => p.distanceToPoint(this._tmpPoint) < 0)) {
+          continue;
+        }
+        const worldDist = this._tmpPoint.distanceTo(worldRay.origin);
+        if (worldDist > maxDistance) break;
+        if (hit.face?.normal) {
+          this._tmpNormal.copy(hit.face.normal).applyMatrix3(this._normalMat).normalize();
+        } else {
+          this._tmpNormal.set(0, 1, 0);
+        }
+        results.push({
+          structureId: structId,
+          point: this._tmpPoint.clone(),
+          normal: this._tmpNormal.clone(),
+          distance: worldDist,
+        });
+        break; // Nearest unclipped hit per structure.
+      }
+    }
+
+    results.sort((a, b) => a.distance - b.distance || a.structureId - b.structureId);
+    if (results.length > maxHits) results.length = maxHits;
+    return results;
+  }
+
   _recordPickDuration(ms) {
     this._pickSamples.push(ms);
     if (this._pickSamples.length > 60) this._pickSamples.shift();

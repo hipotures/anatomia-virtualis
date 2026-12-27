@@ -6,6 +6,9 @@ import {
   SPLIT_MARGIN,
   collectDrilldownSet,
   collectLocalExplodeSet,
+  collectParentBranchSet,
+  collectRegionLayerSet,
+  collectWindowPeelSet,
   computeBodyPoseTransform,
   computeClippingPlane,
   computeDrilldownFraming,
@@ -90,6 +93,8 @@ export class AnatomyScene {
       localExplode: null, // { anchorId, ids: Set, center: [x,y,z] }
       maxDissectionLayer: 6,
       peelingMode: false,
+      peelMode: "window", // "single" | "window" | "brush"
+      peelWindowRadius: 0.06, // 6 cm AABB-distance window peel
       organGrabMode: false,
       bodyPose: "standing", // "standing" | "supine" | "prone"
       examMode: false,
@@ -599,8 +604,35 @@ export class AnatomyScene {
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
+    this._desktopPeel = null; // { startX, startY, dragging, lastMs, stroke }
+    this._activePeelStroke = null; // { layer, ids: number[], seen: Set<number> }
+    this._depthStack = null; // { clientX, clientY, pickerVersion, hits, index }
+    this._depthPickGhosted = false;
+    this._lastPickRay = null; // cloned { origin, direction } for VR "Next Behind"
+
     canvas.addEventListener("pointerdown", (e) => {
       if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
+      // In active Peel mode, LPM (without Shift) runs Click-Window/Single or Drag-Peel
+      // without rotating the orbit camera; camera orbit stays on RMB / MMB / Shift+LMB.
+      if (this.state.peelingMode && !this.state.examMode && e.button === 0 && !e.shiftKey) {
+        const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+        const stroke = this.beginPeelStroke();
+        const immediateBrush = this.state.peelMode === "brush";
+        this._desktopPeel = {
+          startX: e.clientX,
+          startY: e.clientY,
+          dragging: immediateBrush,
+          lastMs: performance.now(),
+          stroke,
+          initialHitId: hitId,
+          initialHitPoint: this.lastHit?.point ? this.lastHit.point.clone() : null,
+        };
+        if (immediateBrush && hitId !== null) {
+          this.stepPeelStroke(hitId);
+        }
+        canvas.setPointerCapture?.(e.pointerId);
+        return;
+      }
       const selected = this.state.selectedId;
       if (!this.state.examMode && !this.state.peelingMode && this.isOrganDetached(selected) &&
           !this.state.lockedIds.has(selected) && this._pickAtClientPos(e.clientX,e.clientY) === selected) {
@@ -623,6 +655,27 @@ export class AnatomyScene {
     });
 
     canvas.addEventListener("pointermove", (e) => {
+      if (this._desktopPeel) {
+        const dp = this._desktopPeel;
+        const moved = Math.hypot(e.clientX - dp.startX, e.clientY - dp.startY);
+        if (!dp.dragging && moved >= 5) {
+          dp.dragging = true;
+          // Anchor the drag stroke on the initial surface layer so holding/dragging
+          // cannot drill straight through deeper layers.
+          if (dp.initialHitId !== null) {
+            this.stepPeelStroke(dp.initialHitId);
+          }
+        }
+        if (dp.dragging) {
+          const now = performance.now();
+          if (now - dp.lastMs >= 33) { // ~30 Hz Drag-Peel throttle
+            dp.lastMs = now;
+            const hitId = this._pickAtClientPos(e.clientX, e.clientY);
+            if (hitId !== null) this.stepPeelStroke(hitId);
+          }
+        }
+        return;
+      }
       if (this.dragPart) {
         const {selected,plane,contact,center,matrix,x,y,rotate}=this.dragPart;
         const T=this.THREE;
@@ -684,7 +737,31 @@ export class AnatomyScene {
       }
     });
 
+    const finishPeel = () => {
+      if (!this._desktopPeel) return;
+      const dp = this._desktopPeel;
+      this._desktopPeel = null;
+      if (dp.dragging) {
+        const peeled = this.endPeelStroke();
+        if (peeled > 0) this.callbacks.onPeelBatch?.(peeled, "brush");
+      } else {
+        // Discarded empty drag stroke; perform single-click Window or Single peel.
+        this._activePeelStroke = null;
+        if (dp.initialHitId !== null) {
+          const count = this.peelAtHit(dp.initialHitId, dp.initialHitPoint, {
+            mode: this.state.peelMode,
+          });
+          if (count > 0) this.callbacks.onPeelBatch?.(count, this.state.peelMode);
+        }
+      }
+    };
     const finishPart = () => {
+      if (!this._desktopPeel) {
+        // fall through
+      } else {
+        finishPeel();
+        return;
+      }
       if (!this.dragPart) return;
       const {selected,original}=this.dragPart;
       this.dragPart=null;
@@ -692,6 +769,7 @@ export class AnatomyScene {
     };
     canvas.addEventListener("lostpointercapture",finishPart);
     canvas.addEventListener("pointerup", (e) => {
+      if (this._desktopPeel) return finishPeel();
       if (this.dragPart) return finishPart();
       const wasClick = this.orbit.dragging && this.orbit.movedDist < 5 && e.button === 0;
       this.orbit.dragging = false;
@@ -699,7 +777,10 @@ export class AnatomyScene {
       if (wasClick) {
         const hitId = this._pickAtClientPos(e.clientX, e.clientY);
         if (this.state.peelingMode && !this.state.examMode && hitId !== null) {
-          this.peelStructure(hitId);
+          const count = this.peelAtHit(hitId, this.lastHit?.point || null, {
+            mode: this.state.peelMode,
+          });
+          if (count > 0) this.callbacks.onPeelBatch?.(count, this.state.peelMode);
         } else {
           if (!this.callbacks.onPick?.(hitId, this.lastHit)) this.selectStructure(hitId);
         }
@@ -717,6 +798,11 @@ export class AnatomyScene {
       "wheel",
       (e) => {
         e.preventDefault();
+        if (e.altKey && !this.state.examMode) {
+          const step = e.deltaY >= 0 ? 1 : -1;
+          this.cycleDepthPick(e.clientX, e.clientY, step);
+          return;
+        }
         if (this._dissectionAnim) this._dissectionAnim.frameDesktop = false;
         const bounds = this.getCameraBounds();
         const scale = Math.exp(e.deltaY * 0.0011);
@@ -1178,6 +1264,7 @@ export class AnatomyScene {
       sGeo.deleteAttribute("normal");
       sGeo.deleteAttribute("avTissue");
       sGeo.deleteAttribute("avExplode");
+      sGeo.deleteAttribute("avAxis");
       sGeo.dispose();
       rec.splitMeshB = null;
       rec.splitIndexArrayB = null;
@@ -1190,6 +1277,8 @@ export class AnatomyScene {
       fGeo.deleteAttribute("position");
       fGeo.deleteAttribute("normal");
       fGeo.deleteAttribute("avTissue");
+      fGeo.deleteAttribute("avExplode");
+      fGeo.deleteAttribute("avAxis");
       fGeo.dispose();
       rec.fastMesh = null;
       rec.fastIndexArray = null;
@@ -1269,6 +1358,7 @@ export class AnatomyScene {
     const white = new THREE.Color(COLOR_WHITE);
     const identity = new THREE.Matrix4();
     const explodeData = new Float32Array(maxVertices * 3);
+    const axisAttrData = new Float32Array(maxVertices * 3);
 
     for (const part of decoded.parts) {
       const geo = new THREE.BufferGeometry();
@@ -1290,6 +1380,7 @@ export class AnatomyScene {
         geo.setAttribute(name,new THREE.BufferAttribute(src.array.subarray(first,end),src.itemSize,src.normalized));
       }
       const eg = this.structuresById.get(part.structureId)?.explode_global || [0, 0, 0];
+      const fAxis = this.structuresById.get(part.structureId)?.fiber_axis || [0, 1, 0];
       const vStart = range.vertexStart;
       const vEnd = vStart + range.vertexCount;
       for (let vi = vStart; vi < vEnd; vi++) {
@@ -1297,10 +1388,13 @@ export class AnatomyScene {
         explodeData[o3] = eg[0];
         explodeData[o3 + 1] = eg[1];
         explodeData[o3 + 2] = eg[2];
+        axisAttrData[o3] = fAxis[0];
+        axisAttrData[o3 + 1] = fAxis[1];
+        axisAttrData[o3 + 2] = fAxis[2];
       }
       const instanceId = batched.addInstance(geomId);
       batched.setMatrixAt(instanceId, identity);
-      axisData.set(this.structuresById.get(part.structureId)?.fiber_axis||[0,1,0],instanceId*4);
+      axisData.set(fAxis, instanceId * 4);
       // Pre-initialize every instance color immediately to avoid lazy `_colorsTexture` recompile hitch.
       batched.setColorAt(instanceId, white);
 
@@ -1325,6 +1419,7 @@ export class AnatomyScene {
     fastGeo.setAttribute("normal", batched.geometry.getAttribute("normal"));
     fastGeo.setAttribute("avTissue", batched.geometry.getAttribute("avTissue"));
     fastGeo.setAttribute("avExplode", new THREE.BufferAttribute(explodeData, 3));
+    fastGeo.setAttribute("avAxis", new THREE.BufferAttribute(axisAttrData, 3));
     const srcIndex = batched.geometry.getIndex();
     const fastIndexArray = new srcIndex.array.constructor(srcIndex.array.length);
     fastGeo.setIndex(new THREE.BufferAttribute(fastIndexArray, 1));
@@ -1420,6 +1515,16 @@ export class AnatomyScene {
 
   setPeelingMode(enabled) {
     this.state.peelingMode = Boolean(enabled);
+    if (!enabled && this._desktopPeel) {
+      this._desktopPeel = null;
+      this.endPeelStroke();
+    }
+  }
+
+  setPeelMode(mode) {
+    if (mode === "single" || mode === "window" || mode === "brush") {
+      this.state.peelMode = mode;
+    }
   }
 
   setOrganGrabMode(enabled) {
@@ -1688,6 +1793,160 @@ export class AnatomyScene {
     return true;
   }
 
+  /**
+   * Hide an array of structure IDs as a single undoable `"batch_peel"` history step.
+   */
+  peelBatch(ids, label = null) {
+    const unique = [];
+    for (const id of ids) {
+      if (id === null || id === undefined) continue;
+      if (this.state.lockedIds.has(id) || this.state.hiddenIds.has(id)) continue;
+      this.state.hiddenIds.add(id);
+      unique.push(id);
+    }
+    if (unique.length === 0) return 0;
+    if (this.state.selectedId !== null && unique.includes(this.state.selectedId)) {
+      this.selectStructure(null);
+    }
+    const text = label || (unique.length === 1
+      ? `Peel ${this.structuresById.get(unique[0])?.name_en || `#${unique[0]}`}`
+      : `Peel ${unique.length} parts`);
+    this.history.push({
+      type: "batch_peel",
+      label: text,
+      before: { ids: unique, hidden: false },
+      after: { ids: unique, hidden: true },
+    });
+    this.callbacks.onHistoryChange?.(this.history.summary());
+    this.applyVisibilityAndHighlights();
+    return unique.length;
+  }
+
+  /**
+   * Perform a single-click peel in `"single"`, `"window"` (6 cm AABB layer window),
+   * or `"brush"` mode.
+   */
+  peelAtHit(structureId, worldPoint = null, { mode = this.state.peelMode } = {}) {
+    if (structureId === null || structureId === undefined) return 0;
+    if (mode !== "window" || !worldPoint) {
+      return this.peelStructure(structureId) ? 1 : 0;
+    }
+    this.pivotGroup.updateMatrixWorld(true);
+    const localPt = this._tmpWorldMat
+      .copy(this.pivotGroup.matrixWorld)
+      .invert();
+    const pLocal = worldPoint.clone().applyMatrix4(localPt);
+    const ids = collectWindowPeelSet(
+      structureId,
+      [pLocal.x, pLocal.y, pLocal.z],
+      this.structuresById,
+      (s) => isStructureVisible(s, this.state),
+      (id) => this.state.lockedIds.has(id),
+      this.state.peelWindowRadius || 0.06
+    );
+    return this.peelBatch(ids, `Window Peel (${ids.length})`);
+  }
+
+  /**
+   * Begin a layer-locked Drag-Peel stroke. The first valid hit locks the stroke to
+   * its `dissection_layer` so holding/dragging cannot drill straight through deeper layers.
+   */
+  beginPeelStroke() {
+    this._activePeelStroke = { layer: null, ids: [], seen: new Set() };
+    return this._activePeelStroke;
+  }
+
+  stepPeelStroke(structureId) {
+    const stroke = this._activePeelStroke;
+    if (!stroke || structureId === null || structureId === undefined) return false;
+    if (stroke.seen.has(structureId)) return false;
+    if (this.state.lockedIds.has(structureId) || this.state.hiddenIds.has(structureId)) return false;
+    const s = this.structuresById.get(structureId);
+    if (!s) return false;
+    const layer = typeof s.dissection_layer === "number" ? s.dissection_layer : s.layer_depth ?? 3;
+    if (stroke.layer === null) {
+      stroke.layer = layer;
+    } else if (layer !== stroke.layer) {
+      // Prevent drilling through to deeper layers in a single continuous stroke.
+      return false;
+    }
+    stroke.seen.add(structureId);
+    stroke.ids.push(structureId);
+    this.state.hiddenIds.add(structureId);
+    if (this.state.selectedId === structureId) {
+      this.selectStructure(null);
+    }
+    this.applyVisibilityAndHighlights();
+    return true;
+  }
+
+  endPeelStroke() {
+    const stroke = this._activePeelStroke;
+    this._activePeelStroke = null;
+    if (!stroke || stroke.ids.length === 0) return 0;
+    const count = stroke.ids.length;
+    const label =
+      count === 1
+        ? `Peel ${this.structuresById.get(stroke.ids[0])?.name_en || `#${stroke.ids[0]}`}`
+        : `Brush Peel (${count})`;
+    this.history.push({
+      type: "batch_peel",
+      label,
+      before: { ids: stroke.ids, hidden: false },
+      after: { ids: stroke.ids, hidden: true },
+    });
+    this.callbacks.onHistoryChange?.(this.history.summary());
+    return count;
+  }
+
+  getBranchGroupInfo(structureId) {
+    if (structureId === null || structureId === undefined) return { ids: [], count: 0 };
+    const raw = collectParentBranchSet(structureId, this.structuresById);
+    const ids = raw.filter(
+      (id) =>
+        !this.state.lockedIds.has(id) &&
+        !this.state.hiddenIds.has(id) &&
+        isStructureVisible(this.structuresById.get(id), this.state)
+    );
+    return { ids, count: ids.length, totalCount: raw.length };
+  }
+
+  getRegionLayerGroupInfo(structureId) {
+    if (structureId === null || structureId === undefined) return { ids: [], count: 0 };
+    const ids = collectRegionLayerSet(
+      structureId,
+      this.structuresById,
+      (s) => isStructureVisible(s, this.state),
+      (id) => this.state.lockedIds.has(id)
+    );
+    return { ids, count: ids.length };
+  }
+
+  hideBranch(structureId = this.state.selectedId) {
+    const { ids } = this.getBranchGroupInfo(structureId);
+    if (ids.length === 0) return 0;
+    const s = this.structuresById.get(structureId);
+    return this.peelBatch(ids, `Hide Branch ${s?.name_en || ""} (${ids.length})`.trim());
+  }
+
+  hideRegionLayer(structureId = this.state.selectedId) {
+    const { ids } = this.getRegionLayerGroupInfo(structureId);
+    if (ids.length === 0) return 0;
+    const s = this.structuresById.get(structureId);
+    const layer = s?.dissection_layer ?? s?.layer_depth ?? 3;
+    return this.peelBatch(ids, `Hide ${s?.region_id || ""} L${layer} (${ids.length})`.trim());
+  }
+
+  hideGroupSelected() {
+    const id = this.state.selectedId;
+    if (id === null) return 0;
+    const branch = this.getBranchGroupInfo(id);
+    if (branch.totalCount > 1 && branch.count > 0) {
+      return this.hideBranch(id);
+    }
+    return this.hideRegionLayer(id);
+  }
+
   toggleLockSelected({ recordHistory = true } = {}) {
     const id = this.state.selectedId;
     if (id === null) return false;
@@ -1730,6 +1989,13 @@ export class AnatomyScene {
       case "hide":
         if (val.hidden) this.state.hiddenIds.add(val.structureId);
         else this.state.hiddenIds.delete(val.structureId);
+        this.applyVisibilityAndHighlights();
+        break;
+      case "batch_peel":
+        for (const id of val.ids || []) {
+          if (val.hidden) this.state.hiddenIds.add(id);
+          else this.state.hiddenIds.delete(id);
+        }
         this.applyVisibilityAndHighlights();
         break;
       case "isolate":
@@ -2472,13 +2738,23 @@ float avNoise3(vec3 x) {
     this.callbacks.onHover?.(structureId, pointerPos);
   }
 
-  selectStructure(structureId, { focusCamera = false } = {}) {
+  selectStructure(structureId, { focusCamera = false, fromDepthStack = false } = {}) {
     if (this.state.examMode) return;
+    let forceApply = false;
+    if (!fromDepthStack && this._depthPickGhosted) {
+      this._depthPickGhosted = false;
+      this.state.ghostOthers = false;
+      forceApply = true;
+    }
+    if (!fromDepthStack) {
+      this._depthStack = null;
+    }
     const prev = this.state.selectedId;
     this.state.selectedId = structureId;
     const prevRec = prev !== null ? this.structuresById.get(prev) : null;
     const nextRec = structureId !== null ? this.structuresById.get(structureId) : null;
     if (
+      forceApply ||
       this.state.maxDissectionLayer < 6 ||
       (this.state.showFascia === false &&
         (prevRec?.primary_tissue === 4 || nextRec?.primary_tissue === 4))
@@ -2533,6 +2809,7 @@ float avNoise3(vec3 x) {
   }
 
   toggleGhostOthers() {
+    this._depthPickGhosted = false;
     this.state.ghostOthers = !this.state.ghostOthers;
     if (this.state.ghostOthers) {
       this.state.isolatedId = null;
@@ -2589,6 +2866,43 @@ float avNoise3(vec3 x) {
     return this._liveSpreadOffsets.get(targetSys) || [0, 0, 0];
   }
 
+  _computeRegionFocusBounds(preset) {
+    const xs = [];
+    const ys = [];
+    const zs = [];
+    if (preset?.id) {
+      for (const s of this.structuresById.values()) {
+        if (s.region_id !== preset.id || !s.centroid) continue;
+        xs.push(s.centroid[0]);
+        ys.push(s.centroid[1]);
+        zs.push(s.centroid[2]);
+      }
+    }
+    if (xs.length >= 12) {
+      xs.sort((a, b) => a - b);
+      ys.sort((a, b) => a - b);
+      zs.sort((a, b) => a - b);
+      // Trim anatomical outliers (e.g. Vagus nerve / Rotatores / "head of rib" ligaments)
+      // via p5..p95 centroid bounds instead of raw union bbox.
+      const q = (arr, p) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(arr.length * p)))];
+      const minX = q(xs, 0.05), maxX = q(xs, 0.95);
+      const minY = q(ys, 0.05), maxY = q(ys, 0.95);
+      const minZ = q(zs, 0.05), maxZ = q(zs, 0.95);
+      return {
+        center: [0.5 * (minX + maxX), 0.5 * (minY + maxY), 0.5 * (minZ + maxZ)],
+        size: [maxX - minX, maxY - minY, maxZ - minZ],
+      };
+    }
+    return {
+      center: preset.centroid,
+      size: [
+        preset.bbox_max[0] - preset.bbox_min[0],
+        preset.bbox_max[1] - preset.bbox_min[1],
+        preset.bbox_max[2] - preset.bbox_min[2],
+      ],
+    };
+  }
+
   focusRegion(preset) {
     if (!preset) {
       this.orbit.goalTarget.set(0, 0.88, 0);
@@ -2602,19 +2916,29 @@ float avNoise3(vec3 x) {
             : 2.72;
       return;
     }
+    const { center, size } = this._computeRegionFocusBounds(preset);
     const spreadOff = this.getActiveSpreadOffset();
     const liftY = this.state.mode === "radial" ? 0.68 * this.state.explodeFactor : 0;
-    this.orbit.goalTarget.set(
-      preset.centroid[0] + spreadOff[0],
-      preset.centroid[1] + spreadOff[1] + liftY,
-      preset.centroid[2] + spreadOff[2]
-    );
-    const diag = Math.hypot(
-      preset.bbox_max[0] - preset.bbox_min[0],
-      preset.bbox_max[1] - preset.bbox_min[1],
-      preset.bbox_max[2] - preset.bbox_min[2]
-    );
-    this.orbit.goalDistance = Math.max(0.45, Math.min(2.4, diag * 1.65));
+
+    this.pivotGroup.updateMatrixWorld(true);
+    const worldCenter = new this.THREE.Vector3(
+      center[0] + spreadOff[0],
+      center[1] + spreadOff[1] + liftY,
+      center[2] + spreadOff[2]
+    ).applyMatrix4(this.pivotGroup.matrixWorld);
+    this.orbit.goalTarget.copy(worldCenter);
+
+    const worldScale = this.pivotGroup.matrixWorld.getMaxScaleOnAxis() || 1.0;
+    const cam = this.sceneEl.camera;
+    const fovRad = ((cam?.fov || 46) * Math.PI) / 180;
+    const tanHalf = Math.tan(fovRad * 0.5);
+    const aspect = Math.max(0.6, cam?.aspect || 1.6);
+    const pad = 1.45;
+    const boxW = Math.max(0.18, size[0] * worldScale) * pad;
+    const boxH = Math.max(0.18, size[1] * worldScale) * pad;
+    const boxD = Math.max(0.1, size[2] * worldScale);
+    const dist = Math.max(boxH / (2 * tanHalf), boxW / (2 * tanHalf * aspect)) + boxD * 0.5;
+    this.orbit.goalDistance = Math.max(0.38, Math.min(2.8, dist));
   }
 
   _roomSpreadActive() {
@@ -2905,6 +3229,7 @@ float avNoise3(vec3 x) {
       splitGeoB.setAttribute("normal", srcFastGeo.getAttribute("normal"));
       splitGeoB.setAttribute("avTissue", srcFastGeo.getAttribute("avTissue"));
       splitGeoB.setAttribute("avExplode", srcFastGeo.getAttribute("avExplode"));
+      splitGeoB.setAttribute("avAxis", srcFastGeo.getAttribute("avAxis"));
       const srcIdx = rec.batchedMesh.geometry.getIndex();
       const splitIndexArrayB = new srcIdx.array.constructor(srcIdx.array.length);
       splitGeoB.setIndex(new THREE.BufferAttribute(splitIndexArrayB, 1));
@@ -3541,6 +3866,8 @@ float avNoise3(vec3 x) {
             ? clipTissueSide(this.THREE, s.system_id)
             : defaultTissueSide(this.THREE, s.system_id);
       }
+      const fAxis = s.fiber_axis || [0, 1, 0];
+      this.selectedHighlightMat.userData.avSingleAxis?.set(fAxis[0], fAxis[1], fAxis[2]);
       const mesh = new this.THREE.Mesh(geo, this.selectedHighlightMat);
       mesh.matrixAutoUpdate = false;
       rec.batchedMesh.getMatrixAt(instId, mesh.matrix);
@@ -3589,6 +3916,157 @@ float avNoise3(vec3 x) {
     }
   }
 
+  pickAllWithRay(raycaster, { maxDistance = Infinity, maxHits = 24 } = {}) {
+    if (this.splitState) {
+      const sp = this.splitState;
+      this.pivotGroup.updateMatrixWorld(true);
+      const halfGap = sp.currentGap * 0.5;
+      const shiftLocal = this._splitTmpShift.copy(sp.localNormal).multiplyScalar(halfGap);
+      const p0 = this._splitTmpP.set(0, 0, 0).applyMatrix4(this.pivotGroup.matrixWorld);
+      const p1 = this._splitTmpN.copy(shiftLocal).applyMatrix4(this.pivotGroup.matrixWorld);
+      const wx = p1.x - p0.x;
+      const wy = p1.y - p0.y;
+      const wz = p1.z - p0.z;
+      this._splitTmpLocalPlane.setFromNormalAndCoplanarPoint(sp.localNormal, sp.localPoint);
+      this._splitClipA.copy(this._splitTmpLocalPlane).applyMatrix4(this.pivotGroup.matrixWorld);
+      this._splitClipB.copy(this._splitClipA).negate();
+
+      this._splitRayA.origin.set(raycaster.ray.origin.x - wx, raycaster.ray.origin.y - wy, raycaster.ray.origin.z - wz);
+      this._splitRayA.direction.copy(raycaster.ray.direction);
+      const hitsA = this.picker.pickAll(this._splitRayA, this.pivotGroup, this.systems, {
+        clipPlane: [this._splitClipA], maxDistance, maxHits,
+      });
+      for (const h of hitsA) { h.point.x += wx; h.point.y += wy; h.point.z += wz; }
+
+      this._splitRayB.origin.set(raycaster.ray.origin.x + wx, raycaster.ray.origin.y + wy, raycaster.ray.origin.z + wz);
+      this._splitRayB.direction.copy(raycaster.ray.direction);
+      const hitsB = this.picker.pickAll(this._splitRayB, this.pivotGroup, this.systems, {
+        clipPlane: [this._splitClipB], maxDistance, maxHits,
+      });
+      for (const h of hitsB) { h.point.x -= wx; h.point.y -= wy; h.point.z -= wz; }
+
+      const byId = new Map();
+      for (const h of [...hitsA, ...hitsB]) {
+        const prev = byId.get(h.structureId);
+        if (!prev || h.distance < prev.distance) byId.set(h.structureId, h);
+      }
+      const merged = [...byId.values()].sort((a, b) => a.distance - b.distance || a.structureId - b.structureId);
+      if (merged.length > maxHits) merged.length = maxHits;
+      return merged;
+    }
+
+    const clipPlane = this.clipPlanes.length ? this.clipPlanes : null;
+    return this.picker.pickAll(raycaster.ray, this.pivotGroup, this.systems, {
+      clipPlane, maxDistance, maxHits,
+    });
+  }
+
+  /**
+   * On-demand Alt+Scroll depth-stack cycling under desktop pointer `(clientX, clientY)`.
+   * Ghosts occluding structures temporarily while viewing an occluded hit (`index > 0`).
+   */
+  cycleDepthPick(clientX, clientY, delta = 1) {
+    const canvas = this.sceneEl.canvas;
+    const camera = this.sceneEl.camera;
+    if (!canvas || !camera || this.state.examMode) return null;
+
+    const moved =
+      !this._depthStack ||
+      this._depthStack.pickerVersion !== this.picker.version ||
+      Math.hypot(clientX - this._depthStack.clientX, clientY - this._depthStack.clientY) > 6;
+
+    if (moved) {
+      const rect = canvas.getBoundingClientRect();
+      this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNdc, camera);
+      const hits = this.pickAllWithRay(this.raycaster, { maxHits: 24 });
+      if (hits.length === 0) {
+        this._depthStack = null;
+        return null;
+      }
+      this._lastPickRay = {
+        origin: this.raycaster.ray.origin.clone(),
+        direction: this.raycaster.ray.direction.clone(),
+      };
+      this._depthStack = {
+        clientX,
+        clientY,
+        pickerVersion: this.picker.version,
+        hits,
+        index: 0,
+      };
+    }
+
+    const ds = this._depthStack;
+    if (!ds || ds.hits.length === 0) return null;
+    ds.index = (ds.index + delta + ds.hits.length) % ds.hits.length;
+    const chosen = ds.hits[ds.index];
+    if (ds.index > 0 && !this.state.ghostOthers) {
+      this._depthPickGhosted = true;
+      this.state.ghostOthers = true;
+      this.state.isolatedId = null;
+      this.applyVisibilityAndHighlights();
+    } else if (ds.index === 0 && this._depthPickGhosted) {
+      this._depthPickGhosted = false;
+      this.state.ghostOthers = false;
+      this.applyVisibilityAndHighlights();
+    }
+    this.selectStructure(chosen.structureId, { fromDepthStack: true });
+    const info = {
+      structureId: chosen.structureId,
+      index: ds.index,
+      total: ds.hits.length,
+      clientX,
+      clientY,
+    };
+    this.callbacks.onDepthPick?.(info);
+    return info;
+  }
+
+  /**
+   * VR/Inspector "Next Behind": advances to the next deeper structure along the last
+   * pick ray (or camera -> selected structure centroid) without running per-frame pickAll.
+   */
+  selectNextBehind() {
+    if (this.state.examMode) return null;
+    const T = this.THREE;
+    let origin = this._lastPickRay?.origin;
+    let direction = this._lastPickRay?.direction;
+    if ((!origin || !direction) && this.state.selectedId !== null) {
+      const s = this.structuresById.get(this.state.selectedId);
+      const camObj = this.sceneEl.camera || this.sceneEl.object3D;
+      if (s && camObj) {
+        origin = camObj.getWorldPosition(new T.Vector3());
+        const target = new T.Vector3(...s.centroid).applyMatrix4(this.getStructureWorldMatrix(s.id));
+        direction = target.sub(origin).normalize();
+      }
+    }
+    if (!origin || !direction) return null;
+
+    this.raycaster.set(origin, direction);
+    const hits = this.pickAllWithRay(this.raycaster, { maxHits: 24 });
+    if (hits.length <= 1) return null;
+
+    const curIdx = hits.findIndex((h) => h.structureId === this.state.selectedId);
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % hits.length : 1;
+    const chosen = hits[nextIdx];
+    if (nextIdx > 0 && !this.state.ghostOthers) {
+      this._depthPickGhosted = true;
+      this.state.ghostOthers = true;
+      this.state.isolatedId = null;
+      this.applyVisibilityAndHighlights();
+    } else if (nextIdx === 0 && this._depthPickGhosted) {
+      this._depthPickGhosted = false;
+      this.state.ghostOthers = false;
+      this.applyVisibilityAndHighlights();
+    }
+    this.selectStructure(chosen.structureId, { fromDepthStack: true });
+    const info = { structureId: chosen.structureId, index: nextIdx, total: hits.length };
+    this.callbacks.onDepthPick?.(info);
+    return info;
+  }
+
   _pickAtClientPos(clientX, clientY) {
     const canvas = this.sceneEl.canvas;
     const camera = this.sceneEl.camera;
@@ -3601,6 +4079,12 @@ float avNoise3(vec3 x) {
     this.raycaster.setFromCamera(this.pointerNdc, camera);
     const hit = this.pickWithRay(this.raycaster);
     this.lastHit = hit;
+    if (hit) {
+      this._lastPickRay = {
+        origin: this.raycaster.ray.origin.clone(),
+        direction: this.raycaster.ray.direction.clone(),
+      };
+    }
     return hit ? hit.structureId : null;
   }
 }

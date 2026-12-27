@@ -85,7 +85,14 @@ async function boot() {
   function renderCurrentInspector() {
     const id = currentDetail?.structure?.id;
     const isDetached = id !== undefined && id !== null && scene.isOrganDetached(id);
-    ui.renderInspector(currentDetail, scene.state, { isDetached });
+    const branch = id != null ? scene.getBranchGroupInfo(id) : { count: 0, totalCount: 0 };
+    const regionLayer = id != null ? scene.getRegionLayerGroupInfo(id) : { count: 0 };
+    ui.renderInspector(currentDetail, scene.state, {
+      isDetached,
+      branchCount: branch.count,
+      branchTotal: branch.totalCount,
+      regionLayerCount: regionLayer.count,
+    });
     if(currentDetail?.structure&&!scene.state.examMode)
       renderStudyCard(scene,ui,currentDetail.structure,ui.els.inspectorBody);
   }
@@ -94,6 +101,7 @@ async function boot() {
     ui.setSpreadLayoutState(scene.state.mode, scene.state.spreadLayout);
     ui.setLayerState(scene.state.maxDissectionLayer);
     ui.setPeelingState(scene.state.peelingMode);
+    ui.setPeelModeState(scene.state.peelMode);
     ui.setPoseState(scene.state.bodyPose);
     ui.setFasciaState(scene.state.showFascia);
     ui.syncSystemCheckboxes(scene.state.systemVisible);
@@ -831,6 +839,11 @@ async function boot() {
       ui.setPeelingState(next);
       panelRig?.markDirty("ctrl");
     },
+    onPeelModeChange: (mode) => {
+      scene.setPeelMode(mode);
+      ui.setPeelModeState(scene.state.peelMode);
+      panelRig?.markDirty("ctrl");
+    },
     onUndo: () => {
       const entry = scene.undo();
       if (entry) {
@@ -922,6 +935,27 @@ async function boot() {
     onHide: () => {
       scene.hideSelected();
       panelRig?.markDirty("info");
+    },
+    onHideBranch: () => {
+      const n = scene.hideBranch();
+      if (n > 0) syncDissectionControls();
+    },
+    onHideRegionLayer: () => {
+      const n = scene.hideRegionLayer();
+      if (n > 0) syncDissectionControls();
+    },
+    onHideGroup: () => {
+      const n = scene.hideGroupSelected();
+      if (n > 0) syncDissectionControls();
+    },
+    onNextBehind: () => {
+      const info = scene.selectNextBehind();
+      if (info) {
+        const s = scene.structuresById.get(info.structureId);
+        if (s) ui.showDepthPickPill(s, info.index, info.total, null);
+        renderCurrentInspector();
+        panelRig?.markDirty("info");
+      }
     },
     onGhostOthers: () => {
       scene.toggleGhostOthers();
@@ -1021,6 +1055,25 @@ async function boot() {
       ui.setHistoryState(summary, scene.detachedTransforms.size);
       panelRig?.markDirty("ctrl");
       vrHands?.markWristDirty();
+    },
+    onPeelBatch: (count, mode) => {
+      syncDissectionControls();
+      vrControls?.showToast(
+        count > 1 ? `Peeled ${count} parts (${mode}, Undo)` : "Peeled part (Undo)"
+      );
+    },
+    onDepthPick: (info) => {
+      const s = scene.structuresById.get(info.structureId);
+      if (s) {
+        ui.showDepthPickPill(
+          s,
+          info.index,
+          info.total,
+          info.clientX != null ? { x: info.clientX, y: info.clientY } : null
+        );
+      }
+      renderCurrentInspector();
+      panelRig?.markDirty("info");
     },
     onFrameTick: (dtMs, dtSec, xrFrame) => {
       const tickT0 = performance.now();
@@ -1423,6 +1476,43 @@ async function boot() {
       scene.hideSelected();
       panelRig.markDirty("info");
     },
+    getGroupCounts: (id) => {
+      const branch = scene.getBranchGroupInfo(id);
+      const regionLayer = scene.getRegionLayerGroupInfo(id);
+      return { branchCount: branch.count, branchTotal: branch.totalCount, regionLayerCount: regionLayer.count };
+    },
+    hideGroupSelected: () => {
+      const n = scene.hideGroupSelected();
+      if (n > 0) {
+        syncDissectionControls();
+        vrControls?.showToast(`Hid ${n} parts (Undo)`);
+      }
+    },
+    hideRegionLayerSelected: () => {
+      const n = scene.hideRegionLayer();
+      if (n > 0) {
+        syncDissectionControls();
+        vrControls?.showToast(`Hid ${n} parts (Undo)`);
+      }
+    },
+    selectNextBehind: () => {
+      const info = scene.selectNextBehind();
+      if (info) {
+        const s = scene.structuresById.get(info.structureId);
+        vrControls?.showToast(`${info.index + 1}/${info.total}: ${s ? ui.formatName(s) : info.structureId}`);
+        panelRig.markDirty("info");
+      } else {
+        vrControls?.showToast("No deeper structure on ray");
+      }
+    },
+    cyclePeelMode: () => {
+      const order = ["window", "brush", "single"];
+      const next = order[(order.indexOf(scene.state.peelMode) + 1) % order.length];
+      scene.setPeelMode(next);
+      ui.setPeelModeState(next);
+      panelRig.markDirty("ctrl");
+      vrControls?.showToast(`Peel mode: ${next}`);
+    },
     toggleGhostOthers: () => {
       scene.toggleGhostOthers();
       panelRig.markDirty("info");
@@ -1507,6 +1597,17 @@ async function boot() {
           vrControls?.showToast("Peeled layer (Undo available)");
         }
       },
+      onPeelAtHit: (id, point) => {
+        const count = scene.peelAtHit(id, point);
+        if (count > 0) {
+          syncDissectionControls();
+          vrControls?.showToast(count > 1 ? `Peeled ${count} parts (Undo)` : "Peeled part (Undo)");
+        }
+      },
+      onPeelBatch: (count) => {
+        syncDissectionControls();
+        vrControls?.showToast(count > 1 ? `Brush peeled ${count} parts (Undo)` : "Peeled part (Undo)");
+      },
       onApplySplitCut: (normal, point) => {
         scene.setSplitCut(normal, point, { gapMeters: 0.44, durationMs: 420 });
         syncVrSelectionLabel();
@@ -1585,6 +1686,17 @@ async function boot() {
           syncDissectionControls();
           vrControls?.showToast("Peeled layer (Undo available)");
         }
+      },
+      onPeelAtHit: (id, point) => {
+        const count = scene.peelAtHit(id, point);
+        if (count > 0) {
+          syncDissectionControls();
+          vrControls?.showToast(count > 1 ? `Peeled ${count} parts (Undo)` : "Peeled part (Undo)");
+        }
+      },
+      onPeelBatch: (count) => {
+        syncDissectionControls();
+        vrControls?.showToast(count > 1 ? `Brush peeled ${count} parts (Undo)` : "Peeled part (Undo)");
       },
       onTogglePeeling: () => {
         const next = !scene.state.peelingMode;

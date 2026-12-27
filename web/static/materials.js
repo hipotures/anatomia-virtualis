@@ -220,14 +220,21 @@ export function createTissueBatchedMaterial(
 
   const variantKey = `${batched ? "b" : "s"}${forceSelected ? "h" : ""}`;
   mat.userData.systemColor = sysLinear;
+  if (forceSelected) {
+    mat.userData.avSingleAxis = new THREE.Vector3(0, 1, 0);
+  }
   // All 7 systems share identical GLSL (per-system color/axes are uniforms), so sharing
   // one cache key per variant collapses 15 PBR shader compilations down to 3 and avoids
   // gl.useProgram() pipeline flushes between systems.
-  mat.customProgramCacheKey = () => `av-tissue-pbr-v5-${variantKey}`;
+  mat.customProgramCacheKey = () => `av-tissue-pbr-v6-${variantKey}`;
   mat.onBeforeCompile = (shader) => {
     useCentroidClipping(THREE, shader);
     if (batched && sharedUniforms.axes) {
       shader.uniforms.uAvAxes = sharedUniforms.axes;
+    }
+    if (forceSelected) {
+      mat.userData.avSingleAxis = mat.userData.avSingleAxis || new THREE.Vector3(0, 1, 0);
+      shader.uniforms.uAvSingleAxis = { value: mat.userData.avSingleAxis };
     }
     shader.uniforms.uAvPca = sharedUniforms.pca;
     shader.uniforms.uAvTransmission = sharedUniforms.transmission;
@@ -257,12 +264,18 @@ varying vec4 vAvTissue;`
         ? `#include <common>
 attribute vec4 avTissue;
 attribute vec3 avExplode;
+attribute vec3 avAxis;
+uniform float uAvPca;
+uniform float uAvShaderQuality;
 uniform float uAvExplodeFactor;
 uniform float uAvRadialLiftY;
 varying vec3 vAvLocalPos;
 varying vec4 vAvTissue;`
         : `#include <common>
 attribute vec4 avTissue;
+uniform vec3 uAvSingleAxis;
+uniform float uAvPca;
+uniform float uAvShaderQuality;
 varying vec3 vAvLocalPos;
 varying vec4 vAvTissue;`;
 
@@ -283,6 +296,14 @@ vAvTissue = avTissue;`
       : useExplodeAttr
         ? `#include <begin_vertex>
 vAvLocalPos = transformed;
+if (uAvShaderQuality > 0.5 && uAvPca > 0.5 && avTissue.r > 0. && avTissue.r < 2.5/255.) {
+  vec3 axis = avAxis;
+  if (length(axis) > 0.5) {
+    axis = normalize(axis);
+    vec3 side = normalize(cross(axis, abs(axis.z) < 0.9 ? vec3(0, 0, 1) : vec3(1, 0, 0)));
+    vAvLocalPos = vec3(dot(transformed, side), dot(transformed, axis), dot(transformed, cross(axis, side)));
+  }
+}
 if (uAvExplodeFactor > 0.0) {
   transformed += avExplode * uAvExplodeFactor;
   transformed.y += uAvRadialLiftY;
@@ -290,6 +311,14 @@ if (uAvExplodeFactor > 0.0) {
 vAvTissue = avTissue;`
         : `#include <begin_vertex>
 vAvLocalPos = transformed;
+if (uAvShaderQuality > 0.5 && uAvPca > 0.5 && avTissue.r > 0. && avTissue.r < 2.5/255.) {
+  vec3 axis = uAvSingleAxis;
+  if (length(axis) > 0.5) {
+    axis = normalize(axis);
+    vec3 side = normalize(cross(axis, abs(axis.z) < 0.9 ? vec3(0, 0, 1) : vec3(1, 0, 0)));
+    vAvLocalPos = vec3(dot(transformed, side), dot(transformed, axis), dot(transformed, cross(axis, side)));
+  }
+}
 vAvTissue = avTissue;`;
 
     shader.vertexShader = shader.vertexShader

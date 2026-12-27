@@ -67,6 +67,7 @@ export class VrHandManager {
     this.draggingSlider = null; // { hand, widget, panel }
     this.twoPinchScale = null; // { startLeft, startRight, startScale, startRootPos }
     this.twoPinchExplode = null; // { startDist, startFactor, source: "index"|"middle" }
+    this.peelStroke = null; // { hand, initialId, initialPoint, startPinchPos, dragging, lastMs }
     this.pendingTap = { left: null, right: null }; // { structureId, startPinchPos, startHandYaw, startMs, canDirectGrab }
 
     this._onXrSelectStart = (ev) => this._handleXrSelect(ev, true);
@@ -828,6 +829,10 @@ export class VrHandManager {
     h.palmFacing = false;
     h.fistActive = false;
     this.pendingTap[side] = null;
+    if (this.peelStroke?.hand === side) {
+      this.peelStroke = null;
+      this.anatomyScene.endPeelStroke?.();
+    }
     if (this.organGrab?.hand === side) {
       this.anatomyScene.commitDetachedOrganHistory(
         this.organGrab.structureId,
@@ -882,6 +887,10 @@ export class VrHandManager {
     ) {
       this.pendingTap.left = null;
       this.pendingTap.right = null;
+      if (this.peelStroke) {
+        this.peelStroke = null;
+        this.anatomyScene.endPeelStroke?.();
+      }
       this.bodyGrab = null;
       if (this.twoHandPinchMode === "explode") {
         const d = Math.hypot(
@@ -941,6 +950,31 @@ export class VrHandManager {
     if (closest?.kind === "anatomy") {
       const hit = closest.hit;
       const structureId = hit.structureId;
+      // Save ray for VR Inspector "Next Behind" action.
+      this.anatomyScene._lastPickRay = {
+        origin: new this.THREE.Vector3(...h.rayOrigin),
+        direction: new this.THREE.Vector3(...h.rayDir),
+      };
+
+      // In active Peel mode, pinch on anatomy runs Click-Window/Single or
+      // layer-locked Drag-Peel (never body/organ grab).
+      if (this.anatomyScene.state.peelingMode && !this.anatomyScene.state.examMode) {
+        const immediateBrush = this.anatomyScene.state.peelMode === "brush";
+        this.anatomyScene.beginPeelStroke?.();
+        this.peelStroke = {
+          hand: side,
+          initialId: structureId,
+          initialPoint: hit.point?.clone?.() || null,
+          startPinchPos: [...h.pinchPos],
+          dragging: immediateBrush,
+          lastMs: performance.now(),
+        };
+        if (immediateBrush) {
+          this.anatomyScene.stepPeelStroke?.(structureId);
+        }
+        return;
+      }
+
       const pinchToHit = Math.hypot(
         hit.point.x - h.pinchPos[0],
         hit.point.y - h.pinchPos[1],
@@ -1014,11 +1048,26 @@ export class VrHandManager {
       return;
     }
 
+    if (this.peelStroke?.hand === side) {
+      const ps = this.peelStroke;
+      this.peelStroke = null;
+      if (ps.dragging) {
+        const count = this.anatomyScene.endPeelStroke?.() || 0;
+        if (count > 0) this.actions.onPeelBatch?.(count, "brush");
+      } else {
+        this.anatomyScene._activePeelStroke = null;
+        this.actions.onPeelAtHit?.(ps.initialId, ps.initialPoint);
+      }
+      this.markWristDirty();
+      this.pendingTap[side] = null;
+      return;
+    }
+
     const tap = this.pendingTap[side];
     this.pendingTap[side] = null;
     if (tap) {
       if (this.anatomyScene.state.peelingMode && !this.anatomyScene.state.examMode) {
-        this.actions.onPeelStructure?.(tap.structureId);
+        this.actions.onPeelAtHit?.(tap.structureId, null);
         this.markWristDirty();
       } else {
         this.actions.onSelectStructure?.(tap.structureId);
@@ -1028,6 +1077,32 @@ export class VrHandManager {
 
   _updateActiveManipulations() {
     const now = performance.now();
+    // Active hand-tracking Drag-Peel (throttled to 25 Hz / 40 ms to preserve 72 Hz pacing)
+    if (this.peelStroke) {
+      const ps = this.peelStroke;
+      const h = this.hands[ps.hand];
+      if (h?.tracked && h.combinedPinchActive) {
+        const moved = Math.hypot(
+          h.pinchPos[0] - ps.startPinchPos[0],
+          h.pinchPos[1] - ps.startPinchPos[1],
+          h.pinchPos[2] - ps.startPinchPos[2]
+        );
+        if (!ps.dragging && moved >= 0.015) {
+          ps.dragging = true;
+          this.anatomyScene.stepPeelStroke?.(ps.initialId);
+        }
+        if (ps.dragging && now - ps.lastMs >= 40) {
+          ps.lastMs = now;
+          this.raycaster.set(
+            this._tmpOrigin.set(...h.rayOrigin),
+            this._tmpDir.set(...h.rayDir)
+          );
+          const hit = this.anatomyScene.pickWithRay(this.raycaster);
+          if (hit) this.anatomyScene.stepPeelStroke?.(hit.structureId);
+        }
+      }
+    }
+
     // Promote pending pinch-on-anatomy once hand moves >= 2.2 cm or holds >= 250 ms:
     // direct proximity / Organ Grab mode -> 6-DoF single organ grab; otherwise -> 1-hand body grab!
     for (const side of ["left", "right"]) {

@@ -95,6 +95,126 @@ export function computeDynamicSpreadOffsets(
 }
 
 /**
+ * Exact squared distance from a 3D point to an axis-aligned bounding box.
+ * Returns 0 when the point lies inside the box.
+ */
+export function pointToAabbDistSq(point, min, max) {
+  const dx = point[0] < min[0] ? min[0] - point[0] : point[0] > max[0] ? point[0] - max[0] : 0;
+  const dy = point[1] < min[1] ? min[1] - point[1] : point[1] > max[1] ? point[1] - max[1] : 0;
+  const dz = point[2] < min[2] ? min[2] - point[2] : point[2] > max[2] ? point[2] - max[2] : 0;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+/**
+ * Collect visible, unlocked structures in the same `dissection_layer` as `anchorId`
+ * whose bounding box lies within `radiusMeters` of `hitPointLocal`.
+ * Uses AABB distance (not centroid) so long muscles, fasciae, and ribs near the
+ * click are peeled consistently without a centroid trap.
+ */
+export function collectWindowPeelSet(
+  anchorId,
+  hitPointLocal,
+  structuresById,
+  isVisibleFn,
+  isLockedFn = () => false,
+  radiusMeters = 0.06
+) {
+  const anchor = structuresById.get(anchorId);
+  const ids = [];
+  if (!anchor || isLockedFn(anchorId)) return ids;
+  ids.push(anchorId);
+  if (!hitPointLocal) return ids;
+
+  const targetLayer =
+    typeof anchor.dissection_layer === "number"
+      ? anchor.dissection_layer
+      : anchor.layer_depth ?? 3;
+  const rSq = radiusMeters * radiusMeters;
+
+  for (const s of structuresById.values()) {
+    if (s.id === anchorId) continue;
+    if (isLockedFn(s.id)) continue;
+    const layer = typeof s.dissection_layer === "number" ? s.dissection_layer : s.layer_depth ?? 3;
+    if (layer !== targetLayer) continue;
+    if (!isVisibleFn(s)) continue;
+    if (!s.bbox_min || !s.bbox_max) continue;
+    if (pointToAabbDistSq(hitPointLocal, s.bbox_min, s.bbox_max) <= rSq) {
+      ids.push(s.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Collect the logical `parent_id` subtree for a structure (verified against Z-Anatomy:
+ * 107 trees, max 67 nodes — primarily arterial/venous and nerve trees).
+ * - If the structure has descendants, returns itself + all descendants.
+ * - Else if it belongs to a parent tree, returns that parent's subtree.
+ * - Else returns `[structureId]`.
+ */
+export function collectParentBranchSet(structureId, structuresById) {
+  const start = structuresById.get(structureId);
+  if (!start) return [];
+
+  const childrenMap = new Map();
+  for (const s of structuresById.values()) {
+    if (s.parent_id !== null && s.parent_id !== undefined) {
+      let list = childrenMap.get(s.parent_id);
+      if (!list) {
+        list = [];
+        childrenMap.set(s.parent_id, list);
+      }
+      list.push(s.id);
+    }
+  }
+
+  let rootId = structureId;
+  if (!childrenMap.has(structureId) && start.parent_id !== null && start.parent_id !== undefined && structuresById.has(start.parent_id)) {
+    rootId = start.parent_id;
+  }
+
+  const out = [];
+  const visited = new Set([rootId]);
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    out.push(cur);
+    const ch = childrenMap.get(cur);
+    if (!ch) continue;
+    for (const cid of ch) {
+      if (!visited.has(cid)) {
+        visited.add(cid);
+        queue.push(cid);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Collect all visible, unlocked structures sharing `(region_id, system_id, dissection_layer)`
+ * with `anchorId`. Ideal for flat Z-Anatomy systems like muscles/bursae/fasciae.
+ */
+export function collectRegionLayerSet(anchorId, structuresById, isVisibleFn, isLockedFn = () => false) {
+  const anchor = structuresById.get(anchorId);
+  if (!anchor) return [];
+  const targetLayer =
+    typeof anchor.dissection_layer === "number"
+      ? anchor.dissection_layer
+      : anchor.layer_depth ?? 3;
+  const ids = [];
+  for (const s of structuresById.values()) {
+    if (s.region_id !== anchor.region_id || s.system_id !== anchor.system_id) continue;
+    const layer = typeof s.dissection_layer === "number" ? s.dissection_layer : s.layer_depth ?? 3;
+    if (layer !== targetLayer) continue;
+    if (isLockedFn(s.id)) continue;
+    if (!isVisibleFn(s)) continue;
+    ids.push(s.id);
+  }
+  return ids;
+}
+
+/**
  * Collect structures belonging to a Local Explode neighborhood around `anchorId`
  * (within `radiusMeters` of the anchor centroid, capped so the rest of the body stays still).
  */

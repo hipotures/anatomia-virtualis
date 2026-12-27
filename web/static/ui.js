@@ -40,6 +40,7 @@ export class AtlasUI {
       layerSlider: document.getElementById("layer-slider"),
       layerLabel: document.getElementById("layer-label"),
       togglePeel: document.getElementById("toggle-peel"),
+      peelModeButtons: document.querySelectorAll("[data-peel-mode]"),
       btnUndo: document.getElementById("btn-undo"),
       btnRedo: document.getElementById("btn-redo"),
       btnReturnAll: document.getElementById("btn-return-all"),
@@ -187,6 +188,13 @@ export class AtlasUI {
     this.els.togglePeel?.addEventListener("change", () => {
       this.handlers.onPeelingToggle?.(this.els.togglePeel.checked);
     });
+    for (const btn of this.els.peelModeButtons) {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.peelMode;
+        this.setPeelModeState(mode);
+        this.handlers.onPeelModeChange?.(mode);
+      });
+    }
     this.els.btnUndo?.addEventListener("click", () => {
       this.handlers.onUndo?.();
     });
@@ -235,9 +243,11 @@ export class AtlasUI {
       if (k === "l") {
         this.handlers.onCycleAnatLang?.();
       } else if (k === "p") {
-        this.handlers.onPeelingToggle?.();
+        if (e.shiftKey) this.handlers.onHideGroup?.();
+        else this.handlers.onPeelingToggle?.();
       } else if (k === "h") {
-        this.handlers.onHide?.();
+        if (e.shiftKey) this.handlers.onHideGroup?.();
+        else this.handlers.onHide?.();
       } else if (k === "i") {
         this.handlers.onIsolate?.();
       }
@@ -434,6 +444,22 @@ export class AtlasUI {
     if (this.els.togglePeel) {
       this.els.togglePeel.checked = Boolean(enabled);
     }
+  }
+
+  setPeelModeState(mode) {
+    this._setGroupActive(this.els.peelModeButtons, (b) => b.dataset.peelMode === mode);
+  }
+
+  showDepthPickPill(structure, index, total, pointerPos) {
+    if (!this.els.hoverPill || !structure || this.examMode) return;
+    const primary = this.formatName(structure);
+    const ta2 = structure.ta2_code ? ` [TA2 ${structure.ta2_code}]` : "";
+    this.els.hoverPill.textContent = `${index + 1}/${total} · ${primary}${ta2}`;
+    if (pointerPos) {
+      this.els.hoverPill.style.left = `${Math.min(window.innerWidth - 260, pointerPos.x + 14)}px`;
+      this.els.hoverPill.style.top = `${Math.min(window.innerHeight - 40, pointerPos.y + 14)}px`;
+    }
+    this.els.hoverPill.hidden = false;
   }
 
   setPoseState(pose) {
@@ -806,7 +832,7 @@ export class AtlasUI {
     pill.hidden = false;
   }
 
-  renderInspector(detail, sceneState, { isDetached = false } = {}) {
+  renderInspector(detail, sceneState, { isDetached = false, branchCount = 0, branchTotal = 0, regionLayerCount = 0 } = {}) {
     const body = this.els.inspectorBody;
     if (this.examMode) {
       body.innerHTML = `
@@ -862,6 +888,9 @@ export class AtlasUI {
         <div class="av-btn-row">
           <button type="button" class="tm-btn tm-btn--sm ${isolated ? "tm-btn--primary" : ""}" id="btn-isolate">${escapeHtml(this.t("btnIsolate"))}</button>
           <button type="button" class="tm-btn tm-btn--sm" id="btn-hide">${escapeHtml(this.t("btnHidePart"))}</button>
+          ${branchTotal > 1 ? `<button type="button" class="tm-btn tm-btn--sm" id="btn-hide-branch" ${branchCount <= 0 ? "disabled" : ""}>${escapeHtml(this.t("btnHideBranch"))} (${branchCount})</button>` : ""}
+          <button type="button" class="tm-btn tm-btn--sm" id="btn-hide-layer" ${regionLayerCount <= 0 ? "disabled" : ""}>${escapeHtml(this.t("btnHideRegionLayer"))}${s.dissection_layer ?? s.layer_depth ?? 3} (${regionLayerCount})</button>
+          <button type="button" class="tm-btn tm-btn--sm" id="btn-next-behind">${escapeHtml(this.t("btnNextBehind"))}</button>
           <button type="button" class="tm-btn tm-btn--sm ${ghosted ? "tm-btn--primary" : ""}" id="btn-ghost">${escapeHtml(this.t("btnGhost"))}</button>
           <button type="button" class="tm-btn tm-btn--sm ${isDetached ? "tm-btn--primary" : ""}" id="btn-pull-return">${escapeHtml(isDetached ? this.t("btnReturn") : this.t("btnPullOut"))}</button>
           <button type="button" class="tm-btn tm-btn--sm ${inLocalExplode ? "tm-btn--primary" : ""}" id="btn-local-explode">${escapeHtml(this.t("btnLocalExplode"))}</button>
@@ -889,6 +918,9 @@ export class AtlasUI {
 
     body.querySelector("#btn-isolate")?.addEventListener("click", () => this.handlers.onIsolate?.());
     body.querySelector("#btn-hide")?.addEventListener("click", () => this.handlers.onHide?.());
+    body.querySelector("#btn-hide-branch")?.addEventListener("click", () => this.handlers.onHideBranch?.());
+    body.querySelector("#btn-hide-layer")?.addEventListener("click", () => this.handlers.onHideRegionLayer?.());
+    body.querySelector("#btn-next-behind")?.addEventListener("click", () => this.handlers.onNextBehind?.());
     body.querySelector("#btn-ghost")?.addEventListener("click", () => this.handlers.onGhostOthers?.());
     body.querySelector("#btn-pull-return")?.addEventListener("click", () => {
       if (isDetached) this.handlers.onReturnOrgan?.(s.id);

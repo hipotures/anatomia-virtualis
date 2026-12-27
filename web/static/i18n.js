@@ -112,6 +112,9 @@ export const UI_STRINGS = {
     lblLayers: "Anatomical Layers",
     lblDissectionTools: "Dissection Tools",
     lblPeel: "Peel (P)",
+    peelSingle: "Single",
+    peelWindow: "Window",
+    peelBrush: "Brush",
     btnUndo: "Undo",
     btnRedo: "Redo",
     btnReturnAll: "Return All",
@@ -155,7 +158,7 @@ export const UI_STRINGS = {
     inspectorEmpty:
       "Click any structure on the 3D model or search above to inspect its TA2 nomenclature, anatomical hierarchy, and dissection actions.",
     controlsHint:
-      "Drag: Orbit · Right/Shift+Drag: Pan · Wheel: Zoom · P: Peel · H: Hide · I: Isolate · Ctrl+Z/Y: Undo/Redo · L: LA/PL/EN",
+      "Drag: Orbit · Right/Shift+Drag: Pan · Wheel: Zoom · Alt+Wheel: Depth Pick · P: Peel · H: Hide · Shift+H: Hide Group · I: Isolate · Ctrl+Z/Y: Undo/Redo · L: LA/PL/EN",
     btnResetView: "Reset View & Visibility",
     disclaimerFull:
       "Educational 3D anatomy viewer (initial male model from Z-Anatomy, CC BY-SA 4.0). Not a certified clinical or diagnostic device.",
@@ -163,6 +166,9 @@ export const UI_STRINGS = {
     lblVisibilityFocus: "Visibility & Focus",
     btnIsolate: "Isolate",
     btnHidePart: "Hide",
+    btnHideBranch: "Hide Branch",
+    btnHideRegionLayer: "Hide Region L",
+    btnNextBehind: "Next Behind",
     btnGhost: "Ghost Others",
     btnDrilldown: "Drill-down",
     btnExitDrill: "Exit Drill",
@@ -214,6 +220,9 @@ export const UI_STRINGS = {
     lblLayers: "Warstwy anatomiczne",
     lblDissectionTools: "Narzędzia sekcji",
     lblPeel: "Zdejmuj (P)",
+    peelSingle: "1 część",
+    peelWindow: "Okno",
+    peelBrush: "Pędzel",
     btnUndo: "Cofnij",
     btnRedo: "Ponów",
     btnReturnAll: "Odłóż narządy",
@@ -257,7 +266,7 @@ export const UI_STRINGS = {
     inspectorEmpty:
       "Kliknij dowolną strukturę na modelu 3D lub wyszukaj powyżej, aby sprawdzić mianownictwo TA2, hierarchię anatomiczną i opcje sekcji.",
     controlsHint:
-      "LPM: Obrót · PPM/Shift: Przesuw · Kółko: Zoom · P: Zdejmowanie · H: Ukryj · I: Izoluj · Ctrl+Z/Y: Cofnij · L: LA/PL/EN",
+      "LPM: Obrót · PPM/Shift: Przesuw · Kółko: Zoom · Alt+Kółko: W głąb · P: Zdejmowanie · H: Ukryj · Shift+H: Ukryj grupę · I: Izoluj · Ctrl+Z/Y: Cofnij · L: LA/PL/EN",
     btnResetView: "Resetuj widok i widoczność",
     disclaimerFull:
       "Edukacyjny atlas anatomii 3D (model bazowy Z-Anatomy, CC BY-SA 4.0). Nie jest certyfikowanym wyrobem medycznym ani diagnostycznym.",
@@ -266,6 +275,9 @@ export const UI_STRINGS = {
     lblVisibilityFocus: "Widoczność i zbliżenie",
     btnIsolate: "Izoluj",
     btnHidePart: "Ukryj",
+    btnHideBranch: "Ukryj gałąź",
+    btnHideRegionLayer: "Ukryj warstwę W",
+    btnNextBehind: "Następny głębiej",
     btnGhost: "Prześwituj resztę",
     btnDrilldown: "Zbliż grupę",
     btnExitDrill: "Wyjdź ze zbliżenia",
