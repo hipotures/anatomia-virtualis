@@ -8,7 +8,7 @@
 
 1. **Watch** loads [red-thread.json](../web/assets/scenarios/red-thread.json) from the local server. The JSON is authoritative for ordering, labels, narration, camera parameters, actions and timing. The storyboard below records editorial intent and visual acceptance targets. Use the independent Debug benchmark to measure performance.
 2. **Capture service** saves each run on the local server. Section 5 describes file locations, recovery, offline comparison and deployment settings.
-3. **Practice** is planned. The pack reserves the lesson order and checkpoint IDs. Section 3 describes the teaching flow.
+3. **Practice** runs the interactive Find the arch lesson. It shares the Full camera moves and quality settings. It uses text in the selected interface language and keeps results in memory.
 
 ### Start and stop
 
@@ -240,7 +240,15 @@ Reverse Radial smoothly. Recover Theatrum, the standing pose, lighting, palette 
 
 **Desktop and VR** Reuse the opening reference transform. Preserve live tracking. **Check** With captions excluded, the first and last reference views should match. This is the visual ending and a built-in check for leaked state.
 
-## 3. Planned Practice • Find the arch / Znajdź łuk
+## 3. Practice • Find the arch / Znajdź łuk
+
+Choose **Demo → Practice · Find the arch** on desktop or in the VR information panel. On a phone choose **Controls → More → Demo**. Watch presentation and voice settings apply only to the films. Practice uses localized written prompts, with no automatic recording, upload or WebVTT export.
+
+Click, tap or use the XR aim ray and trigger or native select pinch. Drag over the model’s left chest to brush. The cyan dots in VR indicate the aim directions. Use **Continue** after each success or **Skip** to move on. **Try again** restores the checkpoint while retaining any help used. The result screen offers an individual replay of each task as a new attempt. Choose **Finish** to restore the atlas. The normal pause and stop shortcuts remain available throughout.
+
+The `lesson` block in the pack defines the order, three checkpoints, transfer angle and localized tasks. Each task contains a title, prompt and hint in that order. Named targets resolve through the same manifest bindings as Watch. The fourth task reuses the arch camera with an additional 20 degrees of yaw. Only a fresh press can answer it.
+
+Run `node scripts/verify_watch.mjs` for deterministic checks. With a loaded atlas, use `node scripts/verify_practice_browser.mjs` and repeat with `AV_PRACTICE_MOBILE=1` for touch input. Both exercise synthetic XR events. On a physical headset check ray alignment, pinch selection, the viewing angle over the table and B cancellation before using the lesson in class.
 
 **Learning goal.** Given a left forearm, then a thorax in a different pose, the learner can identify the radial artery, expose the rib cage and recognise the aortic arch without a name label. Allow desktop clicks and actual VR ray or pinch input. Freeze the script while awaiting input, preserve live rendering and head tracking, and turn on only the tool needed for the task. Do not start the benchmark's input lock during a checkpoint.
 
@@ -254,7 +262,7 @@ Use the lesson order from the pack and the full edition's preparation moves. Rep
 
 **Transfer task.** After the first correct arch pick, change the viewing angle by about 20° under a smooth move and remove the highlight. Ask **PL** „A teraz z tej strony?” / **EN** “Can you find it from this side?” Require a fresh pick. This distinguishes remembering a screen position from recognising a structure. Ignore held triggers until release.
 
-At completion report **found independently / with a hint / shown / skipped** per checkpoint, including the transfer attempt. Allow targeted replay. Keep the results local by default. Practice does not automatically upload student responses, names or screenshots. An instructor may explicitly export the same clean, authored reference frames as Watch.
+At completion report **found independently / with a hint / shown / skipped** per checkpoint, including the transfer attempt. Allow targeted replay. Keep the results local by default. Practice does not automatically upload student responses, names or screenshots. Use Watch separately to create reference images.
 
 ## 4. Scenario data contract
 

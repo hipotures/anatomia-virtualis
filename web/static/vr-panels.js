@@ -924,6 +924,8 @@ export class VrPanelRig {
       }
       drawText(c, "A · " + pause + "       B · Stop", 20, 695, { size: 22, color: "#fbbf24" });
       drawText(c, message, 20, 750, { size: 18 });
+      if (!retryLabel) p.addButton("info:watch:practice", 364, 656, 376, 54, m.t("practice"),
+        { onClick: () => start("practice") });
       if (receipt) {
         receipt.split(" · ").forEach((line, i) => {
           c.font = "16px " + MONO;

@@ -1,3 +1,4 @@
+import { Practice } from "./practice.js";
 import { NullNarrationProvider } from "./narration.js";
 import { PRESENTATION_MODES, visibleCaption } from "./scenario.js";
 
@@ -15,6 +16,8 @@ export class WatchPlayer {
     if (this.running) return;
     if (!Object.hasOwn(this.pack.editions, edition) || !["pl", "en"].includes(lang) ||
         !PRESENTATION_MODES.includes(presentationMode)) throw new Error("Invalid watch selection");
+    this.practice = null;
+    if (edition === "practice") presentationMode = "text-only";
     this.provider = presentationMode === "text-only" ? new NullNarrationProvider() : this.narrator;
     this.provider.unlockFromUserGesture();
     this.plan = this.pack.editions[edition];
@@ -27,6 +30,7 @@ export class WatchPlayer {
     this.since = this.clock();
     try {
       this.host.prepare(this.run);
+      if (edition === "practice") this.practice = new Practice(this);
     } catch (error) {
       this.stop("failed");
       throw error;
@@ -37,8 +41,9 @@ export class WatchPlayer {
     this.cancelVoice();
     this.index = index;
     this.scene = this.plan[index];
+    if (this.practice?.replaying === "transfer") this.scene = this.practice.rotated(this.scene);
     this.cue = { ...this.scene[this.run.lang], lang: this.run.lang };
-    this.caption = visibleCaption(this.cue, this.run.presentationMode);
+    this.caption = this.practice?.prompt(this.scene.id) ?? visibleCaption(this.cue, this.run.presentationMode);
     this.phase = "transition";
     this.since = now;
     this.host.begin(this.scene, this.caption);
@@ -88,11 +93,13 @@ export class WatchPlayer {
     } else {
       const dt = now - this.frozen;
       this.since += dt;
+      if (this.practice?.traceStart != null) this.practice.traceStart += dt;
       if (this.run.status === "playing") this.origin += dt;
       if (this.phase === "present" && !this.voice) {
         this.speak();
       }
     }
+    this.practice?.release();
     this.host.paused?.(this.paused);
   }
 
@@ -112,6 +119,10 @@ export class WatchPlayer {
     }
     const p = this.scene.phases;
     switch (this.phase) {
+      case "checkpoint":
+      case "summary":
+        this.practice.tick(sec);
+        return;
       case "transition": {
         const t = clamp(sec / p.transitionSec);
         this.host.move(t * t * (3 - 2 * t));
@@ -125,6 +136,7 @@ export class WatchPlayer {
         this.stable = this.host.ready() ? this.stable + 1 : 0;
         if (sec > 30) return this.stop("settle-timeout");
         if (sec < p.settleSec || this.stable < p.settleFrames) return;
+        if (this.practice?.open(this.scene.id)) return;
         this.phase = "present";
         this.since = now;
         this.startMs = now - this.origin;
@@ -158,7 +170,8 @@ export class WatchPlayer {
         const reverse = next?.action === "close" && this.scene.action === "explode";
         this.host.show(1 - t, !next || (next.dip && !reverse) ? t : 0);
         if (t < 1) return;
-        if (next) this.enter(this.index + 1, now);
+        if (this.practice && (!next || this.practice.replaying)) this.practice.summary();
+        else if (next) this.enter(this.index + 1, now);
         else this.stop("complete");
         break;
       }

@@ -83,11 +83,25 @@ export function validatePack(pack, structures) {
     });
   }
   if (pack.lesson) {
-    const { order, checkpoints } = pack.lesson;
-    check(unique(order) && order.every(id => scenes.has(id)) && unique(checkpoints) &&
+    const { order, checkpoints, transferDeg, tasks } = pack.lesson;
+    check(pack.lesson.id === "find-the-arch" && transferDeg === 20 &&
+      checkpoints?.join() === "wrist,peel,question", "lesson checkpoints");
+    for (const id of [...checkpoints, "transfer"]) {
+      const task = tasks?.[id];
+      check(["pl","en"].every(lang => Array.isArray(task?.[lang]) &&
+        task[lang].length === 3 && task[lang].every(string)), "task " + id);
+      if (id !== "peel") check(task.target === (id === "wrist" ? "radial" : "arch") &&
+        targets.has(task.target), "task target");
+    }
+    check(unique(order) && order.every(id => editions.full.some(s => s.id === id)) && unique(checkpoints) &&
       checkpoints.every(id => order.includes(id)), "lesson");
+    editions.practice = order.map(id => {
+      const scene = editions.full.find(s => s.id === id);
+      return { ...scene, action: checkpoints.includes(id) ? "study" : scene.action,
+        phases: { ...scene.phases, capture: false } };
+    });
   }
-  return { pack: pack.pack, revision: pack.revision, editions, targets, groups };
+  return { lesson: pack.lesson, pack: pack.pack, revision: pack.revision, editions, targets, groups };
 }
 
 export function visibleCaption(cue, mode) {

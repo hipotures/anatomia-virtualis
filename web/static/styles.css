@@ -547,3 +547,28 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
 #watch-receipt { overflow-wrap: anywhere; }
 #watch-receipt:empty, #watch-retry[hidden] { display: none; }
 #watch-menu a { color: #56c7ff; }
+
+#practice-actions:not([hidden]) {
+  position: absolute;
+  z-index: 1;
+  top: max(12px, env(safe-area-inset-top));
+  left: 10px;
+  right: 122px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-height: 60%;
+  overflow: auto;
+}
+#practice-actions button {
+  min-height: 44px;
+  font-size: 14px;
+  padding: 6px 10px;
+  background: #132b41;
+  color: #a3e4ff;
+  white-space: normal;
+}
+@media (max-width: 600px) {
+  #practice-actions:not([hidden]) { top: calc(60px + env(safe-area-inset-top)); right: 10px; }
+}

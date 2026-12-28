@@ -13,6 +13,10 @@ assert.ok(pack.editions.quick.find(s => s.id === "peel").dip);
 assert.ok(pack.editions.quick.find(s => s.id === "reveal").dip);
 assert.ok(!pack.editions.full.find(s => s.id === "reveal").dip);
 for (const edit of [
+  p => p.lesson.transferDeg = 0,
+  p => p.lesson.tasks.question.target = "radial",
+  p => p.lesson.tasks.peel.pl = [],
+  p => p.lesson.order.shift(),
   p => p.scenes.push(p.scenes[0]),
   p => p.scenes[0].pl.title = "",
   p => p.scenes[0].en.audioClip = "../file.ogg",
@@ -71,6 +75,66 @@ function fixture() {
     assert.equal(player.phase, "present");
   };
   return { player, host, frame, present, calls, shots, narrator };
+}
+
+{
+  const { player, host, frame, calls, shots } = fixture();
+  const scene = {
+    state: { hiddenIds: new Set() }, history: { clear() {}, canUndo: () => false },
+    applyVisibilityAndHighlights() {},
+  };
+  Object.assign(host, {
+    scene, overlay: { update() {} }, frame(camera) { this.camera = camera; },
+    connectPractice() {}, practiceInput: { buttons() {} },
+    begin(current) { this.current = current; }, captionText() { return this.caption; },
+  });
+  player.start("practice", "pl", "text-voice");
+  const lesson = player.practice;
+  async function advance() {
+    for (let i = 0; i < 80; i++) {
+      await frame(5000);
+      if (["checkpoint","summary"].includes(player.phase) && !lesson.motion) return;
+    }
+    assert.fail(player.phase);
+  }
+  await advance();
+  assert.equal(lesson.id, "wrist");
+  await frame(600000);
+  assert.equal(player.phase, "checkpoint");
+  player.togglePause();
+  lesson.pick({ structureId: pack.targets.get("radial") }, true);
+  assert.equal(lesson.solved, false);
+  player.togglePause();
+  lesson.pick({ structureId: pack.targets.get("arch") }, true);
+  await advance();
+  assert.equal(scene.state.selectedId, null);
+  lesson.action("skip");
+  await advance();
+  assert.equal(lesson.id, "peel");
+  lesson.action("skip");
+  await advance();
+  assert.equal(lesson.id, "question");
+  lesson.pick({ structureId: pack.targets.get("arch") }, true);
+  lesson.action("next");
+  await frame(1000);
+  assert.equal(host.camera.yawDeg, player.scene.camera.yawDeg + 10);
+  await advance();
+  assert.equal(lesson.id, "transfer");
+  lesson.pick({ structureId: pack.targets.get("arch") }, false);
+  assert.ok(!lesson.solved);
+  lesson.action("hint");
+  lesson.action("retry");
+  lesson.pick({ structureId: pack.targets.get("arch") }, true);
+  lesson.action("next");
+  await advance();
+  assert.deepEqual(player.run.results, {
+    wrist: "skipped", peel: "skipped", question: "independent", transfer: "assisted",
+  });
+  assert.equal(player.phase, "summary");
+  lesson.action("done");
+  assert.ok(host.restored);
+  assert.deepEqual([calls.length, shots.length], [0,0]);
+  console.log("PASS Practice, no deadline, pause, wrong hit, transfer, retry, privacy");
 }
 
 for (const [edition, seconds, count] of [["quick", 90, 9], ["full", 240, 16]]) {

@@ -82,7 +82,29 @@
       "wrist",
       "peel",
       "question"
-    ]
+    ],
+    "transferDeg": 20,
+    "tasks": {
+      "wrist": {
+        "target": "radial",
+        "en": ["Wrist", "Select the left radial artery.", "Look on the thumb side."],
+        "pl": ["Nadgarstek", "Wskaż lewą tętnicę promieniową.", "Spójrz od strony kciuka."]
+      },
+      "peel": {
+        "en": ["Chest", "Brush to expose the ribs on the model’s left.", "Start beside the sternum. Brush outward."],
+        "pl": ["Klatka piersiowa", "Odsłoń pędzlem żebra po lewej stronie modelu.", "Zacznij obok mostka. Przeciągnij pędzel na zewnątrz."]
+      },
+      "question": {
+        "target": "arch",
+        "en": ["Great vessels", "Select the aortic arch.", "Find the bend between the ascending and descending portions."],
+        "pl": ["Wielkie naczynia", "Wskaż łuk aorty.", "Znajdź zakręt między częścią wstępującą a zstępującą."]
+      },
+      "transfer": {
+        "target": "arch",
+        "en": ["New angle", "Can you find the arch from this side?", "Follow the curve above the ascending aorta."],
+        "pl": ["Nowy kąt", "A teraz wskaż łuk z tej strony.", "Szukaj zakrętu nad aortą wstępującą."]
+      }
+    }
   },
   "groups": {
     "forearm": [

@@ -89,7 +89,10 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
     const missing = run.shots.some(s => !["silent","ended"].includes(s.narration.status));
     message(ui.t(run.status === "complete" || run.status === "cancelled" ? "watchEnd" : "watchFail")
       + " · " + run.shots.length + (missing ? " · " + ui.t("watchAudio") : ""));
-    if (run.shots.length) {
+    if (run.edition === "practice") {
+      message(ui.t("practice") + " · " + ui.t(["complete","cancelled","exit"].includes(run.status) ? "watchEnd" : "watchFail"));
+    }
+    else if (run.shots.length) {
       vtt.href = URL.createObjectURL(new Blob([webVtt(run)], { type: "text/vtt" }));
       vtt.download = "captions." + run.lang + ".vtt";
       vtt.hidden = false;
@@ -182,6 +185,7 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
       if (!player?.running) return;
       try {
         player.host.resize();
+        player.host.practiceInput?.update();
         player.afterFrame();
         if (player.phase !== "preparing" && loading.textContent) loading.textContent = "";
       } catch (error) {

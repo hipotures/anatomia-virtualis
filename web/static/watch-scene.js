@@ -1,3 +1,4 @@
+import { PracticeInput } from "./practice-input.js";
 import { DissectionHistory } from "./dissection-history.js";
 import { DemoRun } from "./demo-runs.js";
 import { WatchOverlay } from "./watch-overlay.js";
@@ -59,8 +60,12 @@ export class WatchScene {
     this.previous = null;
     this.current = null;
     this.restoreQuality = this.lockQuality(run);
-    this.storage = new DemoRun(run, s, this.frames);
+    if (run.edition !== "practice") this.storage = new DemoRun(run, s, this.frames);
     this.startTime = performance.now();
+  }
+
+  connectPractice(practice) {
+    this.practiceInput = new PracticeInput(this, practice);
   }
 
   ready() {
@@ -158,7 +163,8 @@ export class WatchScene {
     const card = this.overlay.canvas;
     const right = this.overlay.side ? (card.offsetWidth + 32) / innerWidth : 0;
     const bottom = this.caption && !right ? Math.min(0.4, (card.offsetHeight + 32) / innerHeight) : 0;
-    const top = this.controlInset * (this.current.action === "close" ? 1 : this.carouselZoom);
+    const task = this.run.edition === "practice" && this.pack.lesson.checkpoints.includes(this.current.id);
+    const top = task ? Math.min(0.35, (innerWidth < 600 ? 166 : 112) / innerHeight) : this.controlInset * (this.current.action === "close" ? 1 : this.carouselZoom);
     const fit = width => Math.max(width / (cam.aspect * (0.88 - right)), h / (0.90 - bottom - top)) / (2 * tangent);
     const wide = fit(w);
     // Interpolate magnification smoothly even on very tall screens.
@@ -235,7 +241,8 @@ export class WatchScene {
         .applyMatrix4(s.pivotGroup.matrixWorld);
       ray.direction.set(0, -1, 0);
       const hit = s.pickWithRay(this.ray);
-      if (hit && s.stepPeelStroke(hit.structureId)) this.brushed++;
+      if (hit && (this.run.edition !== "practice" || this.pack.groups.get("muscles").includes(hit.structureId)) &&
+          s.stepPeelStroke(hit.structureId)) this.brushed++;
       if (i === 31) s.endPeelStroke();
     }
     if (t === 1 && this.actionIndex === 63) {
@@ -375,6 +382,8 @@ export class WatchScene {
   restore(run) {
     const s = this.scene, saved = this.saved;
     if (!saved) return;
+    this.practiceInput?.dispose();
+    this.practiceInput = null;
     this.overlay?.dispose();
     s.showMeasurement?.(true);
     s.showReference?.(true);
