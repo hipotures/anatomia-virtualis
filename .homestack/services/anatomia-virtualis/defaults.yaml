@@ -6,7 +6,7 @@ resources:
   swap: 0M
   rootfs: 128M
 deployment:
-  hostname: anatomia-virtualis
+  hostname: anatomia
   instances: 1
   placement: spread
   state_model: stateless
