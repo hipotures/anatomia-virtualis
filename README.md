@@ -56,8 +56,8 @@ cargo test --workspace             # runs unit & API integration tests on synthe
 Extract raw geometry from `Startup.blend` and bake publishable Meshopt-compressed `.glb` shards (`LOD0` + `LOD1`):
 
 ```bash
-~/.local/bin/blender --background --factory-startup --python scripts/extract_z_anatomy.py -- \
-  --blend ./data/z-anatomy/Startup.blend --out-dir ./assets/raw
+~/.local/bin/blender --background --factory-startup --python-exit-code 1 --python scripts/extract_z_anatomy.py -- \
+  --blend ./data/z-anatomy/unpacked/Z-Anatomy/Startup.blend --out-dir ./assets/raw
 cargo run --release -p av-bake -- \
   --raw-meta ./assets/raw/raw_scene_meta.json \
   --raw-glb ./assets/raw/raw_geometry.glb \
