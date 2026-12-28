@@ -904,7 +904,8 @@ export class VrPanelRig {
     });
 
     if (watch) {
-      const { mode, options, start, select, title, pause, message, previewLabel, preview } = m.watchMenu();
+      const { mode, options, start, select, title, pause, message, previewLabel, preview,
+        receipt, retryLabel, retry } = m.watchMenu();
       drawText(c, title, 20, 375, { size: 26, weight: 700 });
       p.addButton("info:watch:preview", 508, 337, 232, 54, previewLabel, { onClick: preview });
       drawText(c, m.t("settingsMenuLang"), 20, 446, { size: 20 });
@@ -923,6 +924,13 @@ export class VrPanelRig {
       }
       drawText(c, "A · " + pause + "       B · Stop", 20, 695, { size: 22, color: "#fbbf24" });
       drawText(c, message, 20, 750, { size: 18 });
+      if (receipt) {
+        receipt.split(" · ").forEach((line, i) => {
+          c.font = "16px " + MONO;
+          drawText(c, clipText(c, line, 714), 20, 786 + i * 27, { size: 16, font: MONO });
+        });
+      }
+      if (retryLabel) p.addButton("info:watch:retry", 488, 656, 252, 50, retryLabel, { onClick: retry });
       return;
     }
     if (debug) {

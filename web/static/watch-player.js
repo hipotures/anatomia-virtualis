@@ -18,6 +18,7 @@ export class WatchPlayer {
     this.provider = presentationMode === "text-only" ? new NullNarrationProvider() : this.narrator;
     this.provider.unlockFromUserGesture();
     this.plan = this.pack.editions[edition];
+    this.nominalMs = 0;
     this.run = { pack: this.pack.pack, revision: this.pack.revision, edition, lang, presentationMode,
       status: "preparing", shots: [] };
     this.running = true;
@@ -139,11 +140,13 @@ export class WatchPlayer {
         this.phase = "capture";
         break;
       case "capture": {
-        const shot = { id: this.scene.id, startMs: this.startMs, endMs: now - this.origin,
+        this.nominalMs += (p.transitionSec + p.settleSec + p.minHoldSec) * 1000;
+        const shot = { id: this.scene.id, intendedMs: this.nominalMs, startMs: this.startMs, endMs: now - this.origin,
           narration: this.voice, subtitle: this.run.presentationMode === "text-only"
             ? this.cue.title + " — " + this.cue.caption : this.cue.narration };
         this.run.shots.push(shot);
         if (p.capture) this.host.capture(shot);
+        this.nominalMs += p.outroSec * 1000;
         this.cancelVoice();
         this.phase = "outro";
         this.since = now;

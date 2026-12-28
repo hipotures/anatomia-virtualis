@@ -143,6 +143,7 @@ Built with Rust (edition 2024), Laravel Rust, Axum, and Tokio, serving both the 
 | Structure detail | `GET /api/v1/structures/{id}` | Full metadata, hierarchy ancestors/descendants, reference description, attribution |
 | Baked shard delivery | `GET /assets/baked/{file}?v={sha256_12}` | Static `.glb` shards with `Cache-Control: public, max-age=31536000, immutable` when `?v=` matches current manifest hash (`max-age=60` unversioned, `409 Conflict` + `no-store` on stale version) |
 | Pin Quiz generator | `POST /api/v1/quiz/generate` | Generates deterministic or random question sets filtered by system, region, and language |
+| Watch captures | `POST /api/v1/demo-runs`, `POST /api/v1/demo-runs/{id}/shots/{scene}`, `POST /api/v1/demo-runs/{id}/finish` | [Private scene uploads and local review](demo-scenarios.md#5-server-capture-and-review) with a per-run bearer token and no download routes |
 | Remote session SSE | `GET /api/v1/session/{code}/events`, `POST /api/v1/session/{code}/command` | Optional desktop-to-headset live control (highlight structure, trigger explode/preset, push quiz pin) |
 
 ## 6. WebXR client and GPU rendering architecture (`web/`)

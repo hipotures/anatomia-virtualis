@@ -44,6 +44,7 @@ jobs:
           node scripts/verify_m8.mjs
           node scripts/verify_hands.mjs
           node scripts/verify_m9.mjs
+          node scripts/verify_watch.mjs
 
   publish-image:
     name: Build & Publish OCI Image (linux/amd64)
@@ -118,6 +119,7 @@ jobs:
         with:
           context: .
           file: Containerfile
+          build-args: AV_SOURCE_COMMIT=${{ github.sha }}
           platforms: linux/amd64
           provenance: false
           load: true
@@ -142,6 +144,7 @@ jobs:
         with:
           context: .
           file: Containerfile
+          build-args: AV_SOURCE_COMMIT=${{ github.sha }}
           platforms: linux/amd64
           provenance: false
           push: true

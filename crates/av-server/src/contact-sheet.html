@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file: blob:">
+<title>Watch review · Anatomia Virtualis</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui,sans-serif; background:#0b1019; color:#e4edf5; }
+  * { box-sizing:border-box; }
+  body { max-width:1480px; margin:auto; padding:clamp(14px,3vw,48px); }
+  header, nav, footer, .actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+  header { justify-content:space-between; border-bottom:1px solid #334455; padding-bottom:18px; }
+  h1,h2,p { margin:0; }
+  h1 { font-size:clamp(22px,3vw,34px); font-weight:550; }
+  h2 { font-size:18px; }
+  small, output, .meta { font:13px/1.6 ui-monospace,monospace; color:#b3c5d6; overflow-wrap:anywhere; }
+  a { color:#7dd3fc; text-underline-offset:3px; }
+  a:hover { color:white; }
+  nav { padding-top:20px; }
+  select,button,textarea { font:inherit; border:1px solid #44546a; background:#152030; padding:8px 12px; border-radius:3px; }
+  button,select,input { cursor:pointer; }
+  button:hover,select:hover { border-color:#7dd3fc; }
+  :focus-visible { outline:2px solid #7dd3fc; outline-offset:3px; }
+  #compare { background:#7dd3fc; color:#0a1a2c; font-weight:600; }
+  #status { display:block; margin:12px 0; color:#ffcb83; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:20px; }
+  article { border:1px solid #29374a; background:#101926; min-width:0; padding:12px; }
+  article .actions { justify-content:space-between; margin-bottom:10px; }
+  .frame { display:block; position:relative; isolation:isolate; background:#060b12; }
+  .frame img { display:block; width:100%; height:auto; }
+  .frame .other { position:absolute; inset:0; clip-path:inset(0 calc(100% - var(--wipe)) 0 0); }
+  .frame.pair::after { content:""; position:absolute; left:var(--wipe); inset-block:0; width:1px; background:white; }
+  .diff .frame .other { clip-path:none; mix-blend-mode:difference; }
+  .diff .frame.pair::after,.diff .slider { display:none; }
+  input[type=range],textarea { display:block; width:100%; accent-color:#7dd3fc; margin:10px 0 0; }
+  textarea { font-size:14px; resize:vertical; }
+  footer { margin-top:26px; }
+  [hidden] { display:none !important; }
+</style>
+<header>
+  <div><small>ANATOMIA VIRTUALIS / WATCH</small><h1 id="title"></h1><p class="meta" id="meta"></p></div>
+  <div class="actions"><a href="run.json">Run data</a><a id="subtitles">Subtitles</a></div>
+</header>
+<nav>
+  <select id="layer" aria-label="Image layer"><option value="captioned">Captioned</option><option value="clean">Clean</option></select>
+  <button id="compare">Compare with a run folder</button>
+  <input id="folder" type="file" webkitdirectory multiple hidden>
+  <select id="style" aria-label="Comparison" hidden><option value="wipe">Wipe</option><option value="diff">Difference</option></select>
+  <button id="clear" hidden>Clear comparison</button>
+</nav>
+<output id="status" aria-live="polite"></output>
+<main id="grid"></main>
+<footer><button id="export">Export notes</button><small id="storage">Notes are local to this browser.</small></footer>
+<script type="application/json" id="data">__RUN_JSON__</script>
+<script>
+  const byId = id => document.getElementById(id);
+  const run = JSON.parse(byId("data").textContent);
+  const grid = byId("grid");
+  const layer = byId("layer");
+  const statusLine = byId("status");
+  const folder = byId("folder");
+  const notesKey = "av.watch." + run.id;
+  const urls = [];
+  let previous, files, notes = {};
+  try { notes = JSON.parse(localStorage.getItem(notesKey) || "{}"); } catch { byId("storage").textContent = "Export notes before closing."; }
+  byId("title").textContent = [run.pack, run.edition, run.lang.toUpperCase(), run.presentationMode].join(" · ");
+  byId("meta").textContent = [run.id, run.platform, run.status, run.shots.length + "/" + run.order.length].join(" · ");
+  byId("subtitles").href = "captions." + run.lang + ".vtt";
+
+  function element(parent, tag, text) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  function same(a, b, keys) {
+    return keys.every(key => a[key] != null && JSON.stringify(a[key]) === JSON.stringify(b[key]));
+  }
+  function render() {
+    grid.replaceChildren();
+    for (const url of urls.splice(0)) URL.revokeObjectURL(url);
+    byId("clear").hidden = byId("style").hidden = !previous;
+    let pairs = 0;
+    for (const shot of run.shots) {
+      const card = element(grid, "article");
+      const heading = element(card, "div");
+      heading.className = "actions";
+      element(heading, "h2", shot.id);
+      element(heading, "small", shot.size.join(" × "));
+      const frame = element(card, "a");
+      frame.className = "frame";
+      frame.href = shot.directory + "/" + layer.value + ".png";
+      frame.target = "_blank";
+      const image = element(frame, "img");
+      image.alt = shot.id + " · " + layer.value;
+      image.src = frame.href;
+      image.loading = "lazy";
+      if (previous) {
+        const match = previous.shots.find(other => other.id === shot.id);
+        const file = files.get(match?.directory + "/" + layer.value + ".png");
+        if (match && file && same(shot, match, ["size","source","quality","framing"])) {
+          pairs++;
+          const other = element(frame, "img");
+          other.className = "other";
+          other.alt = "Previous " + shot.id;
+          other.src = URL.createObjectURL(file);
+          urls.push(other.src);
+          frame.classList.add("pair");
+          const slider = element(card, "input");
+          slider.type = "range";
+          slider.className = "slider";
+          slider.setAttribute("aria-label", "Wipe " + shot.id);
+          slider.oninput = () => frame.style.setProperty("--wipe", slider.value + "%");
+          slider.oninput();
+        } else {
+          element(card, "small", "No compatible frame");
+        }
+      }
+      const links = element(card, "nav");
+      for (const name of ["clean.png","captioned.png","shot.json"]) {
+        const link = element(links, "a", name);
+        link.href = shot.directory + "/" + name;
+        link.target = "_blank";
+      }
+      const note = element(card, "textarea");
+      note.rows = 2;
+      note.placeholder = "Review notes";
+      note.setAttribute("aria-label", "Notes for " + shot.id);
+      note.value = notes[shot.id] || "";
+      note.oninput = () => {
+        notes[shot.id] = note.value;
+        try { localStorage.setItem(notesKey, JSON.stringify(notes)); }
+        catch { byId("storage").textContent = "Export notes before closing."; }
+      };
+    }
+    const warnings = [];
+    if (run.missing.length) warnings.push("Missing · " + run.missing.join(", "));
+    if (previous) warnings.push(previous.id + " · " + pairs + " matched · previous on the left");
+    statusLine.textContent = warnings.join(" / ");
+  }
+
+  byId("compare").onclick = () => folder.click();
+  folder.onchange = async () => {
+    const selected = new Map(Array.from(folder.files, file => [file.webkitRelativePath.split("/").slice(1).join("/"), file]));
+    folder.value = "";
+    try {
+      const manifest = selected.get("run.json");
+      if (!manifest || manifest.size > 5000000) throw Error();
+      const runB = JSON.parse(await manifest.text());
+      if (!Array.isArray(runB.shots) || !same(run, runB, ["pack","revision","lang","presentationMode","platform","provenance","shardHashes","requestedQuality"])) {
+        throw Error();
+      }
+      previous = runB;
+      files = selected;
+      render();
+    } catch {
+      previous = files = null;
+      render();
+      statusLine.textContent = "Choose a run with the same scenario revision, language, presentation mode, platform, dataset and quality.";
+    }
+  };
+  byId("style").onchange = event => grid.classList.toggle("diff", event.target.value === "diff");
+  byId("clear").onclick = () => { previous = files = null; render(); };
+  layer.onchange = render;
+  byId("export").onclick = () => {
+    const link = document.createElement("a");
+    link.download = run.id + "-notes.json";
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(notes, null, 2)], {type:"application/json"}));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  render();
+</script>
+</html>

@@ -26,7 +26,10 @@ RUN test -f /opt/anatomia-virtualis/assets/baked/manifest.json \
     && test -f /opt/anatomia-virtualis/assets/baked/ATTRIBUTIONS.md \
     && test -d /opt/anatomia-virtualis/assets/baked/shards
 
+ARG AV_SOURCE_COMMIT
 ENV AV_BIND=0.0.0.0:8080 \
+    AV_DEMO_DIR=off \
+    AV_SOURCE_COMMIT=${AV_SOURCE_COMMIT} \
     AV_WEB_DIR=/opt/anatomia-virtualis/web \
     AV_BAKED_DIR=/opt/anatomia-virtualis/assets/baked \
     RUST_LOG=info

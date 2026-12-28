@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 const { chromium } = await import(process.env.AV_PLAYWRIGHT || "playwright-core");
 const browser = await chromium.launch({
   executablePath: process.env.AV_CHROME,
@@ -18,6 +20,11 @@ async function open(mobile) {
     if (msg.text().startsWith("Watch:")) console.log(msg.text());
   });
   await page.route("**/api/v1/telemetry", route => route.fulfill({ json: { ok: true } }));
+  if (!process.env.AV_DEMO_TEST_DIR || mobile) {
+    await page.route(/\/api\/v1\/demo-runs(?:\/|$)/, route => route.fulfill({
+      json: { id: "fixture", token: "test", missing: [] },
+    }));
+  }
   await page.goto(process.env.AV_TEST_URL || "http://127.0.0.1:8080");
   await page.waitForFunction(() => window.__AV__?.watch.player && __AV__.scene.systems.size === 7 &&
     [...__AV__.scene.systems.values()].every(s => s.batchedMesh), null, { timeout: 60000 });
@@ -219,6 +226,39 @@ async function checkFull() {
   assert.equal(result.status, "complete");
   assert.equal(result.count, 16);
   assert.ok(await desktop.isVisible("#watch-vtt"));
+  if (process.env.AV_DEMO_TEST_DIR) {
+    await desktop.waitForFunction(() => __AV__.watch.player.host.storage.receipt ||
+      __AV__.watch.player.host.storage.error, null, { timeout: 90000, polling: 100 });
+    const receipt = await desktop.evaluate(() => {
+      const { storage } = __AV__.watch.player.host;
+      if (storage.error) throw Error(storage.error);
+      return storage.receipt;
+    });
+    assert.equal(receipt.status, "complete");
+    assert.equal(receipt.saved, 16);
+    assert.deepEqual(receipt.missing, []);
+    assert.ok((await desktop.textContent("#watch-receipt")).includes(receipt.id));
+    console.log("PASS Watch server receipt", receipt.id);
+    const dir = join(process.env.AV_DEMO_TEST_DIR, receipt.id);
+    const run = JSON.parse(await readFile(join(dir, "run.json")));
+    assert.equal(run.presentationMode, result.presentationMode);
+    assert.deepEqual(run.order, result.shots.map(s => s.id));
+    const vtt = await desktop.evaluate(async () => (await fetch(document.querySelector("#watch-vtt").href)).text());
+    assert.equal(await readFile(join(dir, "captions." + run.lang + ".vtt"), "utf8"), vtt);
+    const sheet = await browser.newPage();
+    sheet.on("pageerror", e => errors.push(e.message));
+    await sheet.goto(pathToFileURL(join(dir, "contact-sheet.html")).href);
+    assert.equal(await sheet.locator("article").count(), 16);
+    await sheet.locator(".frame img").first().evaluate(img => img.decode());
+    await sheet.setInputFiles("#folder", dir);
+    await sheet.waitForSelector(".frame.pair");
+    assert.equal(await sheet.locator(".pair").count(), 16);
+    await sheet.selectOption("#layer", "clean");
+    await sheet.selectOption("#style", "diff");
+    await sheet.locator(".diff .other").first().evaluate(img => img.decode());
+    await sheet.close();
+    console.log("PASS saved WebVTT and offline image comparison");
+  }
   if (process.env.AV_WATCH_REPORT) {
     await mkdir(process.env.AV_WATCH_REPORT, { recursive: true });
     for (const { id } of result.shots) {

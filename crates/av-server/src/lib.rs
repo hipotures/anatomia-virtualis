@@ -4,6 +4,7 @@
 //! serving an in-memory baked manifest, diacritic-insensitive TA2 search API,
 //! immutable compressed `.glb` shards, and static `web/` frontend without an external DB.
 
+pub mod demo;
 pub mod health;
 pub mod session;
 pub mod telemetry;
@@ -55,6 +56,7 @@ pub struct AppState {
     instructor_token: Option<String>,
     pub heartbeat: Arc<HeartbeatTracker>,
     pub telemetry: Arc<telemetry::TelemetrySink>,
+    pub demo: Option<Arc<demo::Store>>,
 }
 
 fn short_shard_version(sha256: &str) -> String {
@@ -101,6 +103,7 @@ impl AppState {
                 .filter(|v| v.len() >= 24 && v.bytes().all(|c| c.is_ascii_graphic())),
             heartbeat: Arc::new(HeartbeatTracker::from_env()),
             telemetry: Arc::new(telemetry::TelemetrySink::from_env()),
+            demo: None,
         })
     }
 }
@@ -174,6 +177,8 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .route("/api/v1/telemetry/recent", get(get_telemetry_recent))
         .layer(CompressionLayer::new())
         .layer(cors)
+        // Demo writes are same-origin only. Never serve the output directory.
+        .merge(demo::routes())
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response.headers_mut().insert(
@@ -682,7 +687,7 @@ mod tests {
     use std::collections::BTreeMap;
     use tower::ServiceExt;
 
-    fn synthetic_manifest() -> AtlasManifest {
+    pub(super) fn synthetic_manifest() -> AtlasManifest {
         let mut shards = BTreeMap::new();
         shards.insert(
             LodLevel::Lod1,

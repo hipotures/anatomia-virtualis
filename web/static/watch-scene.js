@@ -1,4 +1,5 @@
 import { DissectionHistory } from "./dissection-history.js";
+import { DemoRun } from "./demo-runs.js";
 import { WatchOverlay } from "./watch-overlay.js";
 
 const DEG = Math.PI / 180;
@@ -21,6 +22,7 @@ export class WatchScene {
     const s = this.scene, T = s.THREE;
     this.vr = this.controls.inVr;
     this.run = run;
+    this.storage = null;
     this.frames = new Map();
     this.pending = [];
     run.platform = this.vr ? "vr" : document.documentElement.dataset.avLayout === "mobile" ? "mobile" : "desktop";
@@ -57,6 +59,7 @@ export class WatchScene {
     this.previous = null;
     this.current = null;
     this.restoreQuality = this.lockQuality(run);
+    this.storage = new DemoRun(run, s, this.frames);
     this.startTime = performance.now();
   }
 
@@ -338,11 +341,31 @@ export class WatchScene {
   }
 
   capture(shot) {
-    const frames = this.frames;
+    const { frames, storage, scene: s, current } = this;
     shot.brushed = this.brushed;
     shot.peelFallback = this.fallback;
+    shot.caption = this.captionText();
+    shot.view = current.view;
+    shot.room = current.room;
+    shot.pose = s.state.bodyPose;
+    shot.scale = this.scale;
+    shot.visibleSystems = [...s.systems].filter(([, system]) =>
+      system.fastMesh?.visible || system.batchedMesh?.visible).map(([id]) => id).sort();
+    shot.structures = [...(s.state.compareIds || [])];
+    shot.selected = s.state.selectedId;
+    shot.pin = s.pinnedStructureId;
+    shot.clipping = { axis: s.state.clipAxis, splitGap: s.splitState?.currentGap ?? 0 };
+    shot.quality = {
+      levels: Object.fromEntries([...s.systems].map(([id, system]) => [id, system.loadedLod])),
+      shader: s.telemetry.shaderQuality,
+      antialias: s.sceneEl.renderer.getContext().getContextAttributes()?.antialias,
+      foveation: this.vr ? s.sceneEl.renderer.xr.getFoveation?.() : null,
+    };
     try {
-      this.pending.push(this.overlay.capture(shot).then(pair => frames.set(shot.id, pair))
+      this.pending.push(this.overlay.capture(shot).then(pair => {
+        frames.set(shot.id, pair);
+        storage.enqueue(shot);
+      })
         .catch(error => { shot.captureError = error.message; }));
     } catch (error) {
       shot.captureError = error.message;

@@ -7,7 +7,7 @@
 ## Release stages
 
 1. **Watch** loads [red-thread.json](../web/assets/scenarios/red-thread.json) from the local server. The JSON is authoritative for ordering, labels, narration, camera parameters, actions and timing. The storyboard below records editorial intent and visual acceptance targets. Use the independent Debug benchmark to measure performance.
-2. **Capture service** is planned. The browser currently retains clean and captioned PNG blobs for the most recent run in memory. Starting another run or closing the page discards them. No upload takes place. Section 5 defines the future server API.
+2. **Capture service** saves each run on the local server. Section 5 describes file locations, recovery, offline comparison and deployment settings.
 3. **Practice** is planned. The pack reserves the lesson order and checkpoint IDs. Section 3 describes the teaching flow.
 
 ### Start and stop
@@ -299,7 +299,7 @@ Example scene with the Full timing defaults expanded. The production pack inheri
 }
 ```
 
-Run `node scripts/verify_watch.mjs` for deterministic pack, clock, interruption and VTT checks. Run `node scripts/verify_watch_browser.mjs` against a rebuilt local server with the atlas mounted. Set `AV_TEST_URL`, `AV_CHROME` and `AV_PLAYWRIGHT` as for the XR benchmark verifier. Optional `AV_WATCH_REPORT` saves review images. Browser simulations cannot verify physical audio routing, stereo comfort, head tracking or frame pacing.
+Run `node scripts/verify_watch.mjs` for deterministic pack, clock, interruption and VTT checks. Run `node scripts/verify_watch_browser.mjs` against a rebuilt local server with the atlas mounted. Set `AV_TEST_URL`, `AV_CHROME` and `AV_PLAYWRIGHT` as for the XR benchmark verifier. Optional `AV_WATCH_REPORT` saves review images. The verifier mocks uploads by default. To exercise the real API, set `AV_DEMO_TEST_DIR` to the same absolute temporary directory as the test server’s `--demo-dir`. This checks the Full receipt, stored VTT, local gallery and comparison controls. Browser simulations cannot verify physical audio routing, stereo comfort, head tracking or frame pacing.
 
 ### Manifest bindings
 
@@ -323,7 +323,7 @@ The arch selector is **Aortic arch**, vascular, TA2 **4177**. The first Practice
 - **Highest quality for the full presentation.** Load the highest available geometry per system before the clock starts. For the current experimental export prefer Macro where provided, then Ultra, then LOD0. The regular atlas uses LOD0 when higher levels are absent. Macro currently affects Liver and Stomach. Do not claim a Macro wrist. Resolve mounted levels, prewarm required materials and wait for worker decoding and GPU mounting. Keep quality fixed through the last capture. Do not transition from Perf to High mid-film.
 - **Desktop** uses the actual browser aspect ratio, full-resolution drawing buffer, high tissue shading and a native perspective orbit. Fit the transformed bounds of the subject into the safe frame. Use a closer camera for detail. Do not translate a first-person rig, request an XR session, create a stereo pair or impose headset foveation. Support mouse or keyboard cancellation and avoid any HUD in the image.
 - **VR** uses the existing immersive session and native stereo projections. Preserve physical tracking on top of scripted rig motion. Do not write poses into the tracked camera, force roll, move the horizon during a hold or resize the active XR framebuffer. Prefer object motion for large changes of scale. Keep fine studies about 0.8–1.2 m away as an initial framing target. Label any deliberate scale change. Let a seated viewer complete the full route. Test physical comfort, text depth and pacing on Quest 3.
-- **Quality disclosure.** The current High XR profile uses LOD0 and keeps procedural micro-detail off. XR normally limits inspection overrides to drill-down systems. A maximum-detail demo needs an explicit temporary quality path. Record what the renderer actually used, including shader quality, buffer size, anti-aliasing and foveation. A prior Quest 3 benchmark measured 49.14 FPS in a High head close-up. This is a risk for live presentation. If the requested maximum profile cannot be sustained or loaded, offer a clearly named separate comfort edition or a desktop master. Never silently demote quality or mix those captures with the reference set.
+- **Quality disclosure.** The current High XR profile uses LOD0 and keeps procedural micro-detail off. XR normally limits inspection overrides to drill-down systems. Watch temporarily requests the finest available shard per system, shader quality 1 and zero XR foveation when supported. Record what the renderer actually used, including shader quality, buffer size, anti-aliasing and foveation. A prior Quest 3 benchmark measured 49.14 FPS in a High head close-up. This is a risk for live presentation. If the requested maximum profile cannot be sustained or loaded, offer a clearly named separate comfort edition or a desktop master. Never silently demote quality or mix those captures with the reference set.
 - **Caption layout.** Use the Settings menu language (`uiLang`, EN or PL), frozen at start. Keep ordinary captions to a heading and at most two body lines. Use the local Mechanics fonts, a dark matte backing, a single accent line and a small scene counter. Do not crop Polish diacritics. Wait for fonts before measuring text. No typing animation or scrolling.
 - **Prevent collisions.** Reserve a clean side column on wide desktop views and a bottom band on narrow views. Start with 6% outer margins. Frame the subject in the remaining space. In VR place a compact spatial caption beside or below the study at a comparable depth. Project the protected targets, pin and guide lines into both eyes. Choose a clear slot before fading in and keep it stable. If all slots collide, pull back or recompose before the hold. Avoid text chasing small head movements. Check the actual capture camera separately.
 - **Recovery.** Snapshot the user's pose, detached parts, visibility, clipping, selections, overlays, history, camera or rig, desktop detail overrides, quality and UI. Suppress conflicting input and remote edits. Reject starts during a benchmark, active quiz or unfinished manipulation with a clear message. Restore on completion, cancellation, error and session end. Never overwrite saved preparations or preferences.
@@ -339,20 +339,36 @@ The arch selector is **Aortic arch**, vascular, TA2 **4177**. The first Practice
 | `web/static/i18n.js`, `ui.js`, `quiz.js` | UI language and answer handling |
 | `crates/av-server/src/` | Rust/Axum capture routes and bounded filesystem writes outside served assets |
 
-## 5. Planned server capture and review contract
+## 5. Server capture and review
 
-**Every Watch scene produces a captioned PNG on the server.** Also keep a clean companion PNG of that same rendered moment. Use one readback for both when possible. Keep the caption layer separate and composite it at the exact displayed coordinates and opacity. Capture the pin, guide and highlight in both variants. Exclude the cursor, controls, FPS counters, unrelated DOM, private notes and device camera imagery.
+The local server writes to `logs/demo/` relative to its working directory. Override it with `--demo-dir` or `AV_DEMO_DIR`. Keep the directory outside all served paths. Use `off` to disable storage, the default in the [container](../deploy/README.md). Only enable writes for trusted clients. Anyone who can reach the server can start a new run. There is no global quota or automatic cleanup.
 
-1. Before the run, let the server allocate a unique UTC timestamp directory with a random suffix. Show the run ID on the receipt. A proposed `POST /api/v1/demo-runs` route creates the run. Follow it with authenticated run-scoped uploads and a finalization request. Use a configured writable directory such as `logs/demo/`. Provide a persistent mount when deployed in a container.
-2. On desktop, read the rendered frame at full drawing-buffer resolution while it is valid. An HTML caption will not appear in a WebGL-only readback. In VR use the live left-eye pose and projection at the cue, rendered to an application-owned target if necessary. Label the source accurately. This records the application's eye view before headset composition. For repeatable comparisons offer an additional fixed-aspect **reference camera** derived from the scripted pose, independent of physical head movement. If only that render is available, mark the eye capture missing. Never capture passthrough or treat a reference render as a live eye.
-3. At the cue, verify nonempty pixels, the expected subject, no fade, required geometry, caption fit and visible pin where specified. Copy the frame before advancing. Encode and upload asynchronously with a bounded queue. Retry the same bytes with the same run, scene and variant ID. No silent loss, replacement or duplicate scene on a slow connection.
-4. The server validates the run capability, scene allowlist, content type, PNG dimensions, decoded size and total run quota. Assign filenames server-side. Reject path traversal and conflicting overwrites. Write temporary files and rename atomically. Keep images private by default. A failed or cancelled run retains completed shots and a manifest marked incomplete. The receipt reports saved versus expected counts, missing IDs and retry options.
-5. Present a local contact sheet with click-through to full-resolution pairs. Select a previous run and align by stable scene ID. Offer a wipe slider, a difference view and a notes field. Compare clean images for rendering and captioned images for composition. Separate incomparable results when presentation mode, language, aspect, dataset, quality, framing or capture source differs. Never automatically replace an approved baseline.
+Wait for the Demo menu receipt before closing the page. It shows the run ID, saved count and missing scenes. **Retry saving** resends available images for the most recent run. Starting another tour lets pending uploads finish, but replaces the interactive retry controls. Closing the page loses unsent images and the in-memory token. Previously saved scenes remain accessible on disk.
+
+### Capture API
+
+All three requests use POST under `/api/v1/demo-runs`. The client sends same-origin requests. The server provides no download or listing endpoint.
+
+| Path suffix | Body | Result |
+|---|---|---|
+| Root | JSON with pack, revision, edition, lang, presentationMode, platform, mountedLods, browser and renderer | HTTP 201 with a unique UTC-based `id` and secret `token`. The server derives scene order and shard hashes from the installed pack and atlas. |
+| `/{id}/shots/{scene}` | Multipart fields `shot` (application/json), `clean` and `captioned` (image/png) | A receipt with id, status, saved, expected and missing. An identical retry is safe. A conflicting replacement returns 409. |
+| `/{id}/finish` | JSON with playback `status`, per-scene `errors` and `missingCues` for presented scenes without confirmed images | Updated receipt. Only completed playback with every scene saved becomes `complete`. |
+
+Send `Authorization: Bearer <token>` for uploads and finalization. Each browser run uploads serially, retrying transient failures up to twice. The server allows two concurrent image requests. It checks scene IDs, types, PNG decoding, nonuniform visible pixels, matching dimensions and layer consistency. Limits are 64 KiB of JSON per request, 24 MiB per image, 8,192 pixels per edge, 16,777,216 pixels per image and 512 MiB of PNGs per run.
+
+Each scene directory appears by atomic rename after both images and metadata are written. The server replaces the VTT and contact sheet individually, then publishes `run.json` last. The next upload or finish request reconciles committed scene directories after an interrupted receipt update. Cancelled or interrupted runs remain `incomplete`.
+
+Desktop and phone captures use the WebGL drawing buffer. VR renders the live left-eye pose and projection to a separate target before headset composition. Both PNGs share the same underlying image. The captioned variant adds the visible card at its projected coordinates. Voice-only saves identical images. The capture excludes playback controls, unrelated DOM and passthrough. PNG encoding uses asynchronous `toBlob`. A fixed spectator camera remains future work.
+
+### Offline comparison
+
+Open `contact-sheet.html` directly from the run directory. Choose **Clean** or **Captioned** and click a thumbnail to open its full-resolution PNG. **Compare with a run folder** reads another directory locally in browsers with folder selection support. The gallery checks pack revision, language, presentation mode, platform, provenance, shard hashes and requested quality. It pairs matching scene IDs across editions only when image dimensions, source, actual quality and camera framing match. Live headset motion can prevent a match. Wipe places the previous image on the left. Difference highlights changed pixels. Notes use local browser storage when available. Export them as JSON before moving a run.
 
 Example output, abbreviated. A successful quick run has 9 captioned and 9 clean PNGs. A successful full run has 16 of each.
 
 ```text
-logs/demo/2026-12-27T14-05-09.382Z_7af24c/
+logs/demo/2026-12-27T14-05-09.382Z_7af24c68a0da4877b2091c91c077bc48/
   run.json
   captions.pl.vtt
   contact-sheet.html
@@ -366,13 +382,13 @@ logs/demo/2026-12-27T14-05-09.382Z_7af24c/
     shot.json
 ```
 
-**Run metadata** includes pack and revision, playlist, presentationMode, source commit, atlas provenance and shard hashes, UTC times, language, device class, browser, renderer, chosen and actual quality, image dimensions, capture source, completion status and per-shot checksums. **Shot metadata** includes stable ID, sequence, intended and actual capture times, resolved structures, visible systems, clipping, pose, scale, camera transform and projection, caption text and rectangle, active detail levels, errors and fallbacks. Record enough information to replay one shot. Exclude account identifiers and room tracking data.
+**Run metadata** includes pack and revision, playlist, presentationMode, source commit when available (AV_SOURCE_COMMIT or Git HEAD at server startup), atlas provenance and shard hashes, UTC times, language, device class, browser, renderer, chosen and actual quality, image dimensions, capture source, completion status and per-shot checksums. **Shot metadata** includes stable ID, sequence, intended and actual capture times, resolved structures, visible systems, clipping, pose, scale, camera transform and projection, caption text and rectangle, active detail levels, errors and fallbacks. Camera matrices are relative to the specimen. These files omit account identifiers and room tracking data.
 
 ### What the reviewer should look for
 
 - Check the contact sheet first. Can someone follow the story without reading the UI? Do the quick cut's four shortcuts preserve direction? Are any scenes blank, duplicated, too dark or framed from the wrong side?
 - Check every image at 100%. Inspect the thin arteries at the wrist, the clavicle guide, ribs, split seam, pin tip, three vessel origins, eye pair, outer gallery figures and feet. Compare against each card's check. Inspect caption contrast, margins and Polish glyphs.
-- Overlay the clean opening and closing frames. Compare the nine shared shots across editions with the same camera and rendering profile. For VR use the fixed reference camera for pixel comparisons and the eye view for readability and occlusion checks. Report each defect with run ID, scene ID, file, location, expected view and proposed fix.
+- Overlay the clean opening and closing frames. Compare the nine shared shots across editions with the same camera and rendering profile. For VR inspect the eye view for readability and occlusion. Expect the framing to change with head movement. Report each defect with run ID, scene ID, file, location, expected view and proposed fix.
 - A still cannot demonstrate smoothness. Review the moves separately on desktop and physically on the headset. Check tracking, depth comfort, legibility, frame intervals and the capture hitch. Include cancellation during loading, a brush stroke, a split and an upload. Verify restoration and two simultaneous runs with distinct directories.
 
 ## 6. Future video master

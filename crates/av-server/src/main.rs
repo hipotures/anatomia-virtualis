@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use av_core::schema::AtlasManifest;
-use av_server::{AppState, build_router};
+use av_server::{AppState, build_router, demo};
 use clap::Parser;
 use std::fs;
 use std::net::SocketAddr;
@@ -27,6 +27,10 @@ struct Settings {
     /// Directory containing baked `manifest.json` and compressed `.glb` shards.
     #[arg(long, env = "AV_BAKED_DIR", default_value = "./assets/baked")]
     baked_dir: PathBuf,
+
+    /// Private Watch output directory. Set to "off" to disable capture storage.
+    #[arg(long, env = "AV_DEMO_DIR", default_value = "logs/demo")]
+    demo_dir: PathBuf,
 }
 
 async fn shutdown_signal() {
@@ -69,7 +73,11 @@ async fn main() -> Result<()> {
         None
     };
 
-    let state = AppState::from_manifest(settings.web_dir, settings.baked_dir, manifest)?;
+    let mut state = AppState::from_manifest(settings.web_dir, settings.baked_dir, manifest)?;
+    if settings.demo_dir != std::path::Path::new("off") {
+        info!(path = %settings.demo_dir.display(), "Watch capture directory");
+        state.demo = Some(demo::Store::new(settings.demo_dir).into());
+    }
     if let Some(catalog) = &state.catalog {
         let m = catalog.manifest();
         info!(

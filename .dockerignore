@@ -5,6 +5,7 @@
 .gitignore
 target
 data
+logs
 assets/raw
 docs
 fixtures

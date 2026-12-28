@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WatchPlayer } from "../web/static/watch-player.js";
+import { DemoRun } from "../web/static/demo-runs.js";
 import { BrowserSpeechProvider, PrebakedAudioProvider, TimedStubNarrationProvider } from "../web/static/narration.js";
 import { validatePack, visibleCaption, webVtt } from "../web/static/scenario.js";
 
@@ -231,3 +232,49 @@ const pending = provider.speak(cue, { signal: controller.signal });
 controller.abort();
 assert.equal((await pending).status, "cancelled");
 console.log("PASS Watch pack, 90/240 s, language, modes, settle, hold, watchdog, cancellation, stale events, VTT");
+
+{
+  const original = globalThis.fetch;
+  const shot = { id: "hall", startMs: 1200, endMs: 6000, subtitle: "First cue" };
+  const run = { status: "cancelled", presentationMode: "voice-only", shots: [shot] };
+  const image = new Blob(["png"], { type: "image/png" });
+  const frames = new Map([["hall", { clean: image, captioned: image }]]);
+  const attempts = [], outcomes = [];
+  globalThis.fetch = async (path, { headers, body }) => {
+    if (path === "/api/v1/demo-runs") {
+      assert.equal(JSON.parse(body).presentationMode, run.presentationMode);
+      return Response.json({ id: "one", token: "secret" });
+    }
+    assert.equal(headers.Authorization, "Bearer secret");
+    if (path.endsWith("/finish")) {
+      outcomes.push(JSON.parse(body));
+      return Response.json({ missing: attempts.length < 2 ? ["hall"] : [] });
+    }
+    assert.equal(path, "/api/v1/demo-runs/one/shots/hall");
+    assert.deepEqual(JSON.parse(await body.get("shot").text()), shot);
+    attempts.push(await body.get("clean").text());
+    return attempts.length === 1 ? new Response("", { status: 413 }) : Response.json({});
+  };
+  try {
+    const storage = new DemoRun(run, { telemetry: {} }, frames);
+    const pending = Promise.resolve().then(() => storage.enqueue(shot));
+    await storage.finish([pending]);
+    assert.ok(storage.retryable);
+    assert.equal(outcomes[0].status, "cancelled");
+    assert.equal(outcomes[0].missingCues.hall.subtitle, shot.subtitle);
+    assert.equal(outcomes[0].errors.hall, "HTTP 413");
+    await storage.retry();
+    assert.deepEqual(attempts, ["png", "png"]);
+    assert.deepEqual(outcomes[1].errors, {});
+    assert.deepEqual(outcomes[1].missingCues, {});
+    assert.ok(!storage.retryable);
+    assert.ok(!JSON.stringify(run).includes("secret"));
+    globalThis.fetch = async () => new Response("", { status: 501 });
+    const disabled = new DemoRun({ shots: [] }, { telemetry: {} }, frames);
+    await disabled.finish([]);
+    assert.ok(disabled.disabled && !disabled.retryable);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+console.log("PASS Watch upload, interrupted run, missing cues, manual retry and disabled storage");

@@ -544,4 +544,6 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
 #watch-pause:not(.is-paused) .play-icon { display: none; }
 #watch-menu button, #watch-mode { min-height: 44px; }
 #watch-loading { position: relative; color: #f8fafc; }
+#watch-receipt { overflow-wrap: anywhere; }
+#watch-receipt:empty, #watch-retry[hidden] { display: none; }
 #watch-menu a { color: #56c7ff; }

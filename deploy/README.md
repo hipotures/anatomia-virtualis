@@ -9,6 +9,7 @@
 - **Runtime user:** fixed nonroot user `app` (`10001:10001`).
 - **Listening port:** `8080/tcp` plain HTTP (`AV_BIND=0.0.0.0:8080`). No bundled TLS certificates or application login; Pangolin terminates public HTTPS and SSO externally, while LAN clients connect directly.
 - **State & persistence:** strictly **stateless** (`persistence: {}`). All baked shards (`--publishable`, `CC BY-SA 4.0` with `ATTRIBUTIONS.md`) and static frontend files are read-only under `/opt/anatomia-virtualis/`. Nothing is written to disk at runtime; logs go to stdout/stderr.
+- **Optional Watch storage** is disabled in the image (`AV_DEMO_DIR=off`). To opt in on a trusted deployment, mount a separate persistent directory writable by UID 10001, for example `--mount type=bind,src=/srv/av-demo,dst=/var/lib/av/demo -e AV_DEMO_DIR=/var/lib/av/demo`. Keep it outside served assets. Limit access to the application, apply disk quotas and plan retention. Each run can store up to 512 MiB of PNGs. See [capture and review](../docs/demo-scenarios.md#5-server-capture-and-review).
 - **Health & telemetry endpoints:**
   - `GET /health/live` (`application/health+json`): liveness + loopback HTTP heartbeat (`heartbeat:age`, `heartbeat:count`), `503` if age exceeds `3 × HOMESTACK_HEARTBEAT_SECONDS`.
   - `GET /health/ready` (`application/health+json`): readiness (`heartbeat` + `catalog:loaded`), used by HomeStack and Pangolin health checks.

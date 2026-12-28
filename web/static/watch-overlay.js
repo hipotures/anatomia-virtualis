@@ -149,6 +149,13 @@ export class WatchOverlay {
     const height = this.vr ? eye.viewport.w : renderer.domElement.height;
     shot.source = this.vr ? "left-eye" : "canvas";
     shot.size = [width, height];
+    // Record the specimen relative to the camera. Exclude room-space tracking data.
+    const camera = eye || s.sceneEl.camera;
+    const rounded = matrix => matrix.elements.map(value => Number(value.toFixed(5)));
+    shot.framing = {
+      modelView: rounded(camera.matrixWorldInverse.clone().multiply(s.pivotGroup.matrixWorld)),
+      projection: rounded(camera.projectionMatrix),
+    };
     let card = this.canvas;
     if (this.text) {
       let x, y, w, h;

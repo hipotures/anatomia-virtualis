@@ -6,6 +6,8 @@ import { WatchScene } from "./watch-scene.js";
 export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lockQuality, refresh }) {
   const mode = document.getElementById("watch-mode");
   const result = document.getElementById("watch-result");
+  const receipt = document.getElementById("watch-receipt");
+  const retry = document.getElementById("watch-retry");
   const loading = document.getElementById("watch-loading");
   const pause = document.getElementById("watch-pause");
   const stopButton = document.getElementById("watch-stop");
@@ -55,6 +57,29 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
   const hidden = () => {
     if (session?.visibilityState === "hidden") exit();
   };
+  async function save(storage, resume = false) {
+    if (!storage) return;
+    retry.hidden = true;
+    receipt.textContent = ui.t("watchSaving");
+    panelRig.markDirty("info");
+    if (resume) await storage.retry();
+    else await storage.finish(player.host.pending);
+    // A previous run can finish uploading while the next run is already playing.
+    if (player.host.storage !== storage) return;
+    const { run, saved, error } = storage;
+    const order = player.pack.editions[run.edition].map(scene => scene.id);
+    const missing = storage.receipt?.missing || order.filter(id => !saved.has(id));
+    const lines = [ui.t("watchSaved") + " " + saved.size + "/" + order.length];
+    if (run.id) lines.push(run.id);
+    if (error) lines.push(ui.t("watchLocal") + " (" + error + ")");
+    if (missing.length) lines.push(ui.t("watchMissing") + " " + missing.join(", "));
+    receipt.textContent = storage.disabled ? ui.t("watchLocal") : lines.join(" · ");
+    retry.hidden = !storage.retryable;
+    panelRig.markDirty("info");
+  }
+  retry.onclick = () => {
+    if (!retry.hidden && !player.running) save(player.host.storage, true);
+  };
   function onFinish(run) {
     session?.removeEventListener("end", exit);
     session?.removeEventListener("visibilitychange", hidden);
@@ -69,6 +94,7 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
       vtt.download = "captions." + run.lang + ".vtt";
       vtt.hidden = false;
     }
+    save(player.host.storage);
     refresh();
   }
   function updatePause(paused) {
@@ -91,6 +117,9 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
       cancelPreview();
       if (!vtt.hidden) URL.revokeObjectURL(vtt.href);
       vtt.hidden = true;
+      receipt.textContent = "";
+      retry.hidden = true;
+      message("");
       updatePause(false);
       stopButton.title = ui.t("watchStop");
       stopButton.setAttribute("aria-label", stopButton.title);
@@ -163,6 +192,8 @@ export function installWatch({ scene, controls, ui, panelRig, manifest, busy, lo
       title: ui.t("watchMode"), pause: ui.t("watchPause"), mode: mode.value,
       options: Array.from(mode.options, option => ({ value: option.value, label: option.text })),
       start, preview, previewLabel: ui.t("watchPreview"), message: result.textContent,
+      receipt: receipt.textContent, retryLabel: retry.hidden ? "" : retry.textContent,
+      retry: () => retry.click(),
       select(value) { mode.value = value; panelRig.markDirty("info"); },
     }),
   };
