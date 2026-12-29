@@ -150,6 +150,8 @@ selected source synonyms before TA2 lookup. The separate display glossary
 in `crates/av-bake/data/hra_pl.tsv` supplies Polish labels when only English
 or Latin is available. It preserves the reference numbering, including L6.
 These translations are editorial and do not assign terminology codes.
+This includes labels such as the pancreatic head, renal papillae and
+duodenal segments for which the TA2 fallback had displayed Latin.
 Four ambiguous `perichondular` labels retain their source spelling. Check
 `laterality_mismatches` before teaching side-specific anatomy. Source names
 and positions are retained even where they disagree. The importer reads

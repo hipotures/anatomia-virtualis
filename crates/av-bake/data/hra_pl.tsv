@@ -19,7 +19,11 @@ apical segmental bronchus	Oskrzele segmentowe szczytowe
 aqueous humor of eyeball	Ciecz wodnista gałki ocznej
 articular cartilage of distal epiphysis of femur	Chrząstka stawowa nasady dalszej kości udowej
 articular disk of knee joint	Łąkotka stawu kolanowego
+ascending part of duodenum	Część wstępująca dwunastnicy
+bare area of liver	Pole nagie wątroby
+body of pancreas	Trzon trzustki
 branch of portal vein	Gałąź żyły wrotnej
+bulbar conjunctiva	Spojówka gałki ocznej
 c1 segment of cervical spinal cord	Segment rdzenia kręgowego C1
 c2 segment of cervical spinal cord	Segment rdzenia kręgowego C2
 c3 segment of cervical spinal cord	Segment rdzenia kręgowego C3
@@ -30,6 +34,7 @@ c7 segment of cervical spinal cord	Segment rdzenia kręgowego C7
 c8 segment of cervical spinal cord	Segment rdzenia kręgowego C8
 capsule of the liver	Torebka wątroby
 cardiac atrium	Przedsionek serca
+carina of trachea	Ostroga tchawicy
 cartilage of lobar bronchus	Chrząstka oskrzela płatowego
 cartilage of main bronchus	Chrząstka oskrzela głównego
 cartilage of segmental bronchus	Chrząstka oskrzela segmentowego
@@ -37,6 +42,7 @@ caudate lobe of liver	Płat ogoniasty wątroby
 cervicovaginal junction	Połączenie szyjkowo-pochwowe
 circumflex branch of coronary artery	Gałąź okalająca tętnicy wieńcowej
 colic artery	Tętnica okrężnicza
+colic impression of liver	Wycisk okrężniczy wątroby
 colic surface of spleen	Powierzchnia okrężnicza śledziony
 colic vein	Żyła okrężnicza
 common bile duct	Przewód żółciowy wspólny
@@ -46,14 +52,19 @@ cornua	Rogi
 coronary artery	Tętnica wieńcowa
 coronary ligament of liver	Więzadło wieńcowe wątroby
 cystic vein	Żyła pęcherzykowa
+descending part of duodenum	Część zstępująca dwunastnicy
 diagonal branch of anterior descending branch of coronary artery	Gałąź diagonalna gałęzi zstępującej przedniej tętnicy wieńcowej
+diaphragmatic surface of liver	Powierzchnia przeponowa wątroby
+diaphragmatic surface of spleen	Powierzchnia przeponowa śledziony
 distal part of ileum	Końcowa część jelita krętego
 distal-most point of medial condyle of femur	Najbardziej dystalny punkt kłykcia przyśrodkowego kości udowej
 dorsal pancreatic duct	Przewód grzbietowy trzustki
 duodenal ampulla	Bańka dwunastnicy
+duodenal impression of liver	Wycisk dwunastniczy wątroby
 dura mater	Opona twarda
 eighth thoracic spinal cord segment	Segment rdzenia kręgowego Th8
 eleventh thoracic spinal cord segment	Segment rdzenia kręgowego Th11
+epiglottic cartilage	Chrząstka nagłośniowa
 epiploic appendage of transverse colon	Przyczepka sieciowa okrężnicy poprzecznej
 esophageal impression of liver	Wycisk przełykowy wątroby
 external cervical os	Ujście zewnętrzne szyjki macicy
@@ -68,16 +79,23 @@ fourth sacral spinal cord segment	Segment rdzenia kręgowego S4
 fourth thoracic spinal cord segment	Segment rdzenia kręgowego Th4
 fundus of urinary bladder	Dno pęcherza moczowego
 fused sacrum	Kość krzyżowa zrośnięta
+gastric impression of liver	Wycisk żołądkowy wątroby
 gastric surface of spleen	Powierzchnia żołądkowa śledziony
 great vein of heart	Żyła wielka serca
+head of pancreas	Głowa trzustki
 heart ventricle	Komora serca
 hepatic artery	Tętnica wątrobowa
 hepatic artery proper	Tętnica wątrobowa właściwa
 hepatic duct	Przewód wątrobowy
 hepatic flexure of colon	Zgięcie wątrobowe okrężnicy
 hepatic vein	Żyła wątrobowa
+hilum of kidney	Wnęka nerki
+hilum of lung	Wnęka płuca
+hilum of spleen	Wnęka śledziony
+horizontal part of duodenum	Część pozioma dwunastnicy
 humor of vitreous body	Ciecz szklista
 ileocecal valve	Zastawka krętniczo-kątnicza
+ileocolic artery	Tętnica krętniczo-okrężnicza
 ileocolic vein	Żyła krętniczo-okrężnicza
 inferior lingular bronchopulmonary segment	Segment języczkowy dolny
 inferior lingular bronchus	Oskrzele języczkowe dolne
@@ -117,6 +135,7 @@ kidney capsule	Torebka nerki
 lateral basal bronchopulmonary segment	Segment podstawny boczny
 lateral basal segmental bronchus	Oskrzele podstawne boczne
 lateral bronchopulmonary segment	Segment boczny płuca
+lateral condyle of femur	Kłykieć boczny kości udowej
 lateral epicondylar enthesis l	Przyczep na nadkłykciu bocznym
 lateral epicondylar enthesis r	Przyczep na nadkłykciu bocznym
 lateral segmental bronchus	Oskrzele segmentowe boczne
@@ -131,29 +150,35 @@ lumbar vertebra 3	Kręg L3
 lumbar vertebra 4	Kręg L4
 lumbar vertebra 5	Kręg L5
 lumbar vertebra 6	Kręg L6
-hilum of lung	Wnęka płuca
+main bronchus	Oskrzele główne
 major calyx	Kielich nerkowy większy
 mammalian cervical vertebra 3	Kręg C3
 mammalian cervical vertebra 4	Kręg C4
 mammalian cervical vertebra 5	Kręg C5
 mammalian cervical vertebra 6	Kręg C6
 mammalian cervical vertebra 7	Kręg C7
+marginal artery	Tętnica brzeżna okrężnicy
 marginal branch of coronary artery	Gałąź brzeżna tętnicy wieńcowej
 marginal colic artery	Tętnica brzeżna okrężnicy
 marginal vein	Żyła brzeżna
 medial basal bronchopulmonary segment	Segment podstawny przyśrodkowy
 medial basal segmental bronchus	Oskrzele podstawne przyśrodkowe
 medial bronchopulmonary segment	Segment przyśrodkowy płuca
+medial condyle of femur	Kłykieć przyśrodkowy kości udowej
 medial epicondylar enthesis l	Przyczep na nadkłykciu przyśrodkowym
 medial epicondylar enthesis r	Przyczep na nadkłykciu przyśrodkowym
 medial segmental bronchus	Oskrzele segmentowe przyśrodkowe
 mesosalpinx	Krezka jajowodu
 mesovarium	Krezka jajnika
+middle colic artery	Tętnica okrężnicza środkowa
+middle colic vein	Żyła okrężnicza środkowa
 middle hepatic artery branch of hepatic artery	Gałąź środkowa tętnicy wątrobowej
 middle hepatic vein	Żyła wątrobowa środkowa
+middle lobar bronchus	Oskrzele płatowe środkowe
 middle rectal vein	Żyła odbytnicza środkowa
 minor calyx	Kielich nerkowy mniejszy
 mitral valve	Zastawka dwudzielna
+neck of pancreas	Szyjka trzustki
 ninth thoracic spinal cord segment	Segment rdzenia kręgowego Th9
 nucleus pulposus of intervertebral disk of axis	Jądro miażdżyste krążka międzykręgowego C2
 nucleus pulposus of intervertebral disk of eighth thoracic vertebra	Jądro miażdżyste krążka międzykręgowego Th8
@@ -187,6 +212,7 @@ ora serrata	Rąbek zębaty
 outer cortex of kidney	Zewnętrzna część kory nerki
 palpebral conjunctiva of lower eyelid	Spojówka powieki dolnej
 palpebral conjunctiva of upper eyelid	Spojówka powieki górnej
+patellar surface of femur	Powierzchnia rzepkowa kości udowej
 porta hepatis	Wrota wątroby
 posterior basal bronchopulmonary segment	Segment podstawny tylny
 posterior basal segmental bronchus	Oskrzele podstawne tylne
@@ -208,12 +234,17 @@ pubis spongy bone	Istota gąbczasta kości łonowej
 pulmonary artery	Tętnica płucna
 quadrate lobe of liver	Płat czworoboczny wątroby
 renal column	Słup nerkowy
+renal impression of liver	Wycisk nerkowy wątroby
+renal papilla	Brodawka nerkowa
+renal pyramid	Piramida nerkowa
 renal surface of spleen	Powierzchnia nerkowa śledziony
 renal vein	Żyła nerkowa
+round ligament of liver	Więzadło obłe wątroby
 scleral venous sinus	Zatoka żylna twardówki
 second lumbar spinal cord segment	Segment rdzenia kręgowego L2
 second sacral spinal cord segment	Segment rdzenia kręgowego S2
 second thoracic spinal cord segment	Segment rdzenia kręgowego Th2
+septal papillary muscle of right ventricle	Mięsień brodawkowaty przegrodowy komory prawej
 seventh thoracic spinal cord segment	Segment rdzenia kręgowego Th7
 sigmoid artery	Tętnica esicza
 sigmoid vein	Żyła esicza
@@ -224,11 +255,15 @@ superior bronchopulmonary segment	Segment górny płuca
 superior lingular bronchopulmonary segment	Segment języczkowy górny
 superior lingular bronchus	Oskrzele języczkowe górne
 superior lobar bronchus	Oskrzele płatowe górne
+superior part of duodenum	Część górna dwunastnicy
 superior rectal artery	Tętnica odbytnicza górna
 superior segmental bronchus	Oskrzele segmentowe górne
 superomedial segment	Segment górno-przyśrodkowy
 superomedial segment1	Segment górno-przyśrodkowy 1
+suprarenal impression of liver	Wycisk nadnerczowy wątroby
 suspensory ligament of lens	Więzadło wieszadłowe soczewki
+tail of pancreas	Ogon trzustki
+tendon of quadriceps femoris muscle	Ścięgno mięśnia czworogłowego uda
 tenth thoracic spinal cord segment	Segment rdzenia kręgowego Th10
 third lumbar spinal cord segment	Segment rdzenia kręgowego L3
 third sacral spinal cord segment	Segment rdzenia kręgowego S3
@@ -252,9 +287,10 @@ triangular ligament of liver	Więzadło trójkątne wątroby
 tricuspid valve	Zastawka trójdzielna
 trigone of urinary bladder	Trójkąt pęcherza moczowego
 twelfth thoracic spinal cord segment	Segment rdzenia kręgowego Th12
+uncinate process of pancreas	Wyrostek haczykowaty trzustki
 ureteral orifice	Ujście moczowodu
 urinary bladder neck smooth muscle	Mięsień gładki szyi pęcherza moczowego
-vesico-uterine pouch	Zagłębienie pęcherzowo-maciczne
 ventral pancreatic duct	Przewód brzuszny trzustki
 vertebral bone 1	Kręg C1
 vertebral bone 2	Kręg C2
+vesico-uterine pouch	Zagłębienie pęcherzowo-maciczne

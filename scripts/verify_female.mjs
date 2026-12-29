@@ -61,4 +61,6 @@ const fallback = m.structures.filter(s => s.name_en.toLowerCase() === s.name_pl.
 assert.ok(fallback.every(s=>s.za_name.includes("_perichondular_surface_")));
 assert.equal(m.structures.find(s=>s.za_name==="VH_F_omentum").name_pl, "Sieć");
 assert.equal(m.structures.find(s=>s.za_name==="VH_F_omentum").ta2_code, null);
+assert.equal(m.structures.find(s=>s.za_name==="VH_F_head_of_pancreas").name_pl, "Głowa trzustki");
+assert.equal(m.structures.find(s=>s.za_name==="VH_F_renal_papilla_L_a").name_pl, "Brodawka nerkowa");
 console.log("Verified HRA provenance, coverage, LOD budget and anatomy links");
