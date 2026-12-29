@@ -38,3 +38,15 @@ if (m.provenance.dataset_revision.includes("+za.")) {
     assert.equal(byName.get(name)?.attribution_id,"z-anatomy-bodyparts3d",name);
   }
 }
+if (m.provenance.dataset_revision.endsWith("+za.2")) {
+  for (const [name,system] of [["Radial artery.l","vascular"],["Median nerve.l","nervous"],
+    ["Acromial part of deltoid muscle.l","muscular"]]) {
+    assert.equal(byName.get(name)?.system_id,system,name);
+  }
+  const shoulder = m.study[byName.get("Acromial part of deltoid muscle.l").id];
+  assert.ok(shoulder.attachments.length && shoulder.nerves.length);
+  assert.ok(shoulder.attachments.every(a=>m.structures[a.bone].system_id==="skeletal"));
+  assert.ok(!m.structures.some(s=>/penis|testicular|scrotal|prostate|genital branch/i.test(s.za_name)));
+  const nativeCodes = new Set(m.structures.filter(s=>/^VH/.test(s.za_name)).map(s=>s.ta2_code).filter(Boolean));
+  assert.ok(!m.structures.some(s=>!/^VH/.test(s.za_name)&&nativeCodes.has(s.ta2_code)));
+}

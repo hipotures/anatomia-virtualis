@@ -1,14 +1,20 @@
 //! Static rest-pose registration for the published Z-Anatomy template.
 //! Station coordinates are in millimetres. The field is shared by all
 //! tissues so coincident source points remain coincident after deformation.
-use crate::{fit, hra, read_geometry};
+use crate::{
+    BakeOptions, LicenseProfile, Ta2Row, attachments, fit, hra, read_geometry, source_catalog,
+};
 use anyhow::{Context, Result, ensure};
 use av_core::{
     license::classify_z_anatomy_license,
     schema::{RawObjectMeta, RawSceneMeta, sha256_hex},
 };
 use glam::Vec3;
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 fn mix<const N: usize>(y: f32, rows: &[[f32; N]]) -> [f32; N] {
     let i = rows.partition_point(|r| r[0] < y).clamp(1, rows.len() - 1);
@@ -127,6 +133,31 @@ fn map(point: Vec3) -> Vec3 {
 
 fn missing(obj: &RawObjectMeta) -> bool {
     let name = obj.za_name.trim_end_matches(".l").trim_end_matches(".r");
+    let has = |col: &str| obj.za_collections.iter().any(|c| c == col);
+    let peripheral = obj
+        .za_collections
+        .iter()
+        .any(|c| c.ends_with(" limb") || c.ends_with(" foot") || c.ends_with(" hand"));
+    let lower = name.to_ascii_lowercase();
+    if [
+        "penis",
+        "penile",
+        "testicular",
+        "spermatic",
+        "prostatic",
+        "scrot",
+        "deferens",
+        "pudendal",
+        "genital branch",
+        "pubo-analis",
+        "anal sphincter",
+        "cremaster",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+    {
+        return false;
+    }
     match obj.root_system_collection.as_deref() {
         Some("1: Skeletal system") => {
             !name.starts_with("Vertebra ")
@@ -149,6 +180,49 @@ fn missing(obj: &RawObjectMeta) -> bool {
                         | "Cricoid cartilage"
                         | "Corniculate cartilage"
                 )
+        }
+        // Use the reference pelvis, knee and ocular structures. Limit
+        // additional gliding and connective surfaces to the fitted bones.
+        Some("3: Joints") => {
+            has("Left upper limb")
+                || has("Right upper limb")
+                || has("Left foot")
+                || has("Right foot")
+                || has("Sternoclavicular joint")
+                || has("Head")
+                || lower.contains("costal")
+        }
+        Some("4: Muscular system") => {
+            !has("Pelvis")
+                && (!has("Muscles of lower limb") || obj.bbox_max[1] < 0.46)
+                && !matches!(
+                    name,
+                    "Superior rectus muscle"
+                        | "Inferior rectus muscle"
+                        | "Medial rectus muscle"
+                        | "Lateral rectus muscle"
+                        | "Inferior oblique muscle"
+                        | "Superior oblique muscle"
+                        | "Trochlea of superior oblique muscle"
+                )
+        }
+        Some("5: Cardiovascular system") => {
+            (peripheral
+                || has("Head")
+                || has("Neck")
+                || lower.contains("axillary")
+                || lower.contains("subclavian")
+                || lower.contains("intercostal"))
+                && !lower.contains("retinal")
+                && !lower.contains("ciliary")
+        }
+        Some("6: Lymphoid organs") => {
+            lower.contains("node") && (peripheral || has("Head") || has("Neck"))
+        }
+        Some("7: Nervous system & Sense organs") => {
+            (has("Brain") || has("Peripheral nervous system") || has("Nerves"))
+                && !lower.contains("optic nerve")
+                && !lower.contains("optic chiasm")
         }
         _ => false,
     }
@@ -183,10 +257,47 @@ fn verify_pose(meta: &RawSceneMeta) -> Result<()> {
     Ok(())
 }
 
-pub fn add(scene: &mut hra::Scene, dir: &Path) -> Result<String> {
+pub fn add(
+    scene: &mut hra::Scene,
+    dir: &Path,
+    rows: &[Ta2Row],
+    options: &BakeOptions,
+) -> Result<String> {
     let metadata = fs::read(dir.join("raw_scene_meta.json"))?;
     let raw: RawSceneMeta = serde_json::from_slice(&metadata)?;
     verify_pose(&raw)?;
+    // Resolve the original source names before moving anything. A matching
+    // reference concept wins, including Denver parts with nonstandard IDs.
+    let catalog = |meta, hra| {
+        source_catalog(
+            meta,
+            rows,
+            &HashMap::new(),
+            LicenseProfile::Publishable,
+            options,
+            hra,
+        )
+        .0
+    };
+    let native: HashSet<_> = catalog(&scene.0, true)
+        .structures
+        .into_iter()
+        .filter_map(|s| s.ta2_code)
+        .collect();
+    let donor = catalog(&raw, false);
+    let eligible: HashSet<_> = donor
+        .structures
+        .iter()
+        .filter(|s| s.region_id != av_core::schema::RegionId::Pelvis)
+        .filter(|s| s.ta2_code.as_ref().is_none_or(|c| !native.contains(c)))
+        .map(|s| s.za_name.as_str())
+        .collect();
+    let selected: HashSet<_> = raw
+        .objects
+        .iter()
+        .filter(|o| eligible.contains(o.za_name.as_str()) && missing(o))
+        .map(|o| o.za_name.clone())
+        .collect();
     let glb = fs::read(dir.join("raw_geometry.glb"))?;
     let mut meshes = HashMap::new();
     for ext in read_geometry(&glb, true)? {
@@ -196,6 +307,17 @@ pub fn add(scene: &mut hra::Scene, dir: &Path) -> Result<String> {
         );
     }
     scene.0.blender_version = raw.blender_version;
+    scene.0.texts = raw.texts;
+    for mut leader in raw
+        .leaders
+        .into_iter()
+        .filter(|l| selected.contains(&l.owner))
+    {
+        for p in leader.points.iter_mut().chain([&mut leader.origin]) {
+            *p = map(Vec3::from(*p)).into();
+        }
+        scene.0.leaders.push(leader);
+    }
     for mut obj in raw.objects {
         let name = &obj.za_name;
         ensure!(
@@ -209,7 +331,12 @@ pub fn add(scene: &mut hra::Scene, dir: &Path) -> Result<String> {
             scene.0.objects.push(obj);
             continue;
         }
-        if !missing(&obj) || obj.polygon_count <= 1 {
+        let patch = obj.root_system_collection.as_deref() == Some(attachments::PATCHES)
+            && obj
+                .parent_za_name
+                .as_ref()
+                .is_some_and(|parent| selected.contains(parent));
+        if !(selected.contains(name) || patch) || obj.polygon_count <= 1 {
             scene.2.push(name.clone());
             continue;
         }

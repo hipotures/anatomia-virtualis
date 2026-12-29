@@ -46,3 +46,12 @@ cartilage are retained from HRA. Donor names keep their source attribution
 and share-alike terms. `omitted` lists unused donor objects and `excluded`
 records license exclusions. The composite has a distinct source identity
 derived from the pinned files, donor digests and registration revision.
+
+Muscles, selected joints and limb, neck and head vessels, nerves, brain
+structures and peripheral lymph nodes use the same deformation field as
+the donor skeleton. The baker excludes duplicate TA2 concepts, ocular
+muscles, donor pelvic groups and sex-specific anatomy. Major organs use
+HRA. The vascular and neural trees are partial and may have gaps near
+the transitions. The donor's retained muscle attachment patches follow
+their parent bones. Only the original source relationships are shown.
+No nerve or attachment relationships are inferred for Denver muscles.

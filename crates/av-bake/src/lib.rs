@@ -765,7 +765,7 @@ fn write_geometry(
                 fit_digest = Some(fit::extend(&mut scene, path)?);
             }
             if let Some(path) = donor {
-                donor_digest = Some(registration::add(&mut scene, path)?);
+                donor_digest = Some(registration::add(&mut scene, path, ta2_rows, options)?);
                 translated = av_core::terminology::parse_translations_csv(
                     fs::read(path.join("translations.csv"))?.as_slice(),
                 )?;
@@ -806,9 +806,9 @@ fn write_geometry(
         manifest.provenance.source_sha256 =
             sha256_hex(format!("{}:{hash}:fit.1", report.extraction_sha256).as_bytes());
         if let Some(donor) = donor_digest {
-            manifest.provenance.dataset_revision.push_str("+za.1");
+            manifest.provenance.dataset_revision.push_str("+za.2");
             manifest.provenance.source_sha256 = sha256_hex(
-                format!("{}:{donor}:za.1", manifest.provenance.source_sha256).as_bytes(),
+                format!("{}:{donor}:za.2", manifest.provenance.source_sha256).as_bytes(),
             );
             for record in &mut manifest.attributions {
                 if matches!(
