@@ -1623,7 +1623,10 @@ async function boot() {
         vrControls?.showToast(count > 1 ? `Brush peeled ${count} parts (Undo)` : "Peeled part (Undo)");
       },
       onApplySplitCut: (normal, point) => {
-        scene.setSplitCut(normal, point, { gapMeters: 0.44, durationMs: 420 });
+        if (!scene.setSplitCut(normal, point, { gapMeters: 0.44, durationMs: 420 })) {
+          vrControls.showToast("Return detached organs before splitting");
+          return;
+        }
         syncVrSelectionLabel();
         panelRig.markDirty("ctrl");
       },

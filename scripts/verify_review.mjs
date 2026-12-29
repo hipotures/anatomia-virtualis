@@ -66,6 +66,22 @@ try {
     s.resetVisibility();
     s.selectStructure(null);
     console.log("PASS conservative culling, visibility invalidation and frozen flip");
+
+    const visceral = s.systems.get(liver.system_id);
+    const split = () => s.setSplitCut([1, 0, 0], world(0, 0.85, 0).toArray());
+    check(split(), "Split failed");
+    s.splitState.currentGap = 0.44;
+    s._syncSplitHalves();
+    s.setHovered(id, { x: 300, y: 200 });
+    check(visceral.fastMesh.visible && visceral.splitMeshB.visible && !visceral.batchedMesh.visible &&
+      visceral.fastMesh.position.x > 0 && visceral.splitMeshB.position.x < 0, "Split hover fallback");
+    s.setHovered(null, null);
+    s.pullOutOrgan(id);
+    check(!s.splitState && !split(), "Detached split was allowed");
+    s.returnAllOrgans({ animate: false });
+    check(split(), "Split failed after return");
+    s.clearSplitCut({ animate: false });
+    console.log("PASS split hover, detach and return");
   });
 } finally {
   await browser.close();

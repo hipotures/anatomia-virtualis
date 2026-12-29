@@ -1865,6 +1865,7 @@ export class AnatomyScene {
   }
 
   setDetachedOrganMatrix(structureId, matrix, { space = "world" } = {}) {
+    this.clearSplitCut({ animate: false });
     this._returnAnims.delete(structureId);
     this.detachedTransforms.set(structureId, {
       matrix: matrix.clone(),
@@ -1885,6 +1886,7 @@ export class AnatomyScene {
   pullOutOrgan(structureId, { recordHistory = true } = {}) {
     const s = this.structuresById.get(structureId);
     if (!s) return false;
+    this.clearSplitCut({ animate: false });
     const prevEntry = this.detachedTransforms.get(structureId) || null;
     const prevWorld = this.getStructureWorldMatrix(structureId, new this.THREE.Matrix4());
     const nextWorld = prevWorld.clone();
@@ -2931,6 +2933,7 @@ float avNoise3(vec3 x) {
     const ids = collectDrilldownSet(structureId, this.structuresById);
     if (ids.size === 0) return { targetCount: 0, systemIds: [] };
 
+    this.clearSplitCut({ animate: false });
     const targets = [];
     const sysSet = new Set();
     for (const id of ids) {
@@ -3255,6 +3258,8 @@ float avNoise3(vec3 x) {
   }
 
   applyDissectionState(onlySystemId = null, { fastOnly = false, spreadFocus = null } = {}) {
+    // Undo and reference frames may restore detached parts without an interactive grab.
+    if (this.splitState && this.detachedTransforms.size) this._finalizeClearSplit();
     const roomSpread = this._roomSpreadActive();
     if (this._roomSpread !== roomSpread || this._spreadEnvironment !== this.state.environment) {
       const changed = Boolean(this._roomSpread) !== roomSpread;
@@ -3610,6 +3615,7 @@ float avNoise3(vec3 x) {
   }
 
   setSplitCut(worldNormal, worldPoint, { gapMeters = 0.44, durationMs = 420 } = {}) {
+    if (this.detachedTransforms.size) return false;
     const THREE = this.THREE;
     if (this.state.mode !== "assembled" || this.state.explodeFactor > 0.01) {
       this.setDissection("assembled", 0);
@@ -3661,6 +3667,7 @@ float avNoise3(vec3 x) {
     this._syncSplitHalves();
     this.applyVisibilityAndHighlights();
     this._syncContactShadow();
+    return true;
   }
 
   clearSplitCut({ animate = true, durationMs = 320 } = {}) {
@@ -3928,6 +3935,8 @@ float avNoise3(vec3 x) {
       this.state.mode === "radial";
     if (!supportsFast) return false;
     if (this._systemHasDetachedParts(systemId)) return false;
+    // Split uses two shifted meshes. Hover must never show the unsplit batch.
+    if (this.splitState) return true;
     // Desktop hover changes rapidly on pointermove: let the single hovered system use batchedMesh
     // without rebuilding index buffers; VR never sets hoveredId so all 7 systems stay on fastMesh.
     if (
