@@ -14,9 +14,12 @@ assert.ok(m.surface.triangle_count > 0 && m.surface.triangle_count < 150000);
 assert.ok(!m.structures.some(s=>s.za_name === "VH_F_skin"));
 assert.equal(m.structures.length, new Set(m.structures.map(s=>s.za_name)).size);
 assert.deepEqual([20,21,22].map(t => m.structures.filter(s =>
-  s.primary_tissue === t && surfaceTag(s.za_name,t) > 0).length), [16,20,15]);
+  s.primary_tissue === t && surfaceTag(s.za_name,t) > 0).length), [17,20,16]);
 for (const [part,tissue,tag] of [
   ["dura_mater_left",4,0], ["dura_mater_right",4,0], ["optic_chiasm",18,0],
+  ["optic_disc_L",24,0], ["intervertebral_disk_of_axis",8,0], ["meniscus_R",8,0],
+  ["tendon_of_quadriceps_femoris_L",2,0], ["pulmonary_artery_L",13,0],
+  ["pulmonary_vein_R_inf",14,0], ["jejenum",22,96], ["ucinate_process1",20,64],
   ["body_of_pancreas",20,64], ["dorsal_pancreatic_duct",20,0],
   ["duodenal_impression_of_liver",20,0], ["left_main_bronchus",21,0],
   ["right_lateral_bronchopulmonary_segmennt",21,64],

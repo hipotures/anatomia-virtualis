@@ -64,12 +64,24 @@ pub fn side(name: &str) -> Laterality {
 }
 
 fn classify(system: &str, name: &str) -> (&'static str, &'static str) {
-    // Keep source system membership. These are rendering proxies, not TA2 aliases.
+    // These are rendering proxies, not TA2 aliases.
     match name {
         "VH_F_optic_chiasm" => return ("Nervous", "Brain-Inner"),
+        "VH_F_optic_disc_L" | "VH_F_optic_disc_R" => return ("Nervous", "Eye"),
+        "VH_F_tendon_of_quadriceps_femoris_L" | "VH_F_tendon_of_quadriceps_femoris_R" => {
+            return ("Muscular system", "Tendon");
+        }
+        "VH_F_meniscus_L" | "VH_F_meniscus_R" => return ("Joints", "Cartilage"),
+        "VH_F_pulmonary_artery_L" | "VH_F_pulmonary_artery_R" => {
+            return ("Cardiovascular", "Pulmonary artery");
+        }
+        _ if name.starts_with("VH_F_pulmonary_vein_") => {
+            return ("Cardiovascular", "Pulmonary vein");
+        }
         "VH_F_dura_mater_left" | "VH_F_dura_mater_right" => return ("Nervous", "Fascia"),
         "VH_F_epiploic_appendage_of_transverse_colon" => return ("Visceral", "Fat"),
         "VH_F_ileum"
+        | "VH_F_jejenum"
         | "VH_F_ileum_terminal"
         | "VH_F_rectum"
         | "VH_F_caecum"
@@ -89,7 +101,7 @@ fn classify(system: &str, name: &str) -> (&'static str, &'static str) {
         return ("Joints", "Ligament");
     }
     if name.contains("cartilage")
-        || name.contains("disc_")
+        || name.starts_with("VH_F_intervertebral_disk_")
         || name.contains("anulus_fibrosus")
         || name.contains("nucleus_pulposus")
     {

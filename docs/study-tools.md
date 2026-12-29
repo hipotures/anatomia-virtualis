@@ -134,8 +134,11 @@ part and uses the existing tissue, Meshopt, LOD and anchor pipelines.
 The source hierarchy and labels guide illustrative tissue assignments.
 The optic chiasm uses the inner brain palette and the two dura meshes
 use a fibrous membrane material within the nervous system. The colon
-appendage uses fat. In realistic cuts the viewer recognizes 16 solid
-pancreatic, thymic and hepatic parts, 20 lung segments and 15 bowel parts
+appendage uses fat. Optic discs follow the ocular palette. Intervertebral
+disks and menisci use cartilage. The importer distinguishes quadriceps
+tendons from muscle and pulmonary vessels from the systemic palette.
+In realistic cuts the viewer recognizes 17 solid
+pancreatic, thymic and hepatic parts, 20 lung segments and 16 bowel parts
 by their exact HRA name patterns. Independent ducts, bronchi and
 impressions are excluded from solid fills. These are shading effects.
 The paired interlobar mammary fat meshes are on layer 6. Lower the layer

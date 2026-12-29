@@ -6,7 +6,7 @@ export function surfaceTag(name, tissue) {
   if (tissue === 7) return 32;
   if (name.startsWith("VH_F_")) {
     const part = name.slice(5);
-    if (tissue === 20 && (/^(head|neck|body|tail)_of_pancreas$/.test(part) ||
+    if (tissue === 20 && (part === "ucinate_process1" || /^(head|neck|body|tail)_of_pancreas$/.test(part) ||
         /^(thymus_lobe_[LR]|(caudate|quadrate)_lobe)$/.test(part) ||
         /^left_((anterolateral|superomedial|inferomedial)_segment|superomedial_segment1)$/.test(part) ||
         /^right_(anterosuperior|posteroinferior|posterosuperior|anteroinferior)_segment$/.test(part)))
@@ -14,7 +14,7 @@ export function surfaceTag(name, tissue) {
     // Two segment suffixes are misspelled in the pinned United Female file.
     if (tissue === 21 && /_bronchopulmonary_(segment|segmennt|segm)$/.test(part)) return 64;
     if (tissue === 22 && (/^((ascending|descending|transverse|sigmoid)_colon|(splenic|hepatic)_flexure_of_colon)$/.test(part) ||
-        /^(ileum(_terminal)?|rectum|caecum|vermiform_appendix|duodenum_(superior|descending|ascending|horizontal))$/.test(part)))
+        /^(jejenum|ileum(_terminal)?|rectum|caecum|vermiform_appendix|duodenum_(superior|descending|ascending|horizontal))$/.test(part)))
       return 96;
     return eyeTag(name);
   }
