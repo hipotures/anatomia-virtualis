@@ -21,6 +21,29 @@ try {
       },name);
       await page.waitForFunction(name=>document.getElementById("inspector-body").textContent.includes(name),name);
     };
+    const checkEyes = async () => {
+      const eyes = await page.evaluate(() => {
+        const { scene, manifest } = __AV__;
+        const part = name => manifest.structures.find(s => s.za_name === "VH_F_" + name);
+        const tag = name => scene.systems.get("nervous").partGeometries
+          .get(part(name).id).attributes.avAxis.array[3];
+        const { eyeLeft, eyeRight, eyeCover } = scene._tissueUniforms;
+        const visible = eyeCover.value.toArray();
+        const id = part("iris_L").id;
+        scene.state.hiddenIds.add(id);
+        scene.applyVisibilityAndHighlights("nervous");
+        const hidden = eyeCover.value.toArray();
+        scene.state.hiddenIds.delete(id);
+        scene.applyVisibilityAndHighlights("nervous");
+        return { visible, hidden, left:eyeLeft.value, right:eyeRight.value,
+          tags:["iris_L","sclera_R","cornea_L","bulbar_conjunctiva_R",
+            "palpebral_conjunctiva_of_left_upper_eyelid","lens_L"].map(tag) };
+      });
+      assert.ok(eyes.left.x > 0 && eyes.right.x < 0 && eyes.left.z > 0 && eyes.right.z > 0);
+      assert.deepEqual(eyes.tags, [-127,-64,-96,-96,-96,0]);
+      assert.deepEqual(eyes.visible, [1,1]);
+      assert.deepEqual(eyes.hidden, [0,1]);
+    };
     const checkCutaneous = async () => {
       const readVisibility = () => page.evaluate(() => {
         const { scene, manifest, ui } = __AV__;
@@ -87,6 +110,7 @@ try {
       await Promise.all([page.waitForURL(/atlas=female/), link.evaluate(a=>a.click())]);
       await ready();
       assert.equal(await page.locator("#cutaneous-row").evaluate(el=>el.hidden),true);
+      await checkEyes();
       await pick("VH_F_left_ovary");
       await page.evaluate(()=>__AV__.scene.surface.set(true));
       await page.waitForFunction(()=>__AV__.scene.surface.visible);
@@ -104,6 +128,7 @@ try {
         await ready();
         assert.equal(await page.evaluate(()=>__AV__.manifest.provenance.dataset_name),"Female reconstruction");
         assert.equal(await fitted.getAttribute("aria-current"), "page");
+        await checkEyes();
         await checkCutaneous();
         assert.equal(await page.locator("#fit-notice").evaluate(el=>el.hidden),false);
         const label = page.locator("[data-registration]");

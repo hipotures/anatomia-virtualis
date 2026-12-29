@@ -1421,6 +1421,9 @@ export class AnatomyScene {
   setManifest(manifest) {
     this._tissueUniforms.eyeLeft = { value: eyeBounds(this.THREE, manifest.structures, "l") };
     this._tissueUniforms.eyeRight = { value: eyeBounds(this.THREE, manifest.structures, "r") };
+    this._tissueUniforms.eyeCover = { value: new this.THREE.Vector2() };
+    this._hraIrises = ["L", "R"].map(side =>
+      manifest.structures.find(s => s.za_name === "VH_F_iris_" + side));
     this.structuresById.clear();
     this.systemOrder = manifest.systems.map((s) => s.id);
     for (const sys of manifest.systems) {
@@ -1918,6 +1921,7 @@ export class AnatomyScene {
       space,
     });
     this._applySingleInstanceMatrix(structureId);
+    this._syncEyeCover();
     this.picker.markDirty(this.structuresById.get(structureId)?.system_id || null);
     this.invalidateSection?.();
     this._syncGuideLines();
@@ -3333,6 +3337,7 @@ float avNoise3(vec3 x) {
   }
 
   applyDissectionState(onlySystemId = null, { fastOnly = false, spreadFocus = null } = {}) {
+    this._syncEyeCover();
     // Undo and reference frames may restore detached parts without an interactive grab.
     if (this.splitState && this.detachedTransforms.size) this._finalizeClearSplit();
     const roomSpread = this._roomSpreadActive();
@@ -4176,7 +4181,20 @@ float avNoise3(vec3 x) {
     }
   }
 
+  _syncEyeCover() {
+    if (!this._hraIrises?.[0]) return;
+    const cover = this._tissueUniforms.eyeCover.value;
+    if (this.state.mode !== "assembled" || this.detachedTransforms.size) {
+      cover.set(0, 0);
+      return;
+    }
+    for (const [i, iris] of this._hraIrises.entries()) {
+      cover.setComponent(i, iris && isStructureVisible(iris, this.state) ? 1 : 0);
+    }
+  }
+
   applyVisibilityAndHighlights(onlySystemId = null) {
+    this._syncEyeCover();
     this.studio?.invalidate();
     for (const [systemId, rec] of this.systems.entries()) {
       if (onlySystemId && systemId !== onlySystemId) continue;

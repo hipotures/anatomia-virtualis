@@ -252,6 +252,7 @@ export function createTissueBatchedMaterial(
     useCentroidClipping(THREE, shader);
     shader.uniforms.uAvEyeLeft = sharedUniforms.eyeLeft;
     shader.uniforms.uAvEyeRight = sharedUniforms.eyeRight;
+    shader.uniforms.uAvEyeCover = sharedUniforms.eyeCover;
     shader.uniforms.uAvGrain = sharedUniforms.grain;
     shader.uniforms.uAvDetail = sharedUniforms.detail;
     shader.uniforms.uAvPca = sharedUniforms.pca;
@@ -518,8 +519,12 @@ if (avSelectFlag > 0.) diffuseColor.rgb = vec3(1.);
   }
 
   if (avTissueId == 24. && vAvFlow.w < -.25 && uAvPaletteMode < .5) {
-    shadedRgb = avEye(vAvLocalPos, vAvFlow.w < -.75, uAvDetail > .5 && uAvShaderQuality > .5) * avAo;
-    avTissueRough = vAvFlow.w < -.75 ? .18 : .31;
+    bool cover = vAvFlow.w > -.9 && vAvFlow.w < -.65;
+    if (!cover || (NUM_CLIPPING_PLANES == 0 && (vAvLocalPos.x > 0. ? uAvEyeCover.x : uAvEyeCover.y) > .5)) {
+      bool pigment = vAvFlow.w < -.65;
+      shadedRgb = avEye(vAvLocalPos, pigment, uAvDetail > .5 && uAvShaderQuality > .5) * avAo;
+      avTissueRough = pigment ? .18 : .31;
+    }
   }
 
   if (avSelectFlag > 0.75) {

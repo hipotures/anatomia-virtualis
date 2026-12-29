@@ -129,6 +129,11 @@ when isolated. This approximation avoids a transparent pass. Use the Atlas or
 Systems palette to inspect each original shell independently. The angular
 striations fade at distance and are disabled in XR.
 
+The HRA and fitted catalogs also use the opaque conjunctiva over each
+iris. Pigment on the HRA covers is a display aid limited to the assembled,
+uncut model with a visible corresponding iris and no detached parts.
+The source geometries, pick targets and independent visibility remain intact.
+
 ## Hair, brows and lashes
 
 The original scalp hair, two brows and two eyelash meshes join the exterior
