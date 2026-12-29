@@ -266,6 +266,10 @@ impl AtlasCatalog {
         let needle = fold_search_text(query.q);
         let word_prefix = format!(" {needle}");
         let tokens: Vec<&str> = needle.split_whitespace().collect();
+        let genitive = match query.lang {
+            SearchLang::Pl | SearchLang::All => polish_organ_genitive(&needle),
+            _ => None,
+        };
 
         let mut scored: Vec<(u16, usize)> = Vec::new();
 
@@ -291,6 +295,10 @@ impl AtlasCatalog {
 
             if score > 0 {
                 scored.push((score, doc.idx));
+            } else if let Some(form) = genitive
+                && doc.folded_pl.split_whitespace().any(|word| word == form)
+            {
+                scored.push((300, doc.idx));
             }
         }
 
@@ -324,6 +332,27 @@ impl AtlasCatalog {
             })
             .collect()
     }
+}
+
+// The pinned atlas often names the parts of an organ without a mesh for
+// the whole organ. Limit expansion to known words after diacritic folding.
+fn polish_organ_genitive(needle: &str) -> Option<&'static str> {
+    Some(match needle {
+        "trzustka" => "trzustki",
+        "watroba" => "watroby",
+        "nerka" => "nerki",
+        "pluco" => "pluca",
+        "serce" => "serca",
+        "sledziona" => "sledziony",
+        "zoladek" => "zoladka",
+        "jelito" => "jelita",
+        "okreznica" => "okreznicy",
+        "dwunastnica" => "dwunastnicy",
+        "macica" => "macicy",
+        "oko" => "oka",
+        "siatkowka" => "siatkowki",
+        _ => return None,
+    })
 }
 
 fn score_doc(
@@ -592,6 +621,32 @@ mod tests {
             ..Default::default()
         });
         assert!(wrong_sys.is_empty());
+    }
+
+    #[test]
+    fn polish_organ_queries_include_parts_after_literal_hits() {
+        let mut manifest = sample_catalog().manifest;
+        manifest.structures[0].name_pl = "Głowa trzustki".into();
+        manifest.structures[1].name_pl = "Trzustka".into();
+        manifest.structures[2].name_pl = "Płat wątroby".into();
+        let cat = AtlasCatalog::new(manifest);
+        let hits = |q: &str, lang| {
+            cat.search(&SearchQuery {
+                q,
+                lang,
+                limit: 10,
+                ..Default::default()
+            })
+        };
+        let pancreas = hits("trzustka", SearchLang::All);
+        assert_eq!(pancreas.len(), 2);
+        assert_eq!(pancreas[0].name_pl, "Trzustka");
+        assert_eq!(pancreas[1].name_pl, "Głowa trzustki");
+        assert_eq!(hits("watroba", SearchLang::Pl)[0].name_pl, "Płat wątroby");
+        assert!(hits("wątroba", SearchLang::En).is_empty());
+        assert!(hits("trzustka", SearchLang::La).is_empty());
+        assert!(hits("wątroba lewa", SearchLang::Pl).is_empty());
+        assert!(hits("oko", SearchLang::Pl).is_empty());
     }
 
     #[test]

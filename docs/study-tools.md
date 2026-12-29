@@ -8,6 +8,11 @@ Named preparations use browser local storage. Export a JSON copy to transfer a s
 
 Study mode provides hints. In exam mode, search and instructor commands are suppressed and only direct picks count for structure searches. The client restores the pre-quiz scene on exit. English and Polish descriptions and relationship tracing initially cover the rotator cuff and popliteus. Each card links its sources. Polish terminology and regional layer assignments are incomplete.
 
+In Polish and all-language searches, selected single organ names also
+match the genitive form used in part names. For example, `trzustka`
+finds `Głowa trzustki`. Literal matches rank first. This small word
+list in `av-core/src/search.rs` leaves the catalog and TA2 codes intact.
+
 ## Optional detail levels
 
 First create the standard raw export as described in the [quick start](../README.md). Use a separate export to evaluate subdivision on selected source objects.
