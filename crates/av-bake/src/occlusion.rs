@@ -13,7 +13,7 @@ struct Triangle {
     ac: Vec3,
 }
 impl Triangle {
-    fn distance(&self, origin: Vec3, ray: Vec3) -> Option<f32> {
+    fn distance(&self, origin: Vec3, ray: Vec3, bias: f32) -> Option<f32> {
         let p = ray.cross(self.ac);
         let det = self.ab.dot(p);
         if det.abs() < 1e-12 {
@@ -30,7 +30,7 @@ impl Triangle {
             return None;
         }
         let distance = self.ac.dot(q) / det;
-        (distance > BIAS).then_some(distance)
+        (distance > bias).then_some(distance)
     }
 }
 
@@ -76,10 +76,83 @@ impl Node {
             pair[1].trace(right, origin, ray, inv, best);
         } else {
             for f in faces {
-                if let Some(d) = f.distance(origin, ray) {
+                if let Some(d) = f.distance(origin, ray, BIAS) {
                     *best = best.min(d);
                 }
             }
+        }
+    }
+}
+
+pub(crate) struct Probe {
+    root: Node,
+    faces: Vec<Triangle>,
+}
+
+impl Probe {
+    pub fn new(mesh: &IndexedMesh) -> Self {
+        let mut faces: Vec<_> = mesh
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| {
+                let [a, b, c] = tri.map(|i| Vec3::from(mesh.positions[i as usize]));
+                Triangle {
+                    a,
+                    ab: b - a,
+                    ac: c - a,
+                }
+            })
+            .collect();
+        let root = Node::build(&mut faces);
+
+        Self { root, faces }
+    }
+
+    pub fn crosses(&self, a: Vec3, b: Vec3) -> bool {
+        let delta = b - a;
+        let length = delta.length();
+        if length <= 2. * BIAS {
+            return false;
+        }
+        let ray = delta / length;
+        let mut best = length - BIAS;
+        self.root.trace(&self.faces, a, ray, ray.recip(), &mut best);
+        best < length - BIAS
+    }
+
+    pub fn contains(&self, point: Vec3) -> bool {
+        // Skew rays away from axis-aligned seams. Break ties between the
+        // first two directions with a third ray on imperfect envelopes.
+        let odd = |ray: Vec3| self.root.odd(&self.faces, point, ray, ray.recip());
+        let a = odd(Vec3::new(0.127, 0.033, 1.));
+        let b = odd(Vec3::new(-0.283, 0.091, -1.));
+        if a == b {
+            a
+        } else {
+            odd(Vec3::new(1., -0.173, 0.311))
+        }
+    }
+}
+
+impl Node {
+    fn odd(&self, faces: &[Triangle], origin: Vec3, ray: Vec3, inv: Vec3) -> bool {
+        let a = (self.lo - origin) * inv;
+        let b = (self.hi - origin) * inv;
+        if a.min(b).max_element().max(0.) > b.max(a).min_element() {
+            return false;
+        }
+        if let Some(pair) = &self.children {
+            let (left, right) = faces.split_at(faces.len() / 2);
+            pair[0].odd(left, origin, ray, inv) ^ pair[1].odd(right, origin, ray, inv)
+        } else {
+            faces
+                .iter()
+                .filter(|f| f.distance(origin, ray, 0.).is_some())
+                .count()
+                % 2
+                == 1
         }
     }
 }
@@ -88,21 +161,7 @@ pub fn bake(mesh: &mut IndexedMesh) {
     if mesh.indices.is_empty() {
         return;
     }
-    let mut faces: Vec<_> = mesh
-        .indices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|tri| {
-            let [a, b, c] = tri.map(|i| Vec3::from(mesh.positions[i as usize]));
-            Triangle {
-                a,
-                ab: b - a,
-                ac: c - a,
-            }
-        })
-        .collect();
-    let root = Node::build(&mut faces);
+    let Probe { root, faces } = Probe::new(mesh);
     let directions: [Vec3; RAYS] = std::array::from_fn(|i| {
         let r = (i as f32 + 0.5) / RAYS as f32;
         let (s, c) = (2.3999631 * i as f32).sin_cos();

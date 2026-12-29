@@ -351,9 +351,23 @@ pub struct SurfaceInput {
     pub surface_channel: Option<u8>,
 }
 
+/// Offline diagnostics on the unsimplified fitted geometry. Distances
+/// use integer micrometres so the build report remains comparable.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistrationAudit {
+    pub envelope_samples: usize,
+    pub outside_samples: BTreeMap<String, usize>,
+    pub bone_crossings: BTreeMap<String, Vec<String>>,
+    pub joint_vertex_gap_um: BTreeMap<String, u32>,
+    pub pair_height_delta_um: BTreeMap<String, u32>,
+    pub reversed_pairs: Vec<String>,
+}
+
 /// Deterministic build report emitted by `av-bake` alongside `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BakeReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration: Option<RegistrationAudit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted: Vec<String>,
     pub schema_version: u32,

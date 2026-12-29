@@ -109,7 +109,7 @@ fn main() -> Result<()> {
             structures = manifest.structures.len(),
             lod1_tris = report.total_lod1_triangles,
             omitted = report.omitted.len(),
-            "HRA United Female geometry baked"
+            dataset = %manifest.provenance.dataset_name, "female geometry baked"
         );
         return Ok(());
     }

@@ -38,7 +38,7 @@ if (m.provenance.dataset_revision.includes("+za.")) {
     assert.equal(byName.get(name)?.attribution_id,"z-anatomy-bodyparts3d",name);
   }
 }
-if (m.provenance.dataset_revision.endsWith("+za.2")) {
+if (m.provenance.dataset_revision.endsWith("+za.3")) {
   for (const [name,system] of [["Radial artery.l","vascular"],["Median nerve.l","nervous"],
     ["Acromial part of deltoid muscle.l","muscular"]]) {
     assert.equal(byName.get(name)?.system_id,system,name);
@@ -49,4 +49,24 @@ if (m.provenance.dataset_revision.endsWith("+za.2")) {
   assert.ok(!m.structures.some(s=>/penis|testicular|scrotal|prostate|genital branch/i.test(s.za_name)));
   const nativeCodes = new Set(m.structures.filter(s=>/^VH/.test(s.za_name)).map(s=>s.ta2_code).filter(Boolean));
   assert.ok(!m.structures.some(s=>!/^VH/.test(s.za_name)&&nativeCodes.has(s.ta2_code)));
+}
+if (m.provenance.dataset_revision.includes("+za.")) {
+  const audit = b.registration;
+  const outside = Object.values(audit.outside_samples).reduce((a,b)=>a+b,0);
+  assert.ok(audit.envelope_samples > 200000);
+  assert.ok(outside / audit.envelope_samples < 0.025, "Envelope fit regressed");
+  assert.ok(Object.keys(audit.pair_height_delta_um).length > 700);
+  assert.ok(audit.pair_height_delta_um.AdductorBrevis != null);
+  assert.ok(audit.reversed_pairs.every(name=>name === "Vagus nerve (X)"));
+  assert.equal(Object.keys(audit.joint_vertex_gap_um).length,9);
+  for (const [pair, um] of Object.entries(audit.joint_vertex_gap_um)) {
+    assert.ok(um < 5000, pair);
+  }
+  const crossings = Object.entries(audit.bone_crossings);
+  assert.ok(crossings.length > 0);
+  for (const [name, bones] of crossings) {
+    assert.ok(byName.has(name));
+    for (const bone of bones) assert.equal(byName.get(bone)?.system_id, "skeletal");
+  }
+  console.log("Review outside samples",outside,"of",audit.envelope_samples,"and skeletal crossings on",crossings.length,"structures");
 }

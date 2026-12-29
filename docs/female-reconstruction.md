@@ -64,3 +64,37 @@ small-part floor, material boundaries and LOD0 settings. Baking fails above
 a separate on-demand view. To check both decoded levels, run
 `AV_BAKED_DIR=assets/fitted node scripts/verify_m7.mjs` after the full bake.
 The triangle limit is independent of the physical Quest frame-time test.
+
+## Registration diagnostics
+
+Full bakes include a deterministic `registration` object in `build_report.json`.
+Diagnostics run in Rust before simplification, without browser overhead.
+
+- `outside_samples` counts every eighth vertex of each imported Denver
+  or Z-Anatomy structure that falls outside the HRA envelope. Two oblique
+  ray parity tests use a third direction for disagreements. Holes, seams
+  and points close to the skin can affect these counts.
+- `bone_crossings` lists which HRA skeletal surfaces intersect edges of
+  every fourth triangle on imported parts, ignoring hits within 0.15 mm
+  of either endpoint. This includes cartilage, landmarks and possible
+  normal attachment contacts. A missing entry cannot prove clearance.
+- `joint_vertex_gap_um` is the minimum distance between sampled vertices
+  on nine pairs, using up to 1,024 and 4,096 vertices per side. These
+  unsigned values in micrometres cannot measure penetration depth.
+- `pair_height_delta_um` compares left and right bounding-box centers.
+  `reversed_pairs` flags centers in unexpected horizontal order. Asymmetric
+  paths can trigger this heuristic. The separate `laterality_mismatches`
+  test uses the global X origin, which can differ from the local midline.
+
+In revision `united-female/v1.10+fit.1+za.3`, 5,167 of 241,279 samples
+fell outside the envelope across 206 structures. Review digital vessels,
+forearm tissues and calf muscles in particular. The first pass had 13,590
+outside samples out of 241,289. The oblique wrist, fingers and forefoot
+now use additional cross sections. The two lateral temporomandibular
+ligaments with conflicting source sides are listed in `omitted`.
+
+There are 1,286 candidate crossings on 375 structures. The nine sampled
+distances range from 0.311 to 4.716 mm. Of 920 paired names, the vagus
+nerve has a reversed center order. The global side test flags 23 labels.
+These are review items. Clinical alignment and full vascular and neural
+continuity have not been established.

@@ -10,6 +10,7 @@ mod attachments;
 pub mod attributions;
 mod fibers;
 mod fit;
+mod fit_audit;
 mod hra;
 mod occlusion;
 pub mod output;
@@ -642,6 +643,7 @@ fn source_catalog(
 
     attachments::link(&mut surface_inputs, &manifest.structures);
     let report = BakeReport {
+        registration: None,
         omitted: Vec::new(),
         surface_inputs,
         schema_version: SCHEMA_VERSION,
@@ -806,9 +808,9 @@ fn write_geometry(
         manifest.provenance.source_sha256 =
             sha256_hex(format!("{}:{hash}:fit.1", report.extraction_sha256).as_bytes());
         if let Some(donor) = donor_digest {
-            manifest.provenance.dataset_revision.push_str("+za.2");
+            manifest.provenance.dataset_revision.push_str("+za.3");
             manifest.provenance.source_sha256 = sha256_hex(
-                format!("{}:{donor}:za.2", manifest.provenance.source_sha256).as_bytes(),
+                format!("{}:{donor}:za.3", manifest.provenance.source_sha256).as_bytes(),
             );
             for record in &mut manifest.attributions {
                 if matches!(
@@ -829,6 +831,9 @@ fn write_geometry(
 
     // Classify raw per-triangle Blender materials into TissueKind (after license filtering!),
     // compute PCA fiber axes, 1-ring curvature, and local self-cavity AO on unsplit topology.
+    if matches!(source, Input::Hra(_, Some(_))) {
+        report.registration = Some(fit_audit::measure(&manifest, &mesh_by_za)?);
+    }
     let footprints = fibers::footprints(&report.surface_inputs, &mesh_by_za)?;
     attachments::overlays(&mut manifest, &report.surface_inputs, raw_meta, &mesh_by_za)?;
     let mut tissue_report = TissueBakeReport::default();

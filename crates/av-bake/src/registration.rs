@@ -52,18 +52,60 @@ fn axial(p: Vec3) -> Vec3 {
     Vec3::new(cx + p.x * sx, y, cz + p.z * sz)
 }
 
+// Oblique wrist frame, with independent centerlines for the palm and
+// opposed thumb. Interpolate offsets continuously between the fingers.
+fn hand(p: Vec3) -> Vec3 {
+    let u = p.x.abs() - 263.;
+    let t = 870. - p.y;
+    let [_, cx, cz, dx, dz, scale] = mix(
+        t,
+        &[
+            [-60., -12., -1., 13., -50., 0.82],
+            [0., -1., 15., 12., -41., 0.8],
+            [30., 0., 25., 11., -36., 0.73],
+            [60., 2., 32., 12., -32., 0.74],
+            [90., 6., 36., 11., -27., 0.83],
+            [120., 7., 48., 8., -20., 0.93],
+            [150., 12., 74., 6., -5., 0.94],
+            [175., 20., 91., 14., 1., 0.95],
+        ],
+    );
+    let fingers = ramp(t, 82., 121.);
+    let tip = ramp(t, 125., 165.);
+    let [_, lateral, depth, length] = mix(
+        u,
+        &[
+            [-31., -33. - tip * 3., -18. + tip * 9., -14.],
+            [-7., -9. - tip * 7., -22. + tip * 15., 6.],
+            [19., 15. - tip * 2., -23. + tip * 21., 0.],
+            [45., 48. + tip, -14. + tip * 12., -6.],
+        ],
+    );
+    let base = Vec3::new(dx + (u - cx) * scale, t, dz + (p.z - cz) * 0.68);
+    // Extrapolate past the outer centerlines to preserve digit thickness.
+    let edge = u - u.clamp(-31., 45.);
+    let digits = Vec3::new(lateral + 0.76 * edge, t + length, depth + (p.z - cz) * 0.51);
+    let thumb = ramp(u, 40., 61.) * ramp(t, 20., 65.) * (1. - ramp(t, 104., 128.));
+    let local = base.lerp(digits, fingers).lerp(
+        Vec3::new(0.95 * u + 9., t * 0.76, 0.68 * (p.z - 43.) - 5.),
+        thumb,
+    );
+    Vec3::new(
+        (353. + 0.866 * local.x + 0.5 * local.y) * p.x.signum() - 6.,
+        894. + 0.5 * local.x - 0.866 * local.y,
+        local.z,
+    )
+}
+
 // Forearm and hand rotate outwards. Interpolate source and target
 // centerlines separately, including the wrist and metacarpals.
 fn arm(p: Vec3) -> Vec3 {
     let [_, x, z, tx, ty, tz, shear] = mix(
         p.y,
         &[
-            [680., 286., 92., 447., 720., -4., 0.36],
-            [711., 283., 80., 431., 748., -7., 0.36],
-            [770., 280., 48., 401., 801., -14., 0.36],
-            [830., 272., 29., 371., 858., -27., 0.36],
-            [870., 263., 17., 353., 894., -41., 0.32],
-            [980., 240., -15., 295., 988., -57., 0.34],
+            [870., 263., 17., 365., 900., -41., 0.4],
+            [930., 252., -8., 337., 932., -47., 0.38],
+            [980., 240., -15., 306., 984., -56., 0.35],
             [1095., 225., -36., 239., 1090., -76., 0.34],
             [1160., 213., -36., 218., 1150., -82., 0.12],
             [1310., 181., -31., 185., 1278., -95., 0.05],
@@ -72,12 +114,17 @@ fn arm(p: Vec3) -> Vec3 {
     );
     let dx = p.x.abs() - x;
     let dz = p.z - z;
-    let hand = 1. - ramp(p.y, 790., 905.);
-    Vec3::new(
+    let forearm = 1. - ramp(p.y, 1000., 1150.);
+    let result = Vec3::new(
         (tx + dx * 0.83) * p.x.signum() - 6.,
         ty + shear * dx,
-        tz + dz * (0.94 - hand * 0.23) + hand * (dx * 0.23),
-    )
+        tz + dz * (0.94 - forearm * 0.17),
+    );
+    if p.y >= 932. {
+        result
+    } else {
+        hand(p).lerp(result, ramp(p.y, 860., 932.))
+    }
 }
 
 // The donor toes splay laterally. The reference feet point more nearly
@@ -97,12 +144,12 @@ fn leg(p: Vec3) -> Vec3 {
     );
     let foot = (1. - ramp(p.y, 60., 160.)) * ramp(p.z, -54., 110.);
     let side = p.x.signum();
-    let xoff = (p.x.abs() - x) * (0.98 - 0.18 * foot);
-    let spread = tx + (xoff - foot * 20.) - p.x.abs();
+    let xoff = (p.x.abs() - x) * (0.94 - 0.26 * foot);
+    let spread = tx + (xoff - foot * 3.) - p.x.abs();
     Vec3::new(
         side * (p.x.abs() + spread * ramp(p.x.abs(), 0., 60.)) - 9.,
-        y,
-        tz + (p.z - z) * 1.01 + 5. - 9. * ramp(p.x, -45., 45.),
+        y + 14. * foot * (1. - ramp(p.y, 15., 70.)),
+        tz + (p.z - z) * (1.01 - 0.04 * foot) + 5. - 9. * ramp(p.x, -45., 45.),
     )
 }
 
@@ -189,7 +236,7 @@ fn missing(obj: &RawObjectMeta) -> bool {
                 || has("Left foot")
                 || has("Right foot")
                 || has("Sternoclavicular joint")
-                || has("Head")
+                || (has("Head") && name != "Lateral temporomandibular ligament")
                 || lower.contains("costal")
         }
         Some("4: Muscular system") => {
@@ -370,11 +417,15 @@ mod tests {
         for x in [-1., 1.] {
             for (p, t) in [
                 ([0.197, 1.246, -0.027], [0.20, 1.215, -0.085]),
-                ([0.271, 0.802, 0.027], [0.383, 0.831, -0.029]),
+                ([0.271, 0.802, 0.027], [0.397, 0.841, -0.032]),
                 ([0.078, 0.037, -0.054], [0.134, 0.045, -0.098]),
             ] {
                 let side = Vec3::new(x, 1., 1.);
-                assert!(map(Vec3::from(p) * side).distance(Vec3::from(t) * side) < 0.025);
+                let actual = map(Vec3::from(p) * side);
+                assert!(
+                    actual.distance(Vec3::from(t) * side) < 0.025,
+                    "{p:?} mapped to {actual:?}"
+                );
             }
         }
     }
