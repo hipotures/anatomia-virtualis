@@ -120,6 +120,12 @@ console.log("[PASS] Desktop 60 Hz 10s stability (zero DPR/LOD degradation)");
     }
   }
   assert.ok(steppedDown90, "XR 90 Hz controller failed to step down when running at 13.8 ms");
+  assert.equal(qc.currentSettings().tier, "perf");
+  assert.equal(qc.currentSettings().foveation, 1);
+  assert.equal(qc.currentSettings().lod, "lod1");
+  for (let i = 0; i < 300; i++) {
+    assert.equal(qc.recordFrame(22, { inVr: true }).changed, false, "Ineffective extra XR tier");
+  }
 }
 console.log("[PASS] XR 72 Hz & 90 Hz vsync-aware hysteresis + backoff");
 

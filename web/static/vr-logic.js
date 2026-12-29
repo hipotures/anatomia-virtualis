@@ -21,8 +21,8 @@ export const QUALITY_PROFILES = Object.freeze({
   perf: { id: "perf", label: "Perf", dpr: 0.78, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
 });
 
+const BALANCED_TIER = 1;
 const AUTO_TIERS = [
-  { name: "perf-min", dpr: 0.72, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
   { name: "perf", dpr: 0.85, lod: "lod1", foveation: 1.0, shaderQuality: 0 },
   { name: "balanced", dpr: 1.0, lod: "lod1", foveation: 0.9, shaderQuality: 0 },
   { name: "high", dpr: 1.15, lod: "lod0", foveation: 0.85, shaderQuality: 0 },
@@ -42,7 +42,7 @@ export class QualityController {
     this.desktopDevicePixelRatio = Math.min(2.0, Math.max(0.5, options.devicePixelRatio || 1.0));
 
     this.profile = QUALITY_PROFILES[initialProfile] ? initialProfile : "auto";
-    this.autoTierIndex = 2; // Start at balanced (LOD1, foveation 0.75) for steady 72Hz on Quest 3
+    this.autoTierIndex = BALANCED_TIER; // Start at balanced (LOD1, foveation 0.9) for steady 72Hz on Quest 3
     this.targetRefreshHz = options.targetRefreshHz || 72;
     this.refreshSource = options.refreshSource || "fallback-72hz";
 
@@ -97,7 +97,7 @@ export class QualityController {
     }
     if (this.sessionMode !== "desktop" && this.profile === "auto") {
       // XR sessions always enter safely at Balanced (LOD1) before probing upward.
-      this.autoTierIndex = 2;
+      this.autoTierIndex = BALANCED_TIER;
       this.probeCooldownMs = 0;
     }
     this.resetWindow({ skipWarmupFrames: 8 });
@@ -125,7 +125,7 @@ export class QualityController {
     this.probeCooldownMs = 0;
     this.probeActiveMs = 0;
     if (profileId === "auto") {
-      this.autoTierIndex = 2;
+      this.autoTierIndex = BALANCED_TIER;
     }
     return this.currentSettings();
   }
