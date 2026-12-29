@@ -105,6 +105,26 @@ try {
       "Disconnect left stale instance transforms");
     s.setDissection("assembled", 0);
     console.log("PASS drill-down pose and controller disconnect");
+
+    const regions = document.getElementById("quiz-region");
+    const count = regions.length;
+    check(count > 1, "Missing quiz regions at boot");
+    regions.value = "head";
+    for (const lang of ["pl", "la", "en"]) {
+      document.querySelector('[data-lang="' + lang + '"]').click();
+      check(regions.value === "head" && regions.length === count, "Quiz regions changed on language switch");
+    }
+    const response = await fetch("/api/v1/quiz/generate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ system: "muscular", region: "head", mode: "identify_pin", lang: "pl", count: 5, seed: 7 }),
+    });
+    const { questions } = await response.json();
+    check(questions.length === 5, "Missing seeded questions");
+    for (const q of questions) {
+      const labels = q.choices.map(ch => ch.name_pl || ch.name_la || ch.name_en);
+      check(new Set(labels).size === 4, "Duplicate Polish answers");
+    }
+    console.log("PASS localized quiz choices and region changes");
   });
 } finally {
   await browser.close();

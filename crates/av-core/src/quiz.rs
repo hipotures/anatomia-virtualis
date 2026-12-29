@@ -184,8 +184,33 @@ fn build_choices(
     rng: &mut SplitMix64,
 ) -> Vec<QuizChoice> {
     let mut choices = vec![to_choice(target)];
-    let mut used_names: HashSet<String> = HashSet::new();
-    used_names.insert(target.name_en.to_ascii_lowercase());
+    // Match UI.formatName, including its fallback order. The language can
+    // change while a question is open. TA2 twins also score as correct.
+    let labels = |s: &StructureRecord| {
+        let en = if s.name_en.is_empty() {
+            &s.name_la
+        } else {
+            &s.name_en
+        };
+        let la = if s.name_la.is_empty() { en } else { &s.name_la };
+        let pl = if s.name_pl.is_empty() { la } else { &s.name_pl };
+        [en, la, pl].map(|name| name.trim().to_lowercase())
+    };
+    let mut used = vec![labels(target)];
+    let mut distinct = |s: &StructureRecord| {
+        if s.ta2_code.is_some() && s.ta2_code == target.ta2_code {
+            return false;
+        }
+        let next = labels(s);
+        if used
+            .iter()
+            .any(|other| other.iter().zip(&next).any(|(a, b)| a == b))
+        {
+            return false;
+        }
+        used.push(next);
+        true
+    };
 
     // First draw distractors from same system / pool
     let mut distractors: Vec<&StructureRecord> = pool
@@ -199,7 +224,7 @@ fn build_choices(
         if choices.len() >= 4 {
             break;
         }
-        if used_names.insert(d.name_en.to_ascii_lowercase()) {
+        if distinct(d) {
             choices.push(to_choice(d));
         }
     }
@@ -212,7 +237,7 @@ fn build_choices(
             if choices.len() >= 4 {
                 break;
             }
-            if used_names.insert(d.name_en.to_ascii_lowercase()) {
+            if distinct(d) {
                 choices.push(to_choice(d));
             }
         }
@@ -361,6 +386,23 @@ mod tests {
             ],
             attributions: vec![],
         })
+    }
+
+    #[test]
+    fn choices_remain_distinct_when_localized_or_falling_back() {
+        let mut parts = test_catalog().manifest().structures.clone();
+        parts[2].name_pl = "Shared".into();
+        parts[3].name_pl = "SHARED".into();
+        parts[4].name_pl.clear();
+        parts[4].name_la = "Shared".into();
+        let choices = build_choices(
+            &parts[2],
+            &parts.iter().collect::<Vec<_>>(),
+            &parts,
+            &mut SplitMix64::new(7),
+        );
+        assert!(choices.iter().all(|c| ![3, 4].contains(&c.structure_id)));
+        assert!(choices.iter().any(|c| c.structure_id == 2));
     }
 
     #[test]

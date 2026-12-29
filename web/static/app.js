@@ -176,7 +176,7 @@ async function boot() {
     if (quiz.isActive()) return;
     const request = ++quizRequest;
     try {
-      const session = await generateQuiz({mode,count:5,system:systemId || null,
+      const session = await generateQuiz({mode,count:5,lang:ui.lang,system:systemId || null,
         region:document.getElementById("quiz-region").value || null});
       if (request !== quizRequest) return;
       if (!session.questions?.length) throw new Error("No matching structures");
@@ -454,13 +454,20 @@ async function boot() {
     prefs = savePrefs({ ...prefs, ...patch });
   }
 
+  function renderQuizRegions() {
+    const select = document.getElementById("quiz-region");
+    const previous = select.value;
+    select.replaceChildren(select.options[0], ...regionsMeta.map(r => new Option(ui.formatName(r), r.id)));
+    select.value = previous;
+  }
+
   function applyAnatLang(lang) {
     ui.setAnatLang(lang);
     renderInspectionStatus();
     persistPrefs({ anatLang: lang });
     ui.refreshSystemLabels();
     ui.renderRegions(regionsMeta);
-  for (const region of regionsMeta) document.getElementById("quiz-region").add(new Option(ui.formatName(region),region.id));
+    renderQuizRegions();
     renderCurrentInspector();
     ui.renderQuizHud(quiz.summary());
     syncVrSelectionLabel();
@@ -1947,6 +1954,7 @@ async function boot() {
 
   ui.renderSystems(systemsMeta, countsBySystem);
   ui.renderRegions(regionsMeta);
+  renderQuizRegions();
   syncDissectionControls();
   panelRig.markDirty();
 
