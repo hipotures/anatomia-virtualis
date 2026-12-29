@@ -60,3 +60,9 @@ The optional manifest `study` map is keyed by structure ID and omitted from
 the startup API response. `GET /api/v1/structures/{id}` returns just the
 selected entry. Attachment indices reference XYZ triples in 0.1 mm units.
 Only licensed patches with a resolved parent bone and muscle are included.
+
+**Trace nerves** uses the source mesh's nerve collections. The baker matches
+a named nervous structure on the same side and stores its ID under
+`study.nerves`. These groups can include upstream trunks as well as direct
+branches. The `action` field records the source material's functional group.
+The gold nerve overlay follows the current LOD in desktop, phone and XR views.

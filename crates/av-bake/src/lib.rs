@@ -12,6 +12,7 @@ mod fibers;
 mod occlusion;
 pub mod output;
 pub mod shard;
+mod study;
 mod subdivision;
 mod surface;
 
@@ -775,6 +776,7 @@ fn write_geometry(
     }
 
     // Only structures present in the filtered base catalog can supply macro geometry.
+    study::muscles(&mut manifest, raw_meta);
     let mut macro_meshes = HashMap::new();
     if let Some(path) = &options.macro_glb {
         let bytes = fs::read(path)?;

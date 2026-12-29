@@ -80,6 +80,26 @@ export function renderStudyCard(scene, ui, part, body, study) {
     b.onclick = fn;
   }
   const all = [...scene.structuresById.values()];
+  if (study?.action) {
+    const actions = { Abductor: "odwodzenie", Adductor: "przywodzenie", Extension: "prostowanie",
+      Flexion: "zginanie", "External rotation": "rotacja zewnętrzna", "Flexion fingers": "zginanie palców",
+      "Internal rotator": "rotacja wewnętrzna", Levator: "unoszenie", Depressor: "obniżanie",
+      "Orbicularis/Constrictor": "zwieranie", "Extensor extremities": "prostowanie kończyn",
+      Biarticular: "dwustawowy", "Extension hand/foot": "prostowanie ręki lub stopy",
+      "Flexion hand/foot": "zginanie ręki lub stopy", Ingestion: "pobieranie pokarmu",
+      Phonation: "fonacja", Masticator: "żucie" };
+    add("div", text("Source group", "Grupa w źródle") + " · " + (pl ? actions[study.action] ?? study.action : study.action));
+  }
+  if (study?.nerves?.length) {
+    const active = scene.studyOverlay?.mode === "nerves";
+    button(active ? text("Close nerve view", "Zamknij widok nerwów") :
+      text("Trace nerves", "Podświetl nerwy"),
+      () => scene.studyOverlay.toggle(part, study, "nerves"));
+    if (active) {
+      add("div", study.nerves.map(id => ui.formatName(scene.structuresById.get(id))).join(", "));
+      add("small", text("Source groups may include parent nerves.", "Grupy źródłowe mogą obejmować pnie nerwowe."));
+    }
+  }
   if (study?.attachments?.length) {
     const active = scene.studyOverlay?.mode === "attachments";
     button(active ? text("Close attachment view", "Zamknij przyczepy") :

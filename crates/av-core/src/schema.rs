@@ -211,6 +211,10 @@ pub struct StructureRecord {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StudyInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nerves: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
 }
 

@@ -1050,6 +1050,12 @@ export class VrPanelRig {
     });
 
     // Provenance & License block
+    if (detail.study?.nerves?.length) {
+      p.addButton("info:nerves", 384, 635, 354, 42, "Trace nerves", {
+        active: m.studyOverlay?.mode === "nerves",
+        onClick: () => m.toggleStudy("nerves"),
+      });
+    }
     if (detail.study?.attachments?.length) {
       p.addButton("info:attachments", 20, 635, 354, 42, "Attachments", {
         active: m.studyOverlay?.mode === "attachments",

@@ -28,3 +28,12 @@ const site = quad.attachments.find(p => p.source === "Vastus lateralis muscle.ol
 assert.equal(site.bone, parts.get("Femur.l").id);
 assert.equal(site.origin, true);
 assert.ok(site.indices.length && site.indices.every(i => i * 3 < site.positions.length));
+assert.deepEqual(quad.nerves, [parts.get("Femoral nerve.l").id]);
+assert.equal(quad.action, "Extension");
+for (const part of parts.values()) {
+  for (const id of manifest.study[part.id]?.nerves || []) {
+    const linked = manifest.structures.find(x => x.id === id);
+    assert.equal(linked.system_id, "nervous");
+    assert.equal(linked.laterality, part.laterality);
+  }
+}
