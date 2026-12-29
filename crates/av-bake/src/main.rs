@@ -25,6 +25,10 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["raw_meta","raw_glb","translations_csv","all","source_sha256","dataset_revision"])]
     hra_female: Option<PathBuf>,
 
+    /// Add registered female reference layers from scripts/fetch-female-fit.sh.
+    #[arg(long, requires = "hra_female")]
+    fit_sources: Option<PathBuf>,
+
     /// Path to raw geometry `.glb` emitted by `scripts/extract_z_anatomy.py`.
     /// If omitted, only catalog metadata (`manifest.json` + `build_report.json`) is generated.
     #[arg(long)]
@@ -94,6 +98,7 @@ fn main() -> Result<()> {
             &ta2_rows,
             av_core::schema::sha256_hex(&ta2_file),
             &cli.out_dir,
+            cli.fit_sources.as_deref(),
         )?;
         info!(
             structures = manifest.structures.len(),

@@ -27,9 +27,9 @@ pub fn attribution() -> AttributionRecord {
 }
 
 pub fn side(name: &str) -> Laterality {
-    if name.ends_with("_L") || name.contains("_left_") {
+    if name.starts_with("VHF:left-") || name.ends_with("_L") || name.contains("_left_") {
         Laterality::Left
-    } else if name.ends_with("_R") || name.contains("_right_") {
+    } else if name.starts_with("VHF:right-") || name.ends_with("_R") || name.contains("_right_") {
         Laterality::Right
     } else {
         Laterality::Midline
@@ -113,16 +113,20 @@ fn visit(
     parent: Mat4,
     system: &str,
     blob: &[u8],
+    supplement: bool,
     out: &mut (RawSceneMeta, Vec<ExtractedGlbMesh>, Vec<String>),
 ) -> Result<()> {
     let name = node.name().context("Missing HRA node name")?;
     let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
     for child in node.children() {
-        visit(child, matrix, system, blob, out)?;
+        visit(child, matrix, system, blob, supplement, out)?;
     }
     let Some(mesh) = node.mesh() else {
         return Ok(());
     };
+    if supplement && !crate::fit::pelvis(name) && !name.starts_with("VH_F_ilium_") {
+        return Ok(());
+    }
     let extras: serde_json::Value = serde_json::from_str(
         node.extras()
             .as_ref()
@@ -153,6 +157,8 @@ fn visit(
     }
     let label = match label.to_ascii_lowercase().as_str() {
         "uterine cervix" => "Cervix of uterus".into(),
+        "rectus femoris" => "Rectus femoris muscle".into(),
+        "tendon of quadriceps femoris" => "Tendon of quadriceps femoris muscle".into(),
         "uterine vein" => "Uterine veins".into(),
         "fimbria of uterine tube" => "Fimbriae of uterine tube".into(),
         "ovarian ligament" => "Proper ovarian ligament".into(),
@@ -244,11 +250,17 @@ fn visit(
     Ok(())
 }
 
-pub fn read(bytes: &[u8]) -> Result<(RawSceneMeta, Vec<ExtractedGlbMesh>, Vec<String>)> {
+pub type Scene = (RawSceneMeta, Vec<ExtractedGlbMesh>, Vec<String>);
+
+pub fn read(bytes: &[u8]) -> Result<Scene> {
     ensure!(
         sha256_hex(bytes) == DIGEST,
         "Expected HRA United Female v1.10 GLB"
     );
+    decode(bytes, false)
+}
+
+pub fn decode(bytes: &[u8], supplement: bool) -> Result<Scene> {
     let doc = gltf::Gltf::from_slice(bytes)?;
     let blob = doc.blob.as_deref().context("Missing binary data")?;
     let mut out = (
@@ -274,12 +286,15 @@ pub fn read(bytes: &[u8]) -> Result<(RawSceneMeta, Vec<ExtractedGlbMesh>, Vec<St
                 base,
                 group.name().context("Missing group")?,
                 blob,
+                supplement,
                 &mut out,
             )?;
         }
     }
     ensure!(
-        out.0.objects.len() + out.2.len() == doc.nodes().filter(|n| n.mesh().is_some()).count(),
+        supplement
+            || out.0.objects.len() + out.2.len()
+                == doc.nodes().filter(|n| n.mesh().is_some()).count(),
         "Missing HRA nodes"
     );
     out.2.sort();

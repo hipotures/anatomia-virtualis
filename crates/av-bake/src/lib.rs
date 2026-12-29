@@ -9,6 +9,7 @@
 mod attachments;
 pub mod attributions;
 mod fibers;
+mod fit;
 mod hra;
 mod occlusion;
 pub mod output;
@@ -404,7 +405,7 @@ fn source_catalog(
         }
 
         let license = if hra {
-            hra::license()
+            fit::license(&obj.za_name)
         } else {
             classify_z_anatomy_license(&obj.za_name, &obj.za_collections)
         };
@@ -598,11 +599,11 @@ fn source_catalog(
         .map(|(idx, slug)| build_system_def(slug, idx as i32))
         .collect();
 
-    let attributions = if hra {
-        vec![hra::attribution()]
-    } else {
-        attributions::attributions_for_ids(&used_attributions)
-    };
+    let mut attributions = attributions::attributions_for_ids(&used_attributions);
+    if hra {
+        attributions.push(hra::attribution());
+        fit::credits(&mut attributions, &used_attributions);
+    }
     let dataset_revision = if options.dataset_revision.is_empty() {
         "z-anatomy-master".to_string()
     } else {
@@ -690,7 +691,7 @@ pub fn bake_atlas_with_geometry(
     output::publish(out_dir, |stage| {
         write_geometry(
             raw_glb_bytes,
-            Some(raw_meta),
+            Input::Blender(raw_meta),
             ta2_rows,
             translations,
             profile,
@@ -706,6 +707,7 @@ pub fn bake_female(
     rows: &[Ta2Row],
     ta2_sha256: String,
     dir: &Path,
+    fit_sources: Option<&Path>,
 ) -> Result<(AtlasManifest, BakeReport)> {
     let options = BakeOptions {
         dataset_revision: "united-female/v1.10".into(),
@@ -716,7 +718,7 @@ pub fn bake_female(
     output::publish(dir, |stage| {
         write_geometry(
             bytes,
-            None,
+            Input::Hra(fit_sources),
             rows,
             &HashMap::new(),
             LicenseProfile::Publishable,
@@ -726,9 +728,14 @@ pub fn bake_female(
     })
 }
 
+enum Input<'a> {
+    Blender(&'a RawSceneMeta),
+    Hra(Option<&'a Path>),
+}
+
 fn write_geometry(
     raw_glb_bytes: &[u8],
-    source: Option<&RawSceneMeta>,
+    source: Input<'_>,
     ta2_rows: &[Ta2Row],
     translations: &HashMap<String, (String, String)>,
     profile: LicenseProfile,
@@ -736,17 +743,22 @@ fn write_geometry(
     out_dir: &Path,
 ) -> Result<(AtlasManifest, BakeReport)> {
     let imported;
-    let require_parity = source.is_some_and(|r| r.schema_version >= 3);
-    let (raw_meta, extracted_meshes, omitted) = if let Some(raw) = source {
-        (
+    let mut fit_digest = None;
+    let (raw_meta, extracted_meshes, omitted) = match source {
+        Input::Blender(raw) => (
             raw,
-            read_geometry(raw_glb_bytes, require_parity)?,
+            read_geometry(raw_glb_bytes, raw.schema_version >= 3)?,
             Vec::new(),
-        )
-    } else {
-        let (raw, meshes, omitted) = hra::read(raw_glb_bytes)?;
-        imported = raw;
-        (&imported, meshes, omitted)
+        ),
+        Input::Hra(extra) => {
+            let mut scene = hra::read(raw_glb_bytes)?;
+            if let Some(path) = extra {
+                fit_digest = Some(fit::extend(&mut scene, path)?);
+            }
+            let (raw, meshes, omitted) = scene;
+            imported = raw;
+            (&imported, meshes, omitted)
+        }
     };
     let mut mesh_by_za: HashMap<String, ExtractedGlbMesh> =
         HashMap::with_capacity(extracted_meshes.len());
@@ -764,11 +776,17 @@ fn write_geometry(
         translations,
         profile,
         options,
-        source.is_none(),
+        matches!(source, Input::Hra(_)),
     );
     report.input_objects += omitted.len();
     report.omitted = omitted;
     report.extraction_sha256 = sha256_hex(raw_glb_bytes);
+    if let Some(hash) = fit_digest {
+        manifest.provenance.dataset_name = "Female reconstruction".into();
+        manifest.provenance.dataset_revision.push_str("+fit.1");
+        manifest.provenance.source_sha256 =
+            sha256_hex(format!("{}:{hash}:fit.1", report.extraction_sha256).as_bytes());
+    }
     if manifest.provenance.source_sha256.is_empty() {
         manifest
             .provenance
@@ -867,7 +885,7 @@ fn write_geometry(
             .map(|s| (s.za_name.as_str(), s))
             .collect();
         let mut changed = Vec::new();
-        for item in read_geometry(&bytes, require_parity)? {
+        for item in read_geometry(&bytes, raw_meta.schema_version >= 3)? {
             let name = item.za_name.unwrap_or(item.node_name);
             let Some(s) = allowed.get(name.as_str()) else {
                 continue;
