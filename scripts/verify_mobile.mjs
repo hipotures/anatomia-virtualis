@@ -262,14 +262,16 @@ async function runMobileProfile(browser, name, opts) {
     assert.equal(await page.evaluate(() => document.documentElement.dataset.avSheet), "search");
     assert.equal(await page.locator("#av-m-controls-sheet").isVisible(), false, `${name}: Controls must close when Search opens`);
     await page.fill("#search-input", "femur");
-    await page.waitForTimeout(450);
+    await page.locator("#search-results .av-search-item").first().waitFor({ state: "visible", timeout: 10000 });
     const hasResults = (await page.locator("#search-results .av-search-item").count()) > 0;
     assert.equal(hasResults, true, `${name}: Search for femur should return results`);
     await page.screenshot({ path: path.join(OUT_DIR, `${name}-05-search.png`) });
 
     // Select search result → collapses Search, opens Inspector in Peek
     await page.locator("#search-results .av-search-item").first().tap();
-    await page.waitForTimeout(450);
+    // The inspector opens after the asynchronous structure detail request.
+    await page.waitForFunction(() => document.documentElement.dataset.avSheet === "inspector",
+      null, { polling: 100, timeout: 10000 });
     const afterSelect = await page.evaluate(() => ({
       sheet: document.documentElement.dataset.avSheet,
       detent: document.getElementById("av-m-inspector-sheet").dataset.detent,
