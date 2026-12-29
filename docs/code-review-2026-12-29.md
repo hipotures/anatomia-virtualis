@@ -1,5 +1,35 @@
 # Anatomia Virtualis code review · 29 December 2026
 
+## Implementation and verification
+
+The findings below describe the original snapshot. The fixes were committed locally by finding. [Rebuilt atlas metrics](benchmarks.md#rebuilt-atlas-verification-2026-12-29) and [cut rendering controls](benchmarks.md#cut-rendering-controls-2026-12-29) record the new measurements.
+
+| Finding | Local commits | Implemented change |
+| --- | --- | --- |
+| G1 | `5ea14f3`, `061ec0e`, `7e7acfc` | Correct reflected winding and normals and the two audited inward labra. Both femur picks now match the exterior reference. |
+| G2 | `9a1b454` | Bound skipped plane motion, invalidate cached visibility and flip frozen cuts. |
+| G3 | `378aa4d` | Convert finite ray reach through inverse part scaling in both pickers. |
+| G4 | `65db10b` | Preserve both halves on hover. Rejoin before detachment and reject Split with detached parts. |
+| G5 | `839999e`, `1a572a0` | Restore the full body pose and complete gestures on disconnect and exit. |
+| G6 | `2694f7c` | Flag both lateral temporomandibular ligaments in the build report. Their side labels remain subject to source review. |
+| X1 | `90c242c` | Reduce index rewrites by 16.9% in the fixed sweep. Record build, mounted shard hashes and workload counters. Provide independent index and cut shader controls. |
+| X2 | `929eb33` | Use one MR depth pass, reject partial stereo data and count draws per eye. |
+| X3 | `42cc50d` | Add hand-only cancellation and stop on right-controller loss. |
+| X4 | `5ce66e3` | Remove the redundant Auto step. Watch and Practice keep their existing quality overrides pending device measurements. |
+| R1 | `e565d53`, `7f8b35e` | Stage and validate complete outputs, restrict HTTP serving and lock active Linux catalogs. The two stale Ultra URLs returned 404. |
+| R2 | `f25a0c0` | Lock default input checksums, stabilize extraction and GLB serialization and record extraction and terminology hashes. |
+| R3 | `dca9640` | Reject duplicate keys and fully collapsed quantized geometry with source names. |
+| U1 | `38bab92` | Deduplicate multilingual choices and initialize region options once per language. |
+| U2 | `de094b7` | Invalidate stale caps and pending jobs on disable or plane changes. |
+| U3 | `020f104` | Require rejoining before capturing a preparation. |
+| U4 | `037e7a8`, `3b5a57b` | Unify reset and check live SSE delivery against a second viewer joining after Reset. |
+
+Rust formatting, strict Clippy, 28 workspace tests and locked release builds passed. Node M2–M9, Hands, Watch, WebGL, the review regressions and simulated XR passed. The committed XR plan and the pre-existing local XR edits were tested separately. The four mobile layout profiles, desktop and mobile Practice and 16 in-memory Watch captures also passed during implementation. No published image was tested.
+
+**Outstanding verification.** The [physical checklist](quest3-acceptance-checklist.md) still requires Quest 3 stereo pacing, visual inspection, hand and controller behavior, MR depth, and sustained High, Watch and Practice measurements. The device results below predate these changes. The two G6 labels require anatomical review.
+
+## Original review
+
 **Recommendation — resolve G1 and R1 before the next asset release.** Reflected meshes can put the first selectable surface on the back of a bone. A reused output directory can still serve geometry excluded by the current publishable profile. Both failures reproduced with the local Z-Anatomy data.
 
 For Quest 3, prioritize cutting and picking together. In the last complete recorded VR benchmark, every measured Freehand and Split interval exceeded 15 ms. The current benchmark changes the motion and UI. A new on-device run is needed to evaluate this revision.
@@ -213,4 +243,4 @@ The standard WebGL run reported 9 draw calls in Studio, 9 in Lab, 24 in Theatrum
 
 **Coverage gaps.** [CI](../.github/workflows/ci.yml#L28) runs the Rust and selected Node checks. [M7](../scripts/verify_m7.mjs#L102) exits successfully without a baked manifest on a clean checkout, and the later image job does not repeat the audit after baking. Add a required full audit after extraction and baking in the release job, including G1 and R1. Run the benchmark plan checks in ordinary CI. Use small reflected, clipped, scaled and duplicate-label fixtures for pull requests, then run browser integration with real assets where available.
 
-**Limits.** This review did not build or inspect a published OCI image, run a physical Quest session, measure GPU time or certify anatomical accuracy. The temporary probes were diagnostic and are described above. Only this report was added to the repository.
+**Limits.** This review did not build or inspect a published OCI image, run a physical Quest session, measure GPU time or certify anatomical accuracy. The temporary probes were diagnostic and are described above. This baseline predates the implementation and verification recorded above.

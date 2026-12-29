@@ -17,6 +17,20 @@ Measured metrics recorded from real upstream Z-Anatomy source inputs (no estimat
 | `License.txt` SHA-256 | `5f69a4cd7087f9f254eea2ba65240f21b2d99d1abf46939608f16980ef1a1fe` (`463` bytes) |
 | `Startup.blend` (unpacked) | `293 MB` (Blender `3.05` 64-bit) |
 
+## Rebuilt atlas verification (2026-12-29)
+
+The Ryzen 9 7950X3D, Blender 3.6.23 build `e467db79ca8c` and Z-Anatomy inputs listed above were used with `--factory-startup --threads 1`. Three independent processes produced byte-identical metadata, translations and geometry. Each export had 2,827 objects and 5,942,341 triangles. The raw v3 GLB SHA-256 was `21c8a73cf1acf4f312adc2ff5644418fea4bdd94b31f09c52d7d67bed9ac3204`. Blender still logged the Oesophagus-profile dependency cycle.
+
+A publishable rebuild after a full bake with Ultra matched a fresh publishable directory byte for byte. The result retained 2,799 structures including 130 unmatched names and excluded 25. M7 checked 14 shards. There were no zero-area or mixed-tissue triangles and no missing anchors. Maximum anchor error was 0.058 mm at both levels. The tissue report still records 1,336 unclassified material triangles.
+
+| Level | Triangles | Shard bytes | Edge-closed structures | Negative signed volume among closed | Opposite signs / closed pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LOD1 | 662,289 | 8,982,160 | 1,056 | 0 | 0 / 413 |
+| LOD0 | 2,491,725 | 18,694,656 | 1,228 | 0 | 0 / 514 |
+| Ultra (separate inspection bake) | 5,459,760 | 33,281,564 | 1,405 | 0 | 0 / 606 |
+
+The independent [orientation audit](code-review-2026-12-29.md) welded equal grid positions and required two opposite traversals of every edge. Before the source correction both acetabular and glenoid labra had negative volume after transform correction. In the raw geometry every triangle agreed with the vertex normal at its first corner. Both shells had inward normals at all six axial extrema after correcting reflection. These checks cover surface orientation, with no anatomical certification or inference about the open structures.
+
 ## Cut rendering controls (2026-12-29)
 
 Chromium 161.0.8219.4 with ANGLE SwiftShader on the Ryzen 9 7950X3D above. The review probe used the corrected Blender 3.6.23 atlas with raw hash prefix `21c8a73cf1ac`, Studio LOD1, 1.75 m standing height and fascia hidden. Run `scripts/verify_review.mjs` as described in [study tools](study-tools.md#developer-checks). Repeat with each query parameter appended to `AV_TEST_URL`. Each pass samples the same 864 Freehand poses without a live headset.
