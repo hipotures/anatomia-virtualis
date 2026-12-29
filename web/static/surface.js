@@ -12,6 +12,7 @@ function exteriorMesh(scene, part) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uAvEyeLeft = scene._tissueUniforms.eyeLeft;
     shader.uniforms.uAvEyeRight = scene._tissueUniforms.eyeRight;
+    shader.uniforms.uAvGrain = scene._tissueUniforms.grain;
     shader.uniforms.uAvDetail = scene._tissueUniforms.detail;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>
@@ -26,20 +27,40 @@ vSurfacePos = position;`);
 varying vec3 vSurfacePos;
 varying float vSurface;
 uniform float uAvDetail;
+uniform highp sampler3D uAvGrain;
 ${eyeShader}`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
 if (channel == 4.) roughnessFactor = .18;
-if (channel == 3.) roughnessFactor = .31;`)
+if (channel == 3.) roughnessFactor = .31;
+if (channel >= 5.) roughnessFactor = .52;`)
       .replace("#include <color_fragment>", `#include <color_fragment>
 float channel = floor(vSurface + .5);
 vec3 pigment = vec3(.51, .239, .145);
-if (channel == 1.) {
+if (channel == 0. && vSurfacePos.z > .05 && vSurfacePos.y > 1.49) {
+  // Subtle contact shading at the lash line and lips of this template.
+  vec3 eye = vSurfacePos.x > 0. ? uAvEyeLeft : uAvEyeRight;
+  vec2 eyelid = (vSurfacePos.xy - eye.xy) / vec2(.021,.012);
+  pigment *= 1. - .32 * (1.-smoothstep(.42,1.12,length(eyelid)));
+  vec2 lip = vec2(vSurfacePos.x, vSurfacePos.y - 1.533) / vec2(.027,.008);
+  float mask = (1.-smoothstep(.52,1.06,length(lip))) * smoothstep(.079,.094,vSurfacePos.z);
+  pigment = mix(pigment,vec3(.39,.119,.09), mask);
+} else if (channel == 1.) {
   float band = step(.957,vSurfacePos.y) + step(vSurfacePos.y,.671);
   pigment = mix(vec3(.016,.029,.052), vec3(.042,.065,.09), band);
 } else if (channel == 2.) {
   pigment = vec3(.64,.36,.25);
 } else if (channel == 3. || channel == 4.) {
   pigment = avEye(vSurfacePos, channel == 4., uAvDetail > .5);
+  vec3 eye = vSurfacePos.x > 0. ? uAvEyeLeft : uAvEyeRight;
+  pigment *= .88 - .46 * smoothstep(.001,.007,vSurfacePos.y-eye.y);
+} else if (channel >= 5.) {
+  pigment = channel == 7. ? vec3(.009,.005,.004) : vec3(.043,.020,.011);
+  if (uAvDetail > .5 && channel < 7.) {
+    vec3 strand = channel == 5. ? vec3(180.,910.,590.) : vec3(85.,1080.,640.);
+    float fade = 1. - smoothstep(.25,1.8,length(fwidth(vSurfacePos * strand)));
+    float grain = textureLod(uAvGrain,vSurfacePos * strand / 32.,0.).b;
+    pigment *= 1. + (grain-.5) * fade * 1.08;
+  }
 }
 diffuseColor.rgb *= pigment;`);
   };

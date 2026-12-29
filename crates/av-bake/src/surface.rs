@@ -16,6 +16,9 @@ const CLOTH: u8 = 1;
 const NAIL: u8 = 2;
 const SCLERA: u8 = 3;
 const CORNEA: u8 = 4;
+const HAIR: u8 = 5;
+const BROW: u8 = 6;
+const LASH: u8 = 7;
 
 #[derive(Default)]
 struct Shell {
@@ -156,6 +159,12 @@ impl Shell {
 }
 
 fn region_channel(name: &str) -> Option<u8> {
+    match name {
+        "Hairs of head" => return Some(HAIR),
+        "Hairs of eyebrow.l" | "Hairs of eyebrow.r" => return Some(BROW),
+        "Eyelashes.l" | "Eyelashes.r" => return Some(LASH),
+        _ => {}
+    }
     if name.contains("hairs")
         || name.starts_with("Hairs")
         || name.starts_with("Eyelashes")
@@ -257,5 +266,9 @@ mod tests {
         assert_eq!(mesh.positions.len(), 7);
         assert!(mesh.normals.iter().all(|n| n[2] > 0.99));
         assert_eq!(region_channel("Urogenital region.r"), None);
+        assert_eq!(region_channel("Hairs of head"), Some(HAIR));
+        assert_eq!(region_channel("Hairs of eyebrow.l"), Some(BROW));
+        assert_eq!(region_channel("Eyelashes.r"), Some(LASH));
+        assert_eq!(region_channel("Pubic hairs"), None);
     }
 }

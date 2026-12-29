@@ -83,3 +83,12 @@ In realistic mode the opaque cornea also displays iris pigment, including
 when isolated. This approximation avoids a transparent pass. Use the Atlas or
 Systems palette to inspect each original shell independently. The angular
 striations fade at distance and are disabled in XR.
+
+## Hair, brows and lashes
+
+The original scalp hair, two brows and two eyelash meshes join the exterior
+as channels 5–7. They retain their world coordinates even where the source
+lash names have reversed side suffixes. These are opaque, stylized patches,
+with directional grain at close range and simple shading in XR. No transparent
+hair cards or per-strand draws are added. Facial contact and lip color are
+illustrative and specific to the source template.
