@@ -156,7 +156,11 @@ Four ambiguous `perichondular` labels retain their source spelling. Check
 `laterality_mismatches` before teaching side-specific anatomy. Source names
 and positions are retained even where they disagree. The importer reads
 whole side tokens even before a specimen suffix such as `_L_a` or `_R_inf`.
-The inspector flags
-these cases, including the two round ligaments of the uterus.
+For `VH_F_pulmonary_vein_L_inf` and `VH_F_pulmonary_vein_R_inf`, the pinned
+GLB has the opposite side in `extras.label`. The importer uses the node
+token and checks the match against the side-specific TA2 entries. Both
+meshes lie fully on the side indicated by the node. The catalog test
+checks those bounds. The inspector flags source node conflicts with
+position, including the two round ligaments of the uterus.
 Across catalogs, the quiz skips flagged targets and distractors, even
 when filling choices from another system. Search and dissection retain them.

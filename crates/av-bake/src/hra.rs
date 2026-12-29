@@ -207,9 +207,20 @@ fn visit(
         .filter(|s| !s.is_empty() && *s != "-")
         .map(str::to_owned)
         .unwrap_or_else(|| name.trim_start_matches("VH_F_").replace('_', " "));
-    if matches!(side(name), Laterality::Left | Laterality::Right) {
+    let node_side = side(name);
+    if matches!(node_side, Laterality::Left | Laterality::Right) {
         for side in ["Left ", "Right ", "left ", "right "] {
             label = label.replace(side, "");
+        }
+        // TA2 assigns four distinct codes. The inferior pair's extras.label
+        // sides are reversed in v1.10. Node suffix and bounds agree on both.
+        if name.starts_with("VH_F_pulmonary_vein_") {
+            let prefix = if node_side == Laterality::Left {
+                "Left"
+            } else {
+                "Right"
+            };
+            label = format!("{prefix} {label}");
         }
     }
     let label = match label.to_ascii_lowercase().as_str() {

@@ -50,10 +50,16 @@ for (const [part, code, side] of [
   ["mammary_lobes_R", "7101", "right"], ["ampulla_of_uterine_tube_L", "3491", "left"],
   ["left_optic_nerve", "6183", "left"], ["medial_rectus_extraocular_muscle_R", "2044", "right"],
   ["renal_papilla_L_a", "3381", "left"], ["renal_pyramid_R_b", "3379", "right"],
+  ["pulmonary_vein_L_sup", "4119", "left"], ["pulmonary_vein_L_inf", "4125", "left"],
+  ["pulmonary_vein_R_sup", "4108", "right"], ["pulmonary_vein_R_inf", "4115", "right"],
 ]) {
   const s = m.structures.find(s=>s.za_name === "VH_F_" + part);
   assert.equal(s?.ta2_code, code, part);
   assert.equal(s.laterality, side);
+  if (part.startsWith("pulmonary_vein_")) {
+    assert.ok(side === "left" ? s.bbox_min[0] > 0 : s.bbox_max[0] < 0);
+    assert.ok(s.name_en.toLowerCase().startsWith(side + " "));
+  }
 }
 assert.ok(b.laterality_mismatches.includes("VH_F_left_round_ligament_of_uterus"));
 assert.ok(b.laterality_mismatches.includes("VH_F_right_round_ligament_of_uterus"));
