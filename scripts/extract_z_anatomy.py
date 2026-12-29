@@ -125,19 +125,24 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
     # Dump the source leader vertices and parent text origins in atlas space.
     # Endpoint selection and surface validation belong to av-bake.
     leaders = []
-    for line in sorted(bpy.data.objects, key=lambda ob: ob.name):
-        if line.type != "MESH" or not line.name.endswith((".i", ".j")):
-            continue
+    lines = [obj for obj in bpy.data.objects if obj.type == "MESH" and obj.name.endswith((".i", ".j"))]
+    for line in lines:
+        bpy.context.scene.collection.objects.link(line)
+    graph = bpy.context.evaluated_depsgraph_get()
+    for line in sorted(lines, key=lambda ob: ob.name):
         label = line.parent
         if not label or label.type != "FONT" or not label.parent:
             continue
-        matrix = zup_to_yup @ compute_world_matrix(line, world_cache)
-        caption = zup_to_yup @ compute_world_matrix(label, world_cache)
+        evaluated = line.evaluated_get(graph)
+        matrix = zup_to_yup @ evaluated.matrix_world
+        caption = zup_to_yup @ label.evaluated_get(graph).matrix_world
         leaders.append({
             "line": line.name, "label": label.name, "owner": label.parent.name,
             "origin": list(caption.translation),
-            "points": [list(matrix @ vertex.co) for vertex in line.data.vertices],
+            "points": [list(matrix @ vertex.co) for vertex in evaluated.data.vertices],
         })
+    for line in lines:
+        bpy.context.scene.collection.objects.unlink(line)
     filtered = {"labels_jg": 0, "degenerate_markers": 0, "non_mesh": 0, "auxiliary_overlays": 0}
     objects_meta: list[dict] = []
 

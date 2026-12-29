@@ -44,3 +44,4 @@ for (const side of ["l", "r"]) {
 }
 assert.equal(quad.wikipedia, "https://en.wikipedia.org/wiki/Quadriceps_femoris_muscle");
 assert.equal(manifest.texts, undefined);
+assert.ok(manifest.study[parts.get("Liver").id].landmarks.length >= 40);

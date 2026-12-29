@@ -75,7 +75,7 @@ The pointer is visible through the structure. Rotate the model to inspect
 the point from another angle. Clear it by returning to the first option.
 
 The optional raw v4 `leaders` array retains the label, line, parent name,
-text origin and vertex positions. The Rust baker projects the endpoint
+text origin and evaluated vertex positions after Blender hook modifiers. The Rust baker projects the endpoint
 farthest from the text origin onto the parent mesh within 6 mm. It omits
 unresolved owners and duplicate captions. Positions refer to the source
 mesh and may differ slightly on reduced levels. No landmark is a quiz target.
