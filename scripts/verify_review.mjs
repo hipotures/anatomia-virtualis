@@ -6,6 +6,8 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ viewport: { width: 720, height: 540 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error));
   page.on("console", m => { if (m.text().startsWith("PASS")) console.log(m.text()); });
   await page.goto(process.env.AV_TEST_URL || "http://127.0.0.1:8080");
   await page.waitForFunction(() => window.__AV__?.scene.systems.size === 7 &&
@@ -98,7 +100,7 @@ try {
     const ctrl = __AV__.vr.vrControls;
     ctrl.twoTrigExplode = {};
     s.setDissection("radial", 0.8, { fastOnly: true });
-    ctrl.lcEl.emit("controllerdisconnected");
+    ctrl.lcEl.emit("controllerdisconnected", { name: "tracked-controls" });
     const observed = new V().setFromMatrixPosition(s.pivotGroup.matrixWorld.clone().invert()
       .multiply(s.getStructureWorldMatrix(id)));
     check(!ctrl.twoTrigExplode && observed.distanceTo(new V(...s.getStructureWorldOffset(id))) < 1e-6,
@@ -169,6 +171,7 @@ try {
     }
     console.log("PASS instructor reset and replay");
   });
+  if (errors.length) throw errors[0];
 } finally {
   await browser.close();
 }

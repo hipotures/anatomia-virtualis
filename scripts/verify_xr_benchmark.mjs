@@ -116,7 +116,7 @@ try {
       checkRestore();
     }
     click("info:test:start");
-    vrControls.rcEl.emit("controllerdisconnected");
+    vrControls.rcEl.emit("controllerdisconnected", { name: "tracked-controls" });
     checkRestore();
     click("info:test:start");
     test.tick(test.since + 4100);
