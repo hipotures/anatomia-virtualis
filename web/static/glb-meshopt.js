@@ -153,6 +153,15 @@ export async function decodeShardGlb(arrayBuffer,schemaVersion=1) {
       }
     }
 
+    let flow;
+    if (prim.attributes._AV_FLOW !== undefined) {
+      const acc = accessors[prim.attributes._AV_FLOW];
+      if (acc?.type !== "VEC4" || acc.componentType !== 5120 || !acc.normalized || acc.count !== vCount)
+        throw new Error("Invalid fiber flow attribute");
+      const raw = decodeBufferView(bufferViews[acc.bufferView], binBytes);
+      if (raw.byteLength !== vCount * 4) throw new Error("Invalid fiber flow length");
+      flow = new Int8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    }
     const extras = node.extras ?? {};
     parts.push({
       structureId: extras.structure_id ?? parts.length,
@@ -161,6 +170,7 @@ export async function decodeShardGlb(arrayBuffer,schemaVersion=1) {
       positions,
       normals,
       tissue,
+      flow,
       hasTissueAttribute: Boolean(tisRaw),
       indices,
     });

@@ -25,6 +25,8 @@ pub struct IndexedMesh {
     pub tri_tissue_ids: Vec<u8>,
     /// Optional per-vertex packed `_AV_TISSUE` (`[tissue_id, ao, curvature, long_coord]`).
     pub vertex_tissue: Vec<[u8; 4]>,
+    /// Optional snorm8 surface tangent and smoothed tendon fraction.
+    pub flow: Vec<[i8; 4]>,
 }
 
 impl IndexedMesh {
@@ -39,6 +41,7 @@ impl IndexedMesh {
             indices,
             tri_tissue_ids: Vec::new(),
             vertex_tissue: Vec::new(),
+            flow: Vec::new(),
         }
     }
 }
@@ -220,6 +223,7 @@ pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
     let multi_tissue = buckets.len() > 1;
     let bucket_count = buckets.len().max(1);
 
+    let mut merged_flow = Vec::new();
     let mut merged_positions: Vec<[f32; 3]> = Vec::new();
     let mut merged_normals: Vec<[f32; 3]> = Vec::new();
     let mut merged_tissue: Vec<[u8; 4]> = Vec::new();
@@ -252,6 +256,9 @@ pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
                     .unwrap_or([tid, 255, 128, 128]);
                 vt[0] = tid;
                 sub_tis.push(vt);
+                if let Some(&v) = mesh.flow.get(idx) {
+                    merged_flow.push(v);
+                }
                 id
             });
             sub_idx.push(new_vi);
@@ -306,6 +313,7 @@ pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
         merged_positions,
         merged_normals,
         merged_tissue,
+        merged_flow,
         merged_indices,
         merged_tri_tissues,
     )
@@ -564,6 +572,27 @@ pub fn build_system_shard_glb(
             }]
         }));
 
+        if !final_mesh.flow.is_empty() {
+            anyhow::ensure!(
+                final_mesh.flow.len() == v_count,
+                "Mismatched flow vertex count"
+            );
+            let data = meshopt::encode_vertex_buffer_level(&final_mesh.flow, 2, Some(0))
+                .context("meshopt encode _AV_FLOW failed")?;
+            let off = append_aligned4(&mut compressed_bin, &data);
+            // Same packed stride and fallback layout as the tissue stream.
+            let mut view = buffer_views[tis_bv].clone();
+            view["byteOffset"] = json!(fallback_byte_len);
+            let ext = &mut view["extensions"]["EXT_meshopt_compression"];
+            ext["byteOffset"] = json!(off);
+            ext["byteLength"] = json!(data.len());
+            fallback_byte_len += tis_uncomp_len;
+            meshes_json[mesh_idx]["primitives"][0]["attributes"]["_AV_FLOW"] =
+                json!(accessors.len());
+            accessors.push(json!({"bufferView":buffer_views.len(),"componentType":5120,"normalized":true,"count":v_count,"type":"VEC4"}));
+            buffer_views.push(view);
+        }
+
         nodes_json.push(json!({
             "name": entry.za_name,
             "mesh": mesh_idx,
@@ -718,6 +747,7 @@ fn filter_single_mesh_degenerates(mesh: &IndexedMesh) -> (IndexedMesh, u64) {
         mesh.positions.clone(),
         mesh.normals.clone(),
         v_tis,
+        mesh.flow.clone(),
         clean_indices,
         clean_tri_tissues,
     );
@@ -728,6 +758,7 @@ fn compact_and_optimize_mesh(
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     vertex_tissue: Vec<[u8; 4]>,
+    flow: Vec<[i8; 4]>,
     indices: Vec<u32>,
     tri_tissue_ids: Vec<u8>,
 ) -> IndexedMesh {
@@ -738,6 +769,7 @@ fn compact_and_optimize_mesh(
             indices: Vec::new(),
             tri_tissue_ids: Vec::new(),
             vertex_tissue: Vec::new(),
+            flow: Vec::new(),
         };
     }
 
@@ -748,6 +780,7 @@ fn compact_and_optimize_mesh(
         pos: [f32; 3],
         nrm: [f32; 3],
         tis: [u8; 4],
+        flow: [i8; 4],
     }
 
     let combined: Vec<PntVertex> = positions
@@ -756,6 +789,7 @@ fn compact_and_optimize_mesh(
         .map(|(i, &pos)| PntVertex {
             pos,
             nrm: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+            flow: flow.get(i).copied().unwrap_or_default(),
             tis: vertex_tissue.get(i).copied().unwrap_or([0, 255, 128, 128]),
         })
         .collect();
@@ -764,7 +798,11 @@ fn compact_and_optimize_mesh(
     let mut out_pos = Vec::with_capacity(compacted.len());
     let mut out_nrm = Vec::with_capacity(compacted.len());
     let mut out_tis = Vec::with_capacity(compacted.len());
+    let mut out_flow = Vec::new();
     for v in compacted {
+        if !flow.is_empty() {
+            out_flow.push(v.flow)
+        }
         out_pos.push(v.pos);
         out_nrm.push(v.nrm);
         out_tis.push(v.tis);
@@ -776,6 +814,7 @@ fn compact_and_optimize_mesh(
         indices: working_indices,
         tri_tissue_ids,
         vertex_tissue: out_tis,
+        flow: out_flow,
     }
 }
 

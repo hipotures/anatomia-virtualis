@@ -17,6 +17,7 @@ self.onmessage = async (event) => {
     const decoded = await decodeShardGlb(buf,event.data.schemaVersion);
     const transferables = [];
     for (const part of decoded.parts) {
+      if (part.flow) transferables.push(part.flow.buffer);
       if(part.indices.length>=768){
         part.faceBounds=faceBounds(part);
         transferables.push(part.faceBounds.buffer);

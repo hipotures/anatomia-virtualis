@@ -8,6 +8,7 @@
 
 mod attachments;
 pub mod attributions;
+mod fibers;
 pub mod output;
 pub mod shard;
 
@@ -674,6 +675,7 @@ fn write_geometry(
 
     // Classify raw per-triangle Blender materials into TissueKind (after license filtering!),
     // compute PCA fiber axes, 1-ring curvature, and local self-cavity AO on unsplit topology.
+    let footprints = fibers::footprints(&report.surface_inputs, &mesh_by_za)?;
     let mut tissue_report = TissueBakeReport::default();
     for s in &mut manifest.structures {
         let Some(ext) = mesh_by_za.get_mut(&s.za_name) else {
@@ -728,6 +730,11 @@ fn write_geometry(
         ext.mesh.tri_tissue_ids = tri_tissues;
 
         let analysis = analyze_and_populate_surface_attributes(&mut ext.mesh);
+        fibers::calculate(
+            &mut ext.mesh,
+            analysis.fiber_axis,
+            footprints.get(&s.za_name),
+        );
         if analysis.distinct_tissues > 1 {
             tissue_report.multi_tissue_objects += 1;
         }
@@ -778,7 +785,8 @@ fn write_geometry(
                     })
                 })
                 .collect();
-            analyze_and_populate_surface_attributes(&mut mesh);
+            let analysis = analyze_and_populate_surface_attributes(&mut mesh);
+            fibers::calculate(&mut mesh, analysis.fiber_axis, footprints.get(&name));
             changed.push(name.clone());
             macro_meshes.insert(name, mesh);
         }
@@ -1369,6 +1377,7 @@ mod tests {
                 TissueKind::Muscle as u8,
             ],
             vertex_tissue: Vec::new(),
+            flow: Vec::new(),
         };
         let analysis = analyze_and_populate_surface_attributes(&mut mesh);
         assert_eq!(analysis.distinct_tissues, 2);

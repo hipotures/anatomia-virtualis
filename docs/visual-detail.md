@@ -11,3 +11,13 @@ license, available TA2 code and linked muscles. Empty lists preserve unmatched
 patches. Only explicit side matches and named parts or heads of a shared muscle
 are linked. Attachments never enter the catalog, search, pins or quizzes.
 These derived assets retain Z-Anatomy licensing separately from the CC0 code.
+
+## Fiber direction
+
+An optional Meshopt-compressed `_AV_FLOW` signed normalized byte VEC4 carries
+the surface tangent (XYZ) and a smoothed tendon fraction (W). On muscle and
+tendon meshes the baker relaxes a scalar field between the nearest points on
+paired patches, computes area-weighted triangle gradients, smooths them and
+projects onto the local tangent plane before splitting material seams. Without
+a pair the field starts from the longitudinal PCA coordinate. This is a visual
+approximation, unsuitable for inferring individual fascicles or force vectors.
