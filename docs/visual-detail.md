@@ -172,3 +172,14 @@ Run `node scripts/verify_visual_detail.mjs` with the same Playwright environment
 as the browser checks. The test checks lazy loading, mobile controls, eight
 exterior channels, shared flow data, real two-color history averaging, projection
 restoration, invalidation and simulated XR teardown.
+
+## Generated source geometry
+
+The extractor evaluates Solidify, Skin and Geometry Nodes on otherwise
+empty, wire or single-face objects before rejecting markers. On the pinned
+archive this adds 86 structures including the gastric mucosa. TA2 aliases
+cover two parenthesized lacunar nodes and the little finger extensor sheath.
+The unsuffixed ulnopisiform ligament is the right counterpart in this source.
+Run `AV_BAKED_DIR=assets/baked node scripts/verify_sources.mjs` after rebuilding.
+Rebuild all optional levels and refresh active sessions together. Numeric
+IDs and the digest used by reference packs change on re-extraction.

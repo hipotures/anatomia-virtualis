@@ -419,11 +419,23 @@ pub fn build_catalog(
             continue;
         }
         let data_norm = obj.za_data_name.as_deref().map(normalize_za_name);
-        let ta2_match = ta2_lookup.get(&norm.canonical_key).copied().or_else(|| {
-            data_norm
-                .as_ref()
-                .and_then(|dn| ta2_lookup.get(&dn.canonical_key).copied())
-        });
+        let key = match norm.canonical_key.as_str() {
+            "intermediate lacunar node" => "(intermediate lacunar node)",
+            "medial lacunar node" => "(medial lacunar node)",
+            "tendon sheath of extensor digiti minimi manus" => {
+                "tendon sheath of extensor digiti minimi of the hand"
+            }
+            other => other,
+        };
+        let ta2_match = ta2_lookup
+            .get(&norm.canonical_key)
+            .or_else(|| ta2_lookup.get(key))
+            .copied()
+            .or_else(|| {
+                data_norm
+                    .as_ref()
+                    .and_then(|dn| ta2_lookup.get(&dn.canonical_key).copied())
+            });
 
         let (ta2_code, name_en, name_la, name_pl, ta2_sys) = if let Some(ta2) = ta2_match {
             matched_structures += 1;
@@ -511,7 +523,12 @@ pub fn build_catalog(
             id,
             ta2_code,
             za_name: obj.za_name.clone(),
-            laterality: norm.laterality,
+            // The right member of this source pair lacks its suffix.
+            laterality: if obj.za_name == "Ulnopisiform ligament" && obj.bbox_max[0] < 0. {
+                av_core::schema::Laterality::Right
+            } else {
+                norm.laterality
+            },
             system_id: system_id.clone(),
             region_id,
             parent_id: None,

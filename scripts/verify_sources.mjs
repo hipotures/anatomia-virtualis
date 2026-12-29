@@ -1,0 +1,25 @@
+// Regression checks specific to the pinned Z-Anatomy archive.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const base = process.env.AV_BAKED_DIR || "assets/baked";
+const read = file => JSON.parse(readFileSync(base + "/" + file));
+const manifest = read("manifest.json");
+const parts = new Map(manifest.structures.map(x => [x.za_name, x]));
+for (const [name, code] of [
+  ["Mucosa of stomach", "2914"],
+  ["Ulnopisiform ligament", "1799"],
+  ["Anterior talofibular ligament.l", "1919"],
+  ["(Intermediate lacunar node).r", "5330"],
+  ["(Medial lacunar node).l", "5329"],
+  ["Tendon sheath of extensor digiti minimi manus.r", "2579"],
+  ["Nucleus of solitary tract.l", "6008"],
+]) {
+  const part = parts.get(name);
+  assert.equal(part?.ta2_code, code, name);
+  assert.ok(part.bbox_min.every((v, i) => v < part.bbox_max[i]));
+}
+assert.equal(parts.get("Ulnopisiform ligament").laterality, "right");
+assert.equal(parts.get("Ulnopisiform ligament.l").laterality, "left");
+assert.equal(parts.get("Mucosa of stomach").parent_id, parts.get("Stomach").id);
+assert.ok(![...parts.keys()].some(k => /\.[ij]$/.test(k)));
+console.log("Verified generated Z-Anatomy objects and TA2 matches");

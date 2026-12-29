@@ -245,7 +245,12 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
                 filtered["non_mesh"] += 1
             continue
 
-        if obj.type == "MESH" and (not obj.data or len(obj.data.polygons) <= 1):
+        # A quad, edge chain or empty generator can become a real anatomical
+        # surface. Keep rejecting ordinary label leaders before evaluation.
+        if obj.type == "MESH" and (not obj.data or (
+            len(obj.data.polygons) <= 1
+            and not any(m.type in {"SOLIDIFY", "SKIN", "NODES"} for m in obj.modifiers)
+        )):
             filtered["degenerate_markers"] += 1
             continue
         if obj.type == "CURVE" and (
