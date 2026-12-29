@@ -4,6 +4,7 @@
 import {
   appendSplitTriangles,
   SPLIT_MARGIN,
+  STATIC_CUT_MARGIN,
   collectDrilldownSet,
   collectLocalExplodeSet,
   collectParentBranchSet,
@@ -49,6 +50,8 @@ import {
 } from "./vr-logic.js";
 
 const COLOR_WHITE = 0xffffff;
+const SWEEP_PIVOT_Y = .9, SWEEP_TRAVEL = .025, SWEEP_MIN_DOT = Math.cos(Math.PI / 60);
+const SWEEP_CHORD = Math.sqrt(2 * (1 - SWEEP_MIN_DOT));
 const COLOR_HOVER = 0x5eead4; // Crisp retro-tech teal hover sentinel
 const COLOR_SELECT = 0x22d3ee; // High-contrast cyan selection sentinel (triggers cyan Fresnel rim)
 
@@ -1468,7 +1471,9 @@ export class AnatomyScene {
         const hx = s.bbox_max[0] - cx;
         const hy = s.bbox_max[1] - cy;
         const hz = s.bbox_max[2] - cz;
-        this._structureBounds.set(s.id, { cx, cy, cz, hx, hy, hz, r: Math.hypot(hx, hy, hz) });
+        const r = Math.hypot(hx, hy, hz);
+        const sweep = SWEEP_CHORD * Math.hypot(cx, cy - SWEEP_PIVOT_Y, cz);
+        this._structureBounds.set(s.id, { cx, cy, cz, hx, hy, hz, r, sweep });
       }
     }
     this.telemetry.clipTotalCount = manifest.structures.length;
@@ -1660,6 +1665,9 @@ export class AnatomyScene {
         vertexCount: range.vertexCount,
         indexStart: range.indexStart,
         indexCount: range.indexCount,
+        cutMargin: part.expands === false ? STATIC_CUT_MARGIN : SPLIT_MARGIN,
+        box: this._structureBounds.get(part.structureId),
+        instanceId,
         packedStart: -1,
       });
     }
@@ -2819,13 +2827,11 @@ float avNoise3(vec3 x) {
     // Bound the entire swept plane at each box, including rotation about the
     // middle of the body. The GPU and picker still use the exact current plane.
     const moving = this.state.clipAxis === "freehand";
-    const pivotY = 0.9, travel = 0.025, minDot = 0.999;
-    const chord = Math.sqrt(2 * (1 - minDot));
     if (
       !force && moving && this._cullPlaneValid &&
       Math.abs(this._cullTmpLocalPlane.constant - this._lastCullPlane.constant +
-        pivotY * (this._cullTmpLocalPlane.normal.y - this._lastCullPlane.normal.y)) < travel &&
-      this._cullTmpLocalPlane.normal.dot(this._lastCullPlane.normal) > minDot
+        SWEEP_PIVOT_Y * (this._cullTmpLocalPlane.normal.y - this._lastCullPlane.normal.y)) < SWEEP_TRAVEL &&
+      this._cullTmpLocalPlane.normal.dot(this._lastCullPlane.normal) > SWEEP_MIN_DOT
     ) {
       return;
     }
@@ -2850,10 +2856,10 @@ float avNoise3(vec3 x) {
           : null;
       let changed = false;
 
-      for (const [instId, structId] of rec.partsByBatchIndex.entries()) {
+      for (const [structId, range] of rec.partIndexRanges) {
         let culled = false;
         if (canCullMode && !this.detachedTransforms.has(structId)) {
-          const sp = this._structureBounds.get(structId);
+          const sp = range.box;
           if (sp) {
             const cx = sysOff ? sp.cx + sysOff[0] : sp.cx;
             const cy = sysOff ? sp.cy + sysOff[1] : sp.cy;
@@ -2862,10 +2868,11 @@ float avNoise3(vec3 x) {
             if (moving) {
               // The support radius can grow by at most chord * r as the plane
               // rotates. The circumscribed sphere bounds it in every direction.
-              radius = Math.min(sp.r, radius + chord * sp.r);
-              radius += travel + chord * Math.sqrt(cx*cx + (cy-pivotY)**2 + cz*cz);
+              radius = Math.min(sp.r, radius + SWEEP_CHORD * sp.r);
+              radius += SWEEP_TRAVEL + (sysOff
+                ? SWEEP_CHORD * Math.hypot(cx, cy - SWEEP_PIVOT_Y, cz) : sp.sweep);
             }
-            culled = nx * cx + ny * cy + nz * cz + d < -radius - SPLIT_MARGIN;
+            culled = nx * cx + ny * cy + nz * cz + d < -radius - range.cutMargin;
           }
         }
         const wasCulled = this._clipCulledIds.has(structId);
@@ -2873,10 +2880,10 @@ float avNoise3(vec3 x) {
           if (culled) this._clipCulledIds.add(structId);
           else this._clipCulledIds.delete(structId);
           const s = this.structuresById.get(structId);
-          if (s) {
-            batched.setVisibleAt(instId, !culled && isStructureVisible(s, this.state));
+          if (s && isStructureVisible(s, this.state)) {
+            batched.setVisibleAt(range.instanceId, !culled);
+            changed = true;
           }
-          changed = true;
         }
       }
 

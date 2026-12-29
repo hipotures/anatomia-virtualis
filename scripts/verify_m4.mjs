@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
   appendSplitTriangles,
+  STATIC_CUT_MARGIN,
   collectDrilldownSet,
   computeDrilldownFraming,
   computeFreehandClippingPlane,
@@ -68,6 +69,13 @@ for (const Index of [Uint16Array, Uint32Array]) {
     new Uint8Array(9), a, b, offsets);
   assert.deepEqual([...a.slice(0, offsets.a)], [0, 0, 0, 1, 2, 3, 2, 4, 6, 7, 1, 3, 8, 2, 3]);
   assert.deepEqual([...b.slice(0, offsets.b)], [4, 5, 6, 2, 4, 6, 7, 1, 3, 8, 2, 3]);
+  // The final triangle lies just outside the static margin. Only an
+  // expanded strand needs to keep it in both halves.
+  const tight = { a: 0, b: 0 };
+  appendSplitTriangles(indices, positions, { vertexStart: 1, vertexCount: 8, cutMargin: STATIC_CUT_MARGIN },
+    { normal: { x: scale, y: -scale, z: 0 }, constant: -scale },
+    new Uint8Array(9), a, b, tight);
+  assert.deepEqual([...b.slice(0, tight.b)], [4, 5, 6, 2, 4, 6, 7, 1, 3]);
 }
 console.log("[PASS] Split triangle partition, winding and margin for both index widths");
 

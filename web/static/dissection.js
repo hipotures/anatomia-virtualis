@@ -592,17 +592,19 @@ function lerp(a, b, t) {
 // Allow for the tissue shader's 1.9 mm strand expansion at 0.25x hand scale
 // with the shortest height preset. Split planes use body-local metres.
 export const SPLIT_MARGIN = 0.008;
+export const STATIC_CUT_MARGIN = 0.00025;
 
 // Only called for structures whose bounds overlap the split. Mark vertices
 // once, then preserve winding and source order in each half. Crossing triangles
 // stay in both index buffers for exact GPU clipping as the halves move apart.
 export function appendSplitTriangles(indices, positions, range, plane, sides, a, b, offsets) {
   const { x, y, z } = plane.normal;
+  const margin = range.cutMargin ?? SPLIT_MARGIN;
   const end = range.vertexStart + range.vertexCount;
   for (let i = range.vertexStart; i < end; i++) {
     const p = i * 3;
     const d = x * positions[p] + y * positions[p + 1] + z * positions[p + 2] + plane.constant;
-    sides[i] = d > SPLIT_MARGIN ? 1 : d < -SPLIT_MARGIN ? 2 : 3;
+    sides[i] = d > margin ? 1 : d < -margin ? 2 : 3;
   }
   let ia = offsets.a, ib = offsets.b;
   for (let i = 0; i < indices.length; i += 3) {

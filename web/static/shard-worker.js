@@ -34,6 +34,16 @@ self.onmessage = async (event) => {
     const decoded = await decodeShardGlb(buf,event.data.schemaVersion);
     const transferables = [];
     for (const part of decoded.parts) {
+      // Mirror the material's minimum strand thickness, including mixed
+      // tissue parts. A dominant class alone cannot rule out expansion.
+      part.expands = false;
+      for (let i = 0; i < part.tissue.length; i += 4) {
+        const id = part.tissue[i];
+        if (id === 16 || (id >= 11 && id <= 14)) {
+          part.expands = true;
+          break;
+        }
+      }
       // Local picking and overlay indices can use a byte on small parts.
       // Leave 255 available for the WebGL fixed primitive restart index.
       if (part.positions.length <= 255 * 3 && part.indices.every(i => i < 255)) {
