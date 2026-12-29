@@ -47,14 +47,48 @@ pub fn read_glb_meshes(glb_bytes: &[u8]) -> Result<Vec<ExtractedGlbMesh>> {
     read_geometry(glb_bytes, false)
 }
 
-fn correct_reflection(indices: &mut [u32], normals: &mut [[f32; 3]]) {
-    // Blender recalculates these normals from the transformed, still reversed faces.
+fn reverse_surface(indices: &mut [u32], normals: &mut [[f32; 3]]) {
+    // The Blender dump carries normals recalculated from the same faces.
     for triangle in indices.as_chunks_mut::<3>().0 {
         triangle.swap(1, 2);
     }
     for value in normals.iter_mut().flatten() {
         *value = -*value;
     }
+}
+
+// Two audited closed Z-Anatomy shells are inward even before mirroring.
+// Restrict the exception to the source meshes we checked. An upstream fix
+// must pass through unchanged, as must sheets and cavity walls elsewhere.
+fn inward_labrum(
+    name: &str,
+    triangles: usize,
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+) -> bool {
+    if !matches!(
+        (name, triangles),
+        ("Acetabular labrum.l" | "Acetabular labrum.r", 352)
+            | ("Glenoid labrum.l" | "Glenoid labrum.r", 214)
+    ) || positions.is_empty()
+        || normals.len() != positions.len()
+    {
+        return false;
+    }
+    // Require inward normals at all six axial extrema after parity correction.
+    (0..3).all(|axis| {
+        let mut lo = 0;
+        let mut hi = 0;
+        for (i, p) in positions.iter().enumerate() {
+            if p[axis] < positions[lo][axis] {
+                lo = i;
+            }
+            if p[axis] > positions[hi][axis] {
+                hi = i;
+            }
+        }
+        normals[lo][axis] > 0.5 && normals[hi][axis] < -0.5
+    })
 }
 
 fn read_geometry(glb_bytes: &[u8], require_parity: bool) -> Result<Vec<ExtractedGlbMesh>> {
@@ -65,9 +99,9 @@ fn read_geometry(glb_bytes: &[u8], require_parity: bool) -> Result<Vec<Extracted
         .context("glb is missing its binary buffer chunk")?;
     let views: Vec<gltf::buffer::View<'_>> = doc.views().collect();
 
-    let require_parity = require_parity
-        || doc.as_json().asset.generator.as_deref()
-            == Some("anatomia-virtualis extract_z_anatomy.py");
+    let blender_dump =
+        doc.as_json().asset.generator.as_deref() == Some("anatomia-virtualis extract_z_anatomy.py");
+    let require_parity = require_parity || blender_dump;
     let mut out = Vec::new();
     let mut keys = BTreeSet::new();
     for node in doc.nodes() {
@@ -109,9 +143,12 @@ fn read_geometry(glb_bytes: &[u8], require_parity: bool) -> Result<Vec<Extracted
                 .unwrap_or_else(|| (0..positions.len() as u32).collect());
 
             if reflected == Some(true) {
-                correct_reflection(&mut indices, &mut normals);
+                reverse_surface(&mut indices, &mut normals);
             }
             let tri_count = indices.len() / 3;
+            if blender_dump && inward_labrum(key, tri_count, &positions, &normals) {
+                reverse_surface(&mut indices, &mut normals);
+            }
             let mut material_slots = Vec::new();
             let mut tri_material_slots = Vec::new();
 
@@ -1085,9 +1122,27 @@ mod tests {
     fn reflected_sheet_reverses_faces_and_normals_without_reordering_triangles() {
         let mut indices = [0, 1, 2, 1, 3, 2];
         let mut normals = [[0., 0., -1.]; 4];
-        correct_reflection(&mut indices, &mut normals);
+        reverse_surface(&mut indices, &mut normals);
         assert_eq!(indices, [0, 2, 1, 1, 2, 3]);
         assert_eq!(normals, [[0., 0., 1.]; 4]);
+    }
+
+    #[test]
+    fn only_audited_inward_shells_receive_a_source_correction() {
+        let p = [
+            [1., 0., 0.],
+            [-1., 0., 0.],
+            [0., 2., 0.],
+            [0., -2., 0.],
+            [0., 0., 3.],
+            [0., 0., -3.],
+        ];
+        let inward = p.map(|x| x.map(|v| -v));
+        let name = "Glenoid labrum.r";
+        assert!(inward_labrum(name, 214, &p, &inward));
+        assert!(!inward_labrum(name, 214, &p, &p));
+        assert!(!inward_labrum(name, 215, &p, &inward));
+        assert!(!inward_labrum("Other.r", 214, &p, &inward));
     }
 
     #[test]

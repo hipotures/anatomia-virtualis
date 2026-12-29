@@ -58,6 +58,7 @@ To keep the minimal Blender dumper, offline Rust baker, HTTP/SSE server, and bro
 1. **`scripts/extract_z_anatomy.py` → `av-bake`**
    - `raw_geometry.glb`: Binary glTF 2.0 containing world-space flattened anatomical mesh nodes (parents unparented with world transforms baked, `.j`/`.g` labels and `<= 1` polygon markers excluded). Every exported node carries `extras.za_name` (exact original Blender object name) and `extras.za_collections` (array of Blender collection names).
    - Raw v3 requires a boolean `extras.av_reflected` per GLB node, derived from the determinant of the complete Blender world transform. Rust reverses faces and recalculated normals once before tissue analysis, simplification and anchor generation. Re-extract older Blender dumps, including Macro, before baking. The baked wire format stays at v2.
+   - The pinned Blender source also has inward acetabular and glenoid labra before mirroring. Each raw shell has paired, opposite edges and the normals point inward at all six axis extremes after parity correction. Rust reverses only those named Blender meshes with the reviewed triangle counts (352 and 214 respectively) and inward extrema. M7 checks outward winding and normal agreement at LOD0. Signed volume alone never drives a correction.
    - `raw_scene_meta.json`:
      ```json
      {
