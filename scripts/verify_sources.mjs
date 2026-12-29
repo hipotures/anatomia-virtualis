@@ -42,3 +42,5 @@ for (const side of ["l", "r"]) {
   const mark = manifest.study[part.id].landmarks.find(l => l.name_en === "Greater trochanter");
   assert.ok(mark.point.every((p,i) => part.bbox_min[i] <= p && p <= part.bbox_max[i]));
 }
+assert.equal(quad.wikipedia, "https://en.wikipedia.org/wiki/Quadriceps_femoris_muscle");
+assert.equal(manifest.texts, undefined);

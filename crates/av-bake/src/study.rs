@@ -168,3 +168,50 @@ fn leaders_project_to_faces_edges_and_collapsed_segments() {
     assert_eq!(near(Vec3::ONE), Vec3::new(0.5, 0.5, 0.));
     assert_eq!(nearest(Vec3::ONE, Vec3::ZERO, Vec3::ZERO, Vec3::X), Vec3::X);
 }
+
+// Publish one explicit reference per source entry. The embedded prose stays offline.
+fn wikipedia(body: &str) -> Option<String> {
+    body.split_whitespace().find_map(|token| {
+        let path = token
+            .strip_prefix("https://")
+            .or_else(|| token.strip_prefix("http://"))?;
+        let (language, article) = path.split_once(".wikipedia.org/wiki/")?;
+        if !matches!(language, "en" | "fr" | "pl")
+            || article.is_empty()
+            || article.contains([':', '?', '\\', '<', '>', '"'])
+            || article.starts_with(['/', '.'])
+        {
+            return None;
+        }
+        Some(format!("https://{path}"))
+    })
+}
+
+pub fn links(manifest: &mut AtlasManifest, raw: &RawSceneMeta) {
+    for s in &manifest.structures {
+        let name = s
+            .za_name
+            .strip_suffix(".l")
+            .or_else(|| s.za_name.strip_suffix(".r"))
+            .unwrap_or(&s.za_name);
+        if let Some(url) = raw.texts.get(name).and_then(|body| wikipedia(body)) {
+            manifest.study.entry(s.id).or_default().wikipedia = Some(url);
+        }
+    }
+}
+
+#[test]
+fn keep_only_article_links_from_known_wikipedia_hosts() {
+    assert_eq!(
+        wikipedia("Body\nhttp://en.wikipedia.org/wiki/Test_(example)").as_deref(),
+        Some("https://en.wikipedia.org/wiki/Test_(example)")
+    );
+    for token in [
+        "javascript:alert(1)",
+        "https://en.wikipedia.org@example.com/wiki/X",
+        "https://en.wikipedia.org/wiki/Special:Random",
+        "https://example.com/wiki/X",
+    ] {
+        assert!(wikipedia(token).is_none());
+    }
+}

@@ -98,7 +98,7 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
         dt.objects = list(df.objects)
         dt.collections = list(df.collections)
         dt.materials = list(df.materials)
-        dt.texts = [t for t in df.texts if t == "Translations"]
+        dt.texts = list(df.texts)
 
     if "Translations" in bpy.data.texts:
         (out_dir / "translations.csv").write_text(
@@ -409,6 +409,7 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
 
     meta_payload = {
         "leaders": leaders,
+        "texts": {t.name: t.as_string() for t in bpy.data.texts if t.name != "Translations"},
         "schema_version": SCHEMA_VERSION,
         "blender_version": bpy.app.version_string,
         "source_blend": blend_path.name,

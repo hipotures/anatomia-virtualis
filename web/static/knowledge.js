@@ -156,6 +156,21 @@ export function renderStudyCard(scene, ui, part, body, study) {
   if (part.name_pl === part.name_la)
     add("small", "PL = LA · " + text("translation unconfirmed", "tłumaczenie niepotwierdzone"));
   const code = String(part.ta2_code);
+  if (study?.wikipedia) {
+    try {
+      const link = new URL(study.wikipedia);
+      const lang = link.hostname.split(".")[0];
+      if (["en", "fr", "pl"].includes(lang) && link.origin === "https://" + lang + ".wikipedia.org" &&
+          link.pathname.startsWith("/wiki/") && !link.username && !link.password) {
+        const title = decodeURIComponent(link.pathname.slice(6)).replaceAll("_", " ");
+        const a = add("a", "Wikipedia · " + lang.toUpperCase() + " · " + title + " ↗");
+        a.className = "av-reading-link";
+        a.href = link.href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      }
+    } catch { /* An invalid source link must not prevent the study card from rendering. */ }
+  }
   const card = cards.find((c) => c[0] === code);
   const related = cards.filter((c) => [...c[5], ...c[6], ...c[7]].includes(Number(code)));
   if (!card && !related.length) return;

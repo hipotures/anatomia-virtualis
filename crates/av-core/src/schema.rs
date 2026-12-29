@@ -63,6 +63,8 @@ pub struct RawObjectMeta {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RawSceneMeta {
     #[serde(default)]
+    pub texts: BTreeMap<String, String>,
+    #[serde(default)]
     pub leaders: Vec<RawLeader>,
     pub schema_version: u32,
     pub blender_version: String,
@@ -221,6 +223,8 @@ pub struct StructureRecord {
 /// Study overlays are loaded with a single inspector record, outside the initial API manifest.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StudyInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wikipedia: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub landmarks: Vec<Landmark>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

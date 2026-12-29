@@ -79,3 +79,9 @@ text origin and vertex positions. The Rust baker projects the endpoint
 farthest from the text origin onto the parent mesh within 6 mm. It omits
 unresolved owners and duplicate captions. Positions refer to the source
 mesh and may differ slightly on reduced levels. No landmark is a quiz target.
+
+**Wikipedia** opens an external article only on an explicit click. The link
+shows the actual article title and language because some entries refer to a
+larger group. The raw v4 optional text map is local to the extractor and baker.
+Only an allowlisted Wikipedia URL from the matching source text is included
+in the detail response. No embedded prose is served or sent for translation.

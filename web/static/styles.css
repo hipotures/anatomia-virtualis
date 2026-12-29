@@ -578,3 +578,11 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
 #toggle-surface[aria-pressed="true"] { background: color-mix(in srgb, var(--tm-accent) 25%, transparent); border-color: var(--tm-accent); }
 #toggle-surface[aria-busy="true"] { opacity: .65; }
 @media (pointer: coarse) { #toggle-surface { min-height: 44px; } }
+.av-reading-link {
+  display: block;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+  color: #66ced6;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
