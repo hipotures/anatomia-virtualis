@@ -808,9 +808,9 @@ fn write_geometry(
         manifest.provenance.source_sha256 =
             sha256_hex(format!("{}:{hash}:fit.1", report.extraction_sha256).as_bytes());
         if let Some(donor) = donor_digest {
-            manifest.provenance.dataset_revision.push_str("+za.3");
+            manifest.provenance.dataset_revision.push_str("+za.4");
             manifest.provenance.source_sha256 = sha256_hex(
-                format!("{}:{donor}:za.3", manifest.provenance.source_sha256).as_bytes(),
+                format!("{}:{donor}:za.4", manifest.provenance.source_sha256).as_bytes(),
             );
             for record in &mut manifest.attributions {
                 if matches!(

@@ -67,6 +67,12 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 - [ ] Check study hints, exam isolation and scene restoration after leaving XR.
 - [ ] Measure frame pacing and memory during optional Ultra and Macro loading.
 
+## Experimental female reconstruction (optional)
+
+- [ ] Select the reconstruction before entering VR and MR. Verify that the inspector distinguishes HRA, Denver and fitted donor parts in both eyes and languages.
+- [ ] Inspect the abdominal wall, fingers, knees and ankles from both sides. Check for gaps, crossings and unstable occlusion during sectioning and LOD changes.
+- [ ] Verify first contour load, return to internal systems, nerve highlighting and attachment overlays. Record memory peaks, draw calls and stereo frame times at 72 Hz for the exact atlas revision.
+
 ## Watch scenarios
 
 - [ ] Follow the seven-system carousel through its return to the wide view. Check the stationary viewer during the pass, the 60° Radial turn, and the closing theatre inscription. Pause and resume during motion.

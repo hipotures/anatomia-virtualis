@@ -138,6 +138,22 @@ if (manifest.surface) {
   console.log(`[PASS] Exterior: ${channels.size} channels, ${meta.triangle_count} triangles, ${bytes.length} bytes`);
 }
 
+const wall = Array(5).fill(-Infinity), omentum = Array(5).fill(-Infinity);
+
+// Compare anterior extents in thin bands on the full-resolution mesh.
+// This catches a draped omentum covering the anterior abdominal wall.
+// Overlapping height ranges alone do not prove local surface clearance.
+function sampleAbdomen(part) {
+  const target = part.zaName === "VH_F_omentum" ? omentum : wall;
+  if (target === wall && !/^Rectus abdominis muscle\.[lr]$/.test(part.zaName)) return;
+  for (let k=0; k<part.positions.length; k+=3) {
+    const x = part.positions[k] * 1000, y = part.positions[k+1] * 1000;
+    if (Math.abs(x + 8) > 46) continue;
+    const i = Math.floor((y-870)/30);
+    if (i>=0 && i<target.length) target[i] = Math.max(target[i], part.positions[k+2]);
+  }
+}
+
 const tissuesByZa = new Map(); // za_name -> Set<tissueId> on LOD0
 for (const lod of ["lod1", "lod0"]) {
   let totalTris = 0;
@@ -160,6 +176,7 @@ for (const lod of ["lod1", "lod0"]) {
 
     for (const part of decoded.parts) {
       assert.equal(part.hasTissueAttribute, true, `${sys.id} (${lod}) missing _AV_TISSUE`);
+      if (fitted && lod === "lod0") sampleAbdomen(part);
       const pos = part.positions;
       const idx = part.indices;
       const tis = part.tissue;
@@ -280,6 +297,11 @@ for (const lod of ["lod1", "lod0"]) {
   if (lod === "lod1") {
     assert.ok(totalTris <= 800000, `LOD1 triangle count ${totalTris} exceeds 800k Quest budget`);
   }
+}
+
+if (fitted) {
+  assert.ok(wall.every((z,i) => Number.isFinite(omentum[i]) && z > omentum[i]),
+    "Inspect abdominal wall and omentum extents " + JSON.stringify({wall, omentum}));
 }
 
 // 4. Verify all 6 reference anatomical objects from the audit

@@ -17,6 +17,28 @@ Measured metrics recorded from real upstream Z-Anatomy source inputs (no estimat
 | `License.txt` SHA-256 | `5f69a4cd7087f9f254eea2ba65240f21b2d99d1abf46939608f16980ef1a1fe` (`463` bytes) |
 | `Startup.blend` (unpacked) | `293 MB` (Blender `3.05` 64-bit) |
 
+## Experimental female reconstruction (2026-12-29)
+
+Rust release bake on Linux x86-64, AMD Ryzen 9 7950X3D, four available
+logical CPUs, Z-Anatomy raw v4 from Blender 3.6.23. Source revision
+`united-female/v1.10+fit.1+za.4`, combined digest
+`d1a2cfcae36722c1f2c6a5de03cea539f4d19ecef9e3fbb80a4b72d6f6dc54a1`.
+The [registration report](female-reconstruction.md#registration-diagnostics)
+covers source alignment independently of compression.
+
+| Internal systems | Triangles | Compressed bytes |
+|---|---:|---:|
+| LOD1 | 740,134 | 9,567,612 |
+| LOD0 | 3,583,331 | 25,325,192 |
+
+Node 22 Meshopt decode on both levels found zero degenerate triangles,
+zero mixed-tissue triangles and no missing pin anchors across 2,611
+structures. The greatest measured anchor distance was 0.058 mm.
+The separate contour used 119,980 triangles and 509,664 bytes.
+Headless Chromium exercised the catalog switch, source labels, attachment
+overlay and contour at 390 × 844 and 1024 × 750 using SwiftShader.
+Physical phone and Quest GPU timings remain unmeasured.
+
 ## Atlas surface detail (2026-12-29)
 
 On the environment and inputs above, three independent Blender 3.6.23 processes with `--factory-startup --threads 1` produced identical raw v4 geometry, metadata and translations. The GLB SHA-256 was `9a511410ee66b105daedb9e4c8a008dfcf887f8022faa524ed3ce7139475ebfa` for 3,788 objects and 6,072,148 triangles. The Oesophagus-profile dependency cycle warning remains. Before the empty-slot fix, one extraction had 312 unassigned triangles on the ethmoid. Of all mesh streams compared, only that material index stream differed.

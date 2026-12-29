@@ -37,8 +37,6 @@ if (m.provenance.dataset_revision.includes("+za.")) {
   for (const name of ["Frontal bone","Clavicle.l","Third rib.r","Scapula.l","Humerus.r","Calcaneus.l"]) {
     assert.equal(byName.get(name)?.attribution_id,"z-anatomy-bodyparts3d",name);
   }
-}
-if (m.provenance.dataset_revision.endsWith("+za.3")) {
   for (const [name,system] of [["Radial artery.l","vascular"],["Median nerve.l","nervous"],
     ["Acromial part of deltoid muscle.l","muscular"]]) {
     assert.equal(byName.get(name)?.system_id,system,name);
@@ -49,8 +47,6 @@ if (m.provenance.dataset_revision.endsWith("+za.3")) {
   assert.ok(!m.structures.some(s=>/penis|testicular|scrotal|prostate|genital branch/i.test(s.za_name)));
   const nativeCodes = new Set(m.structures.filter(s=>/^VH/.test(s.za_name)).map(s=>s.ta2_code).filter(Boolean));
   assert.ok(!m.structures.some(s=>!/^VH/.test(s.za_name)&&nativeCodes.has(s.ta2_code)));
-}
-if (m.provenance.dataset_revision.includes("+za.")) {
   const audit = b.registration;
   const outside = Object.values(audit.outside_samples).reduce((a,b)=>a+b,0);
   assert.ok(audit.envelope_samples > 200000);
@@ -61,6 +57,12 @@ if (m.provenance.dataset_revision.includes("+za.")) {
   assert.equal(Object.keys(audit.joint_vertex_gap_um).length,9);
   for (const [pair, um] of Object.entries(audit.joint_vertex_gap_um)) {
     assert.ok(um < 5000, pair);
+  }
+  for (const side of [".l", ".r"]) {
+    for (const name of ["Femoral artery", "Deep femoral artery", "Femoral vein", "Great saphenous vein"]) {
+      assert.ok(byName.has(name + side));
+      assert.equal(audit.bone_crossings[name + side], undefined, name + side);
+    }
   }
   const crossings = Object.entries(audit.bone_crossings);
   assert.ok(crossings.length > 0);

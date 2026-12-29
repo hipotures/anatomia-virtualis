@@ -49,7 +49,24 @@ fn axial(p: Vec3) -> Vec3 {
             [1720., 1662., -6., 0.91, -52., 0.91],
         ],
     );
-    Vec3::new(cx + p.x * sx, y, cz + p.z * sz)
+    // The anterior wall follows the reference omentum and transverse
+    // colon. Fade the correction out toward the spine and lateral trunk.
+    let anterior = mix(
+        y,
+        &[
+            [800., 0.],
+            [840., 22.],
+            [871., 36.],
+            [900., 31.],
+            [945., 27.],
+            [992., 35.],
+            [1015., 30.],
+            [1042., 10.],
+            [1090., 0.],
+        ],
+    )[1];
+    let wall = ramp(p.z, -15., 75.) * (1. - ramp(p.x.abs(), 67., 165.));
+    Vec3::new(cx + p.x * sx, y, cz + p.z * sz + wall * anterior)
 }
 
 // Oblique wrist frame, with independent centerlines for the palm and
@@ -145,9 +162,28 @@ fn leg(p: Vec3) -> Vec3 {
     let foot = (1. - ramp(p.y, 60., 160.)) * ramp(p.z, -54., 110.);
     let side = p.x.signum();
     let xoff = (p.x.abs() - x) * (0.94 - 0.26 * foot);
+    // Match the medial leg surface, especially the knee and proximal
+    // thigh. The same field carries fascia, nerves and vascular branches.
+    let medial = mix(
+        y,
+        &[
+            [315., 0.],
+            [385., 11.],
+            [445., 30.],
+            [528., 38.],
+            [610., 27.],
+            [680., 29.],
+            [748., 34.],
+            [818., 0.],
+        ],
+    )[1];
     let spread = tx + (xoff - foot * 3.) - p.x.abs();
+    let lateral = p.x.abs() + spread * ramp(p.x.abs(), 0., 60.);
+    // Taper before the femoral shaft. A taper wider than the largest
+    // offset keeps the transverse mapping strictly increasing.
+    let inner = medial * ramp(lateral, 0., 26.) * ((76. - lateral) / 46.).clamp(0., 1.);
     Vec3::new(
-        side * (p.x.abs() + spread * ramp(p.x.abs(), 0., 60.)) - 9.,
+        side * (lateral + inner) - 9.,
         y + 14. * foot * (1. - ramp(p.y, 15., 70.)),
         tz + (p.z - z) * (1.01 - 0.04 * foot) + 5. - 9. * ramp(p.x, -45., 45.),
     )
