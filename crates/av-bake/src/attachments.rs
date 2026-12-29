@@ -61,6 +61,67 @@ pub fn link(inputs: &mut BTreeMap<String, SurfaceInput>, structures: &[Structure
     }
 }
 
+pub fn overlays(
+    manifest: &mut av_core::schema::AtlasManifest,
+    inputs: &BTreeMap<String, SurfaceInput>,
+    raw: &av_core::schema::RawSceneMeta,
+    geometry: &std::collections::HashMap<String, crate::ExtractedGlbMesh>,
+) -> anyhow::Result<()> {
+    let parts: BTreeMap<_, _> = manifest
+        .structures
+        .iter()
+        .map(|s| (&s.za_name, s))
+        .collect();
+    for obj in &raw.objects {
+        let Some(input) = inputs.get(&obj.za_name) else {
+            continue;
+        };
+        if input.collection != PATCHES || input.muscles.is_empty() {
+            continue;
+        }
+        let Some(bone) = obj
+            .parent_za_name
+            .as_ref()
+            .and_then(|k| parts.get(k))
+            .filter(|s| s.system_id == "skeletal")
+        else {
+            continue;
+        };
+        let Some((_, origin)) = patch(&obj.za_name) else {
+            continue;
+        };
+        let mesh = &geometry[&obj.za_name].mesh;
+        let mut positions = Vec::with_capacity(mesh.positions.len() * 3);
+        for &v in mesh.positions.iter().flatten() {
+            let q = (v * 10_000.).round();
+            anyhow::ensure!(
+                (i16::MIN as f32..=i16::MAX as f32).contains(&q),
+                "Attachment outside atlas range: {}",
+                obj.za_name
+            );
+            positions.push(q as i16);
+        }
+        for name in &input.muscles {
+            let Some(muscle) = parts.get(name) else {
+                continue;
+            };
+            manifest
+                .study
+                .entry(muscle.id)
+                .or_default()
+                .attachments
+                .push(av_core::schema::Attachment {
+                    source: obj.za_name.clone(),
+                    bone: bone.id,
+                    origin,
+                    positions: positions.clone(),
+                    indices: mesh.indices.clone(),
+                });
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

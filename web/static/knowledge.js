@@ -60,7 +60,7 @@ const cards = [
     knee,
   ],
 ];
-export function renderStudyCard(scene, ui, part, body) {
+export function renderStudyCard(scene, ui, part, body, study) {
   const pl = ui.lang === "pl";
   const text = (en, polish) => (pl ? polish : en);
   const container = document.createElement("section");
@@ -80,6 +80,21 @@ export function renderStudyCard(scene, ui, part, body) {
     b.onclick = fn;
   }
   const all = [...scene.structuresById.values()];
+  if (study?.attachments?.length) {
+    const active = scene.studyOverlay?.mode === "attachments";
+    button(active ? text("Close attachment view", "Zamknij przyczepy") :
+      text("Show attachments", "Pokaż przyczepy"),
+      () => scene.studyOverlay.toggle(part, study, "attachments"));
+    if (active) {
+      for (const origin of [true, false]) {
+        const bones = new Set(study.attachments.filter(p => p.origin === origin).map(p => p.bone));
+        if (!bones.size) continue;
+        const label = origin ? text("Origin", "Przyczep początkowy") : text("Insertion", "Przyczep końcowy");
+        const names = [...bones].map(id => ui.formatName(scene.structuresById.get(id)));
+        add("div", label + " · " + names.join(", ")).style.color = origin ? "#ffac45" : "#34e6c6";
+      }
+    }
+  }
   const pair = all.find(
     (p) =>
       p.za_name === part.za_name.replace(/\.([lr])$/, (_, s) => (s === "l" ? ".r" : ".l")) &&

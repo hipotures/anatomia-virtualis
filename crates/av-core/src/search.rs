@@ -71,6 +71,8 @@ pub struct RegionPreset {
 /// Full detail payload returned by `/api/v1/structures/{id}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructureDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study: Option<crate::schema::StudyInfo>,
     pub structure: StructureRecord,
     pub system: Option<SystemDef>,
     pub attribution: Option<AttributionRecord>,
@@ -249,6 +251,7 @@ impl AtlasCatalog {
             .unwrap_or_default();
 
         Some(StructureDetail {
+            study: self.manifest.study.get(&id).cloned(),
             structure,
             system,
             attribution,
@@ -517,6 +520,7 @@ mod tests {
                 ),
             ],
             surface: None,
+            study: Default::default(),
             attributions: vec![AttributionRecord {
                 id: "z-anatomy-bodyparts3d".to_string(),
                 title: "Z-Anatomy".to_string(),

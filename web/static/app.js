@@ -98,7 +98,7 @@ async function boot() {
       regionLayerCount: regionLayer.count,
     });
     if(currentDetail?.structure&&!scene.state.examMode)
-      renderStudyCard(scene,ui,currentDetail.structure,ui.els.inspectorBody);
+      renderStudyCard(scene,ui,currentDetail.structure,ui.els.inspectorBody,currentDetail.study);
   }
 
   function syncDissectionControls() {
@@ -1497,6 +1497,11 @@ async function boot() {
     }),
     getWorldScale: () => scene.getWorldScale(),
     getSelectedDetail: () => currentDetail,
+    get studyOverlay() { return scene.studyOverlay; },
+    toggleStudy: mode => {
+      if (currentDetail && !quiz.isActive())
+        scene.studyOverlay?.toggle(currentDetail.structure, currentDetail.study, mode);
+    },
     selectStructure: (id) => {
       scene.selectStructure(id, { focusCamera: false });
     },

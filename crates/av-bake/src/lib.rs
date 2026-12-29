@@ -598,6 +598,7 @@ pub fn build_catalog(
         },
         systems,
         surface: None,
+        study: Default::default(),
         structures,
         attributions,
     };
@@ -698,6 +699,7 @@ fn write_geometry(
     // Classify raw per-triangle Blender materials into TissueKind (after license filtering!),
     // compute PCA fiber axes, 1-ring curvature, and local self-cavity AO on unsplit topology.
     let footprints = fibers::footprints(&report.surface_inputs, &mesh_by_za)?;
+    attachments::overlays(&mut manifest, &report.surface_inputs, raw_meta, &mesh_by_za)?;
     let mut tissue_report = TissueBakeReport::default();
     for s in &mut manifest.structures {
         let Some(ext) = mesh_by_za.get_mut(&s.za_name) else {

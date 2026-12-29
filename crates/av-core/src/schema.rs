@@ -207,6 +207,23 @@ pub struct StructureRecord {
     pub attribution_id: String,
 }
 
+/// Study overlays are loaded with a single inspector record, outside the initial API manifest.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct StudyInfo {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub source: String,
+    pub bone: u32,
+    pub origin: bool,
+    /// Atlas coordinates in tenths of a millimetre.
+    pub positions: Vec<i16>,
+    pub indices: Vec<u32>,
+}
+
 /// Root baked atlas manifest loaded into memory by `av-server` and served to `web/`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AtlasManifest {
@@ -216,6 +233,8 @@ pub struct AtlasManifest {
     /// Optional, non-selectable exterior view. Lazy-loaded independently of LOD.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<ShardMeta>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub study: BTreeMap<u32, StudyInfo>,
     pub structures: Vec<StructureRecord>,
     pub attributions: Vec<AttributionRecord>,
 }
@@ -352,6 +371,7 @@ mod tests {
             systems: vec![],
             structures: vec![],
             surface: None,
+            study: Default::default(),
             attributions: vec![],
         };
         let raw = manifest.to_json_pretty().expect("serialize manifest");

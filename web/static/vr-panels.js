@@ -1050,7 +1050,14 @@ export class VrPanelRig {
     });
 
     // Provenance & License block
-    drawText(c, "PROVENANCE & ATTRIBUTION", 20, 668, { size: 15, font: MONO, color: "#94a3b8" });
+    if (detail.study?.attachments?.length) {
+      p.addButton("info:attachments", 20, 635, 354, 42, "Attachments", {
+        active: m.studyOverlay?.mode === "attachments",
+        onClick: () => m.toggleStudy("attachments"),
+      });
+    } else {
+      drawText(c, "PROVENANCE & ATTRIBUTION", 20, 668, { size: 15, font: MONO, color: "#94a3b8" });
+    }
     drawText(c, `License: ${s.license_tag}`, 20, 700, { size: 18, font: MONO, color: "#e2e8f0" });
     drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 730, {
       size: 17,

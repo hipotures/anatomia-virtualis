@@ -1,3 +1,4 @@
+import { installOverlay } from "./study-overlay.js";
 import { installPreparations } from "./preparations.js";
 import { installReference } from "./reference.js";
 import { installSections } from "./sections.js";
@@ -42,6 +43,7 @@ function installViews(scene) {
   const labels = new Map();
   const projected = [];
   scene.updateStudyView = () => {
+    scene.studyOverlay.update();
     if (scene.sceneEl.renderer.xr.isPresenting) return;
     projected.length = 0;
     for (const [sys, rec] of scene.systems) {
@@ -121,6 +123,7 @@ function installViews(scene) {
 export function installStudy(scene, manifest, ui, restore) {
   const T = scene.THREE;
   installViews(scene);
+  installOverlay(scene);
   installReference(scene, manifest);
   installSections(scene);
   installPreparations(scene, manifest, restore);

@@ -86,7 +86,7 @@ impl AppState {
             });
         let started = Instant::now();
         let mut versions = HashMap::new();
-        let (catalog, manifest_json) = if let Some(m) = manifest {
+        let (catalog, manifest_json) = if let Some(mut m) = manifest {
             for meta in m.all_shards() {
                 if !meta.sha256.is_empty() {
                     versions.insert(
@@ -95,7 +95,10 @@ impl AppState {
                     );
                 }
             }
+            // Only deliver the selected structure's study data via the detail route.
+            let study = std::mem::take(&mut m.study);
             let bytes = Bytes::from(serde_json::to_vec(&m)?);
+            m.study = study;
             let cat = Arc::new(AtlasCatalog::new(m));
             (Some(cat), Some(bytes))
         } else {
@@ -802,6 +805,7 @@ mod tests {
                 },
             ],
             surface: None,
+            study: Default::default(),
             attributions: vec![AttributionRecord {
                 id: "z-anatomy-bodyparts3d".to_string(),
                 title: "Z-Anatomy".to_string(),

@@ -47,3 +47,16 @@ Freehand culling includes a margin for hand motion between updates. Flip also re
 ## Developer checks
 
 Run `node scripts/verify_m9.mjs` for the deterministic checks. For the browser script use a running full atlas, set `AV_TEST_URL` and `AV_CHROME`, and install playwright-core or point `AV_PLAYWRIGHT` to its index.mjs. Run `node scripts/verify_browser.mjs`. Physical checks remain separate.
+
+## Source attachments
+
+Choose **Show attachments** in the selected muscle inspector or **Attachments**
+in XR. Amber indicates origin and turquoise indicates insertion. The temporary
+comparison keeps the muscle and linked bones. Through-colour overlays follow
+the bone even when detached. Close the view or change selection to remove
+them. The overlay is hidden during split and exterior views.
+
+The optional manifest `study` map is keyed by structure ID and omitted from
+the startup API response. `GET /api/v1/structures/{id}` returns just the
+selected entry. Attachment indices reference XYZ triples in 0.1 mm units.
+Only licensed patches with a resolved parent bone and muscle are included.

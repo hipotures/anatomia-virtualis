@@ -385,6 +385,7 @@ mod tests {
                 ),
             ],
             surface: None,
+            study: Default::default(),
             attributions: vec![],
         })
     }

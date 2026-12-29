@@ -23,3 +23,8 @@ assert.equal(parts.get("Ulnopisiform ligament.l").laterality, "left");
 assert.equal(parts.get("Mucosa of stomach").parent_id, parts.get("Stomach").id);
 assert.ok(![...parts.keys()].some(k => /\.[ij]$/.test(k)));
 console.log("Verified generated Z-Anatomy objects and TA2 matches");
+const quad = manifest.study[parts.get("Vastus lateralis muscle.l").id];
+const site = quad.attachments.find(p => p.source === "Vastus lateralis muscle.ol");
+assert.equal(site.bone, parts.get("Femur.l").id);
+assert.equal(site.origin, true);
+assert.ok(site.indices.length && site.indices.every(i => i * 3 < site.positions.length));
