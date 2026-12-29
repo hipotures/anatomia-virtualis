@@ -343,7 +343,13 @@ pub fn build_system_shard_glb(
 
     for entry in entries {
         let simp = simplify_for_lod(entry.mesh, lod);
-        let (final_mesh, degen_removed) = filter_post_quantization_degenerates(&simp, entry.mesh);
+        let (final_mesh, degen_removed) = filter_post_quantization_degenerates(&simp, entry.mesh)
+            .with_context(|| {
+            format!(
+                "All triangles collapsed after quantization for {} ({lod:?})",
+                entry.za_name
+            )
+        })?;
         total_degenerate_removed += degen_removed;
 
         let v_count = final_mesh.positions.len();
@@ -634,16 +640,16 @@ pub fn build_system_shard_glb(
 fn filter_post_quantization_degenerates(
     simplified: &IndexedMesh,
     raw_fallback: &IndexedMesh,
-) -> (IndexedMesh, u64) {
+) -> Option<(IndexedMesh, u64)> {
     let (filtered, removed) = filter_single_mesh_degenerates(simplified);
     if !filtered.indices.is_empty() {
-        return (filtered, removed);
+        return Some((filtered, removed));
     }
     let (raw_filtered, raw_removed) = filter_single_mesh_degenerates(raw_fallback);
     if !raw_filtered.indices.is_empty() {
-        return (raw_filtered, removed + raw_removed);
+        return Some((raw_filtered, removed + raw_removed));
     }
-    (simplified.clone(), 0)
+    None
 }
 
 fn filter_single_mesh_degenerates(mesh: &IndexedMesh) -> (IndexedMesh, u64) {

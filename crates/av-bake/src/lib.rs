@@ -69,6 +69,7 @@ fn read_geometry(glb_bytes: &[u8], require_parity: bool) -> Result<Vec<Extracted
         || doc.as_json().asset.generator.as_deref()
             == Some("anatomia-virtualis extract_z_anatomy.py");
     let mut out = Vec::new();
+    let mut keys = BTreeSet::new();
     for node in doc.nodes() {
         let Some(mesh) = node.mesh() else {
             continue;
@@ -92,6 +93,11 @@ fn read_geometry(glb_bytes: &[u8], require_parity: bool) -> Result<Vec<Extracted
             let Some(pos_iter) = reader.read_positions() else {
                 continue;
             };
+            let key = za_name.as_ref().unwrap_or(&node_name);
+            anyhow::ensure!(
+                keys.insert(key.clone()),
+                "Duplicate geometry key {key} in raw GLB"
+            );
             let positions: Vec<[f32; 3]> = pos_iter.collect();
             let mut normals: Vec<[f32; 3]> = reader
                 .read_normals()
@@ -675,7 +681,9 @@ fn write_geometry(
                 continue;
             };
             let mut mesh = item.mesh;
-            let source = &mesh_by_za[&name];
+            let source = mesh_by_za
+                .get(&name)
+                .with_context(|| format!("Missing base geometry for {name}"))?;
             if mesh.indices.len() <= source.mesh.indices.len() {
                 continue;
             }
@@ -1124,6 +1132,37 @@ mod tests {
         assert!(output::publish(&dir, publish_meta).is_err());
         assert!(dir.join("notes").exists());
         assert_eq!(all_report.orphans.len(), 1);
+    }
+
+    #[test]
+    fn ambiguous_or_fully_collapsed_geometry_fails_by_name() {
+        let tiny = IndexedMesh::from_pos_nrm_idx(
+            vec![[0.; 3], [0.00001, 0., 0.], [0., 0.00001, 0.]],
+            vec![[0., 0., 1.]; 3],
+            vec![0, 1, 2],
+        );
+        let raw = write_minimal_glb("A", "Tiny", &tiny).unwrap();
+        let mut glb = gltf::binary::Glb::from_slice(&raw).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&glb.json).unwrap();
+        let duplicate = json["nodes"][0].clone();
+        json["nodes"].as_array_mut().unwrap().push(duplicate);
+        glb.json = serde_json::to_vec(&json).unwrap().into();
+        assert!(
+            read_glb_meshes(&glb.to_vec().unwrap())
+                .unwrap_err()
+                .to_string()
+                .contains("Duplicate geometry key Tiny")
+        );
+        let entry = ShardMeshEntry {
+            structure_id: 0,
+            batch_index: 0,
+            za_name: "Tiny",
+            mesh: &tiny,
+        };
+        let err = build_system_shard_glb("test.glb", &[entry], LodLevel::Lod1)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Tiny"));
     }
 
     #[test]
