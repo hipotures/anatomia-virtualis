@@ -1522,7 +1522,7 @@ export class AnatomyScene {
       fGeo.deleteAttribute("position");
       fGeo.deleteAttribute("normal");
       fGeo.deleteAttribute("avTissue");
-      fGeo.deleteAttribute("avExplode");
+      // avExplode belongs to this fast geometry. Dispose it with its index.
       fGeo.deleteAttribute("avAxis");
       fGeo.dispose();
       rec.fastMesh = null;
@@ -1596,7 +1596,11 @@ export class AnatomyScene {
 
     const white = new THREE.Color(COLOR_WHITE);
     const identity = new THREE.Matrix4();
-    const explodeData = new Float32Array(maxVertices * 3);
+    // Signed normalized shorts preserve offsets to 0.016 mm per axis.
+    // Keep floats for catalogs with any offset outside the unit interval.
+    const compact = !decoded.parts.some(part => this.structuresById.get(part.structureId)
+      ?.explode_global?.some(v => Math.abs(v) > 1));
+    const explodeData = compact ? new Int16Array(maxVertices * 3) : new Float32Array(maxVertices * 3);
 
     for (const part of decoded.parts) {
       const geo = new THREE.BufferGeometry();
@@ -1629,7 +1633,8 @@ export class AnatomyScene {
         const end=first+range.vertexCount*src.itemSize;
         geo.setAttribute(name,new THREE.BufferAttribute(src.array.subarray(first,end),src.itemSize,src.normalized));
       }
-      const eg = this.structuresById.get(part.structureId)?.explode_global || [0, 0, 0];
+      const offset = this.structuresById.get(part.structureId)?.explode_global || [0, 0, 0];
+      const eg = compact ? offset.map(v => Math.round(v * 32767)) : offset;
       const vStart = range.vertexStart;
       const vEnd = vStart + range.vertexCount;
       for (let vi = vStart; vi < vEnd; vi++) {
@@ -1664,7 +1669,7 @@ export class AnatomyScene {
     fastGeo.setAttribute("position", batched.geometry.getAttribute("position"));
     fastGeo.setAttribute("normal", batched.geometry.getAttribute("normal"));
     fastGeo.setAttribute("avTissue", batched.geometry.getAttribute("avTissue"));
-    fastGeo.setAttribute("avExplode", new THREE.BufferAttribute(explodeData, 3));
+    fastGeo.setAttribute("avExplode", new THREE.BufferAttribute(explodeData, 3, compact));
     fastGeo.setAttribute("avAxis", batched.geometry.getAttribute("avAxis"));
     const srcIndex = batched.geometry.getIndex();
     const fastIndexArray = new srcIndex.array.constructor(srcIndex.array.length);

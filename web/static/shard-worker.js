@@ -34,6 +34,11 @@ self.onmessage = async (event) => {
     const decoded = await decodeShardGlb(buf,event.data.schemaVersion);
     const transferables = [];
     for (const part of decoded.parts) {
+      // Local picking and overlay indices can use a byte on small parts.
+      // Leave 255 available for the WebGL fixed primitive restart index.
+      if (part.positions.length <= 255 * 3 && part.indices.every(i => i < 255)) {
+        part.indices = new Uint8Array(part.indices);
+      }
       if (part.flow) transferables.push(part.flow.buffer);
       if(part.indices.length>=768){
         part.faceBounds=faceBounds(part);

@@ -16,6 +16,21 @@ try {
     const { scene: s, manifest } = __AV__;
     const check = (ok, message) => { if (!ok) throw Error(message); };
     const T = s.THREE, V = T.Vector3, M = T.Matrix4;
+    let smallParts = 0;
+    for (const rec of s.systems.values()) {
+      const attr = rec.fastMesh.geometry.attributes.avExplode;
+      for (const [id, range] of rec.partIndexRanges) {
+        const index = rec.partGeometries.get(id).index;
+        if (range.vertexCount <= 255) {
+          check(index.array instanceof Uint8Array, "Expected compact picking indices");
+          smallParts++;
+        }
+        const offset = s.structuresById.get(id).explode_global;
+        const v = new V().fromBufferAttribute(attr, range.vertexStart);
+        check(v.distanceTo(new V(...offset)) < .000027, "Radial offset quantization");
+      }
+    }
+    check(smallParts > 0, "Missing small parts");
     s.sceneEl.pause();
     s.setEnvironment("studio");
     s.setShowFascia(true);
