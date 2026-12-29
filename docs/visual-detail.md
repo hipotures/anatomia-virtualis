@@ -84,6 +84,29 @@ parenchyma and mucosa use different grain and roughness. The signed height
 gradient is bounded and fades with pixel footprint. These procedural features
 are illustrations. They never alter silhouettes, measurements or hit testing.
 
+## Cut surfaces
+
+With the Realistic palette and full shader quality, flat screens shade
+the exposed backs of solid tissues at the intersection of the viewing ray
+with the cut. For multiple planes the last entry into the retained region
+wins. The preview follows the model through rotation, uniform scale, split
+and dissection. A matte response to the studio lights, streaked muscle
+bundles and a pale bone rim around a porous core use the existing grain
+volume. Vessels and digestive tubes show a darker lining and thin lip.
+Clipped vessels render both sides on flat screens. XR retains front-face
+vessel rendering and the cheap matte interior shader.
+
+Some organs share a tissue code with their ducts. The client tags named
+solid organs and bones in the unused fourth component of the fallback
+axis on non-fiber parts. The latter keeps distant joint cartilage from
+coloring the shaft. These tags are local to the renderer.
+
+This is an illustration based on visible rear faces and estimated depth.
+It cannot seal a missing back wall or recover the real internal anatomy
+of a specimen. It adds no geometry, draw passes or pick targets. The
+optional **Slice** overlay still shows measured intersections separately.
+Its amber open contours remain unfilled.
+
 ## Eyes
 
 The exterior includes the filtered sclera and cornea (channels 3 and 4).

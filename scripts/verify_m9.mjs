@@ -5,6 +5,7 @@ import {
   getEnvironmentCameraBounds,
 } from "../web/static/camera-bounds.js";
 import { intersectRayAabb } from "../web/static/picking.js";
+import { solidOrgan } from "../web/static/cut-surface.js";
 import { contours } from "../web/static/section-worker.js";
 import { decodePreparation } from "../web/static/preparations.js";
 import { computeOrbitYawDelta } from "../web/static/vr-logic.js";
@@ -15,6 +16,10 @@ for (const inv of [Infinity, -Infinity]) {
   for (const x of [-2, 2])
     assert.equal(intersectRayAabb(x, 0, 3, inv, Infinity, -1, -1, -1, -1, 1, 1, 1, 10), -1);
 }
+for (const name of ["Liver", "Left medial segment of liver (IV)", "Superior lobe of left lung", "Thyroid gland"])
+  assert.equal(solidOrgan(name), true, name);
+for (const name of ["Bile duct", "Pancreatic duct", "Urinary bladder", "Apical bronchus of left lung", "Gallbladder"])
+  assert.equal(solidOrgan(name), false, name);
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const vertices = [0, 0, 1, -1, 0, -1, 1, 0, -1, 0, 1, -1];
 const triangles = [0, 1, 2, 0, 2, 3, 0, 3, 1];

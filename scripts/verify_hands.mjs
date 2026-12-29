@@ -236,7 +236,9 @@ console.log("[PASS] MR floor grounding, y >= 0 clamp, magnetic snap & 1-hand bod
   assert.equal(sanitizePrefs({ handOcclusion: false }).handOcclusion, false);
 
   const mockThree = { FrontSide: 0, DoubleSide: 2 };
-  assert.equal(clipTissueSide(mockThree, "vascular"), 0, "vascular must remain FrontSide under clip");
+  assert.equal(clipTissueSide(mockThree, "vascular", 0), 0, "XR retains front-face vessel culling");
+  for (const detail of [1, 2])
+    assert.equal(clipTissueSide(mockThree, "vascular", detail), 2, "Flat screens expose vessel lining");
   assert.equal(clipTissueSide(mockThree, "nervous"), 0, "nervous must remain FrontSide under clip");
   assert.equal(clipTissueSide(mockThree, "lymphatic"), 0, "lymphatic must remain FrontSide under clip");
   assert.equal(clipTissueSide(mockThree, "skeletal"), 2, "skeletal uses DoubleSide + fast interior exit");

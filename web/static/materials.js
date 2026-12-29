@@ -10,6 +10,7 @@
 // via a single shared `32x2` RGBA DataTexture and `uPaletteMode` uniform without rebuilding
 // geometry or recompiling WebGL shader programs.
 
+import { cutVertex, cutFragment } from "./cut-surface.js";
 import { eyeShader } from "./eyes.js";
 
 // One deterministic, repeating 128 KiB volume shared by all material variants.
@@ -195,8 +196,10 @@ export function defaultTissueSide(THREE, systemId) {
   return systemId === "connective" ? THREE.DoubleSide : THREE.FrontSide;
 }
 
-export function clipTissueSide(THREE, systemId) {
-  // Fine tubular micro-fragment systems (vascular, nervous, lymphatic = 44.1% of LOD1 tris)
+export function clipTissueSide(THREE, systemId, detail = 0) {
+  // Flat screens can display the inner wall of clipped vessels.
+  if (systemId === "vascular" && detail > 0) return THREE.DoubleSide;
+  // In XR fine tubular micro-fragment systems (vascular, nervous, lymphatic = 44.1% of LOD1 tris)
   // stay FrontSide while clipping to prevent doubling fragment overdraw when `discard`
   // disables Adreno Early-Z/LRZ. Solid structural systems (skeletal, muscular, visceral) and
   // thin connective sheets use DoubleSide with the fast `!gl_FrontFacing` interior exit.
@@ -222,7 +225,9 @@ export function createTissueBatchedMaterial(
 ) {
   const sysLinear = new THREE.Color(defaultColorHex || "#cccccc");
   const hasClips = Boolean(activeClips && activeClips.length > 0);
-  const side = hasClips ? clipTissueSide(THREE, systemId) : defaultTissueSide(THREE, systemId);
+  const side = hasClips
+    ? clipTissueSide(THREE, systemId, sharedUniforms.detail.value)
+    : defaultTissueSide(THREE, systemId);
 
   // Material base color stays pure white so system color never double-tints tissues;
   // `uAvSystemColor` is applied selectively for `system` palette mode and `Unknown` (`tid == 0`).
@@ -268,10 +273,14 @@ export function createTissueBatchedMaterial(
     const vertCommon = `#include <common>
 attribute vec4 avTissue;
 attribute vec4 avAxis;
+uniform float uAvDetail;
 varying vec3 vAvLocalPos;
 varying vec4 vAvTissue;
 varying vec4 vAvFlow;
 varying vec3 vAvViewAxis;
+#if NUM_CLIPPING_PLANES > 0 && defined(DOUBLE_SIDED)
+flat varying vec3 vAvLocalEye;
+#endif
 ${useExplodeAttr ? "attribute vec3 avExplode; uniform float uAvExplodeFactor; uniform float uAvRadialLiftY;" : ""}`;
     const vertBegin = `#include <begin_vertex>
 vAvLocalPos = transformed;
@@ -293,6 +302,7 @@ ${useExplodeAttr ? `if (uAvExplodeFactor > 0.0) {
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
+${cutVertex}
 {
   // Distance-adaptive minimum strand thickness stabilizer for sub-millimeter peripheral
   // nerves (tid=16) and thin capillaries (tid=11..14): prevents sub-pixel rasterization
@@ -350,6 +360,9 @@ varying vec3 vAvLocalPos;
 varying vec4 vAvTissue;
 varying vec4 vAvFlow;
 varying vec3 vAvViewAxis;
+#if NUM_CLIPPING_PLANES > 0 && defined(DOUBLE_SIDED)
+flat varying vec3 vAvLocalEye;
+#endif
 ${eyeShader}
 uniform highp sampler3D uAvGrain;
 uniform float uAvDetail;
@@ -358,13 +371,13 @@ float avNoise3(vec3 x) {
   return textureLod(uAvGrain,x/32.,0.).r;
 }`
       )
+      .replace("void main() {", `${cutFragment}\nvoid main() {`)
       .replace(
         "#include <clipping_planes_fragment>",
         `#include <clipping_planes_fragment>
-#if NUM_CLIPPING_PLANES > 0
+#if NUM_CLIPPING_PLANES > 0 && defined(DOUBLE_SIDED)
 if (!gl_FrontFacing) {
-  // Fast early-exit for sliced interior backfaces: skips 100% of PBR lighting,
-  // noise, normal derivatives, and Fresnel math on Adreno/Quest 3 when discard disables Early-Z.
+  // Bypass surface PBR and selection glow on cut interiors.
   float avBfTid = floor(vAvTissue.r * 255.0 + 0.5);
   vec3 avBfRgb = uAvSystemColor;
   if (uAvPaletteMode < 1.5 && avBfTid >= 0.5 && avBfTid <= 24.5) {
@@ -372,7 +385,7 @@ if (!gl_FrontFacing) {
     float avBfV = uAvPaletteMode < 0.5 ? 0.25 : 0.75;
     avBfRgb = texture2D(uAvPaletteTex, vec2(avBfU, avBfV)).rgb;
   }
-  gl_FragColor = vec4(avBfRgb * 0.42, 1.0);
+  gl_FragColor = vec4(avCut(avBfRgb, avBfTid), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   return;

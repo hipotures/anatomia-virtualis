@@ -25,6 +25,7 @@ import {
 } from "./camera-bounds.js";
 import { createStudioLights } from "./studio-lights.js";
 import { buildLab, installLighting } from "./lighting.js";
+import { solidOrgan } from "./cut-surface.js";
 import { sectionPlanes } from "./sections.js";
 import { eyeBounds, eyeTag } from "./eyes.js";
 import { DissectionHistory } from "./dissection-history.js";
@@ -1180,6 +1181,10 @@ export class AnatomyScene {
     );
   }
 
+  _clipSide(systemId) {
+    return clipTissueSide(this.THREE, systemId, this._tissueUniforms.detail.value);
+  }
+
   setImmersiveRendering(enabled) {
     if (this._immersiveRendering === enabled) return;
     this._immersiveRendering = enabled;
@@ -1187,6 +1192,16 @@ export class AnatomyScene {
     this._tissueUniforms.detail.value = enabled ? 0 : screenDetail();
     for (const [systemId, rec] of this.systems) {
       if (!rec.batchedMesh) continue;
+      if (systemId === "vascular" && this.clipPlanes.length) {
+        const materials = [rec.solidMaterial, rec.fastSolidMaterial, rec.splitSolidMatB];
+        if (this.structuresById.get(this.state.selectedId)?.system_id === systemId)
+          materials.push(this.selectedHighlightMat, this.selectedHighlightMatB);
+        for (const mat of materials) {
+          if (!mat) continue;
+          mat.side = this._clipSide(systemId);
+          mat.needsUpdate = true;
+        }
+      }
       rec.ghostMaterial.dispose();
       rec.fastGhostMaterial.dispose();
       rec.ghostMaterial = this._createGhost(rec, { batched: true });
@@ -1523,7 +1538,7 @@ export class AnatomyScene {
 
     const activeClips = this.clipPlanes;
     const solidSide =
-      activeClips.length > 0 ? clipTissueSide(THREE, systemId) : defaultTissueSide(THREE, systemId);
+      activeClips.length > 0 ? this._clipSide(systemId) : defaultTissueSide(THREE, systemId);
     if (!rec.solidMaterial) {
       rec.solidMaterial = createTissueBatchedMaterial(
         THREE,
@@ -1584,12 +1599,13 @@ export class AnatomyScene {
       geo.setAttribute("avTissue", new THREE.BufferAttribute(part.tissue, 4, true));
       const flow = part.flow || new Int8Array(part.tissue.length);
       if (!part.flow) {
-        const axis = this.structuresById.get(part.structureId)?.fiber_axis || [0, 1, 0];
-        const eye = eyeTag(part.zaName);
+        const structure = this.structuresById.get(part.structureId);
+        const axis = structure?.fiber_axis || [0, 1, 0];
+        const tag = structure?.primary_tissue === 7 ? 32 : solidOrgan(part.zaName) ? 64 : eyeTag(part.zaName);
         const packed = axis.map((c) => Math.round(c * 127));
         for (let i = 0; i < flow.length; i += 4) {
           flow.set(packed, i);
-          flow[i + 3] = part.tissue[i] === 2 ? 127 : eye;
+          flow[i + 3] = part.tissue[i] === 2 ? 127 : tag;
         }
       }
       geo.setAttribute("avAxis", new THREE.BufferAttribute(flow, 4, true));
@@ -2706,7 +2722,7 @@ float avNoise3(vec3 x) {
     this.picker.markDirty();
     for (const [systemId, rec] of this.systems.entries()) {
       const solidSide = enabled
-        ? clipTissueSide(THREE, systemId)
+        ? this._clipSide(systemId)
         : defaultTissueSide(THREE, systemId);
       if (rec.solidMaterial) {
         rec.solidMaterial.clippingPlanes = planes;
@@ -2724,7 +2740,7 @@ float avNoise3(vec3 x) {
       this.selectedHighlightMat.clippingPlanes = planes;
       const selSys = this.structuresById.get(this.state.selectedId)?.system_id;
       this.selectedHighlightMat.side = enabled
-        ? clipTissueSide(THREE, selSys)
+        ? this._clipSide(selSys)
         : defaultTissueSide(THREE, selSys);
     }
   }
@@ -3546,7 +3562,7 @@ float avNoise3(vec3 x) {
     const rec = this.systems.get(systemId);
     if (!rec?.fastMesh) return;
     const planeB = this._splitPlanesB;
-    const splitSide = clipTissueSide(THREE, systemId);
+    const splitSide = this._clipSide(systemId);
     if (!rec.splitSolidMatB) {
       rec.splitSolidMatB = createTissueBatchedMaterial(
         THREE,
@@ -3616,7 +3632,7 @@ float avNoise3(vec3 x) {
     this._materialsClipCount = 1;
     this.clipPlanes = this._splitPlanesA;
     for (const [systemId, rec] of this.systems.entries()) {
-      const splitSide = clipTissueSide(THREE, systemId);
+      const splitSide = this._clipSide(systemId);
       if (rec.fastSolidMaterial) {
         rec.fastSolidMaterial.clippingPlanes = this._splitPlanesA;
         rec.fastSolidMaterial.side = splitSide;
@@ -4240,7 +4256,7 @@ float avNoise3(vec3 x) {
         this.selectedHighlightMat.clippingPlanes = this.clipPlanes;
         this.selectedHighlightMat.side =
           this.clipPlanes.length > 0
-            ? clipTissueSide(this.THREE, s.system_id)
+            ? this._clipSide(s.system_id)
             : defaultTissueSide(this.THREE, s.system_id);
       }
       const mesh = new this.THREE.Mesh(geo, this.selectedHighlightMat);
@@ -4262,7 +4278,7 @@ float avNoise3(vec3 x) {
       if (this.splitState) {
         const sp = this.splitState;
         const planesB = this._splitPlanesB;
-        const splitSide = clipTissueSide(this.THREE, s.system_id);
+        const splitSide = this._clipSide(s.system_id);
         if (!this.selectedHighlightMatB) {
           this.selectedHighlightMatB = createTissueBatchedMaterial(
             this.THREE,
