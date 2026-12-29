@@ -35,6 +35,8 @@ Headless Chrome for Testing 161.0.8219.4 with SwiftShader reported 9 draw calls 
 
 The Realistic lighting check in `verify_visual_detail.mjs` measured seven additional draws and 632,734 triangles for a key-light shadow refresh at LOD1 and dissection layer 5 on desktop SwiftShader. A subsequent stationary draw reused the map. The touch profile submitted zero shadow draws. The test also compared pixels with and without shadow attenuation and checked target release on simulated XR entry.
 
+On the same atlas and browser, the fixed 240 × 240 LOD1 shaft view in `verify_cut_surface.mjs` showed no RGB changes in 57,600 pixels during hover, after clearing hover or after simulated XR exit on either viewport. Switching from Realistic to All sides changed all 57,600 pixels by more than ten channel levels. The isolated test recorded nine calls with both the detailed and simplified cut shaders.
+
 ## Rebuilt atlas verification (2026-12-29)
 
 The Ryzen 9 7950X3D, Blender 3.6.23 build `e467db79ca8c` and Z-Anatomy inputs listed above were used with `--factory-startup --threads 1`. Three independent processes produced byte-identical metadata, translations and geometry. Each export had 2,827 objects and 5,942,341 triangles. The raw v3 GLB SHA-256 was `21c8a73cf1acf4f312adc2ff5644418fea4bdd94b31f09c52d7d67bed9ac3204`. Blender still logged the Oesophagus-profile dependency cycle.

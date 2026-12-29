@@ -53,6 +53,7 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 
 ## Atlas surface detail
 
+- [ ] Start with a vessel cut on desktop, enter XR, check front-face vessel culling and matte solid interiors in both eyes, then verify the desktop lining returns on exit.
 - [ ] Switch **Light** between All sides and Realistic. Walk around the atlas, check that shading stays anchored to the room, confirm zero key-light shadow draws in XR and check the desktop preference on return.
 
 - [ ] In both VR and MR, toggle **Skin view** from the systems panel while moving. Check stereo alignment at eyes, hands and ankles, first-load latency, visibility of the original dissection after toggling back and absence of picks through the exterior.

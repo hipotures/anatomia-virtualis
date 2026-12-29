@@ -107,6 +107,12 @@ of a specimen. It adds no geometry, draw passes or pick targets. The
 optional **Slice** overlay still shows measured intersections separately.
 Its amber open contours remain unfilled.
 
+While a plane or split is active, hover shows a name without recoloring
+any surface or restarting idle accumulation. Click to select a part.
+The ordinary rollover tint returns when clipping is turned off. Run
+`node scripts/verify_cut_surface.mjs` to compare a fixed LOD1 femur view
+before, during and after hover on desktop and a touch viewport.
+
 ## Eyes
 
 The exterior includes the filtered sclera and cornea (channels 3 and 4).

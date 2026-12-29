@@ -12,7 +12,7 @@ function fingerprint(scene, world, camera) {
   const key = [
     ...camera.matrixWorld.elements, ...camera.projectionMatrix.elements,
     world.environment?.id, world.background?.getHex?.(), scene.state.environment,
-    scene.state.selectedId, scene.state.hoveredId, scene.state.visualMode,
+    scene.state.selectedId, scene.clipPlanes.length ? null : scene.state.hoveredId, scene.state.visualMode,
     u.shaderQuality.value, u.paletteMode.value, u.aoStrength.value, u.curvStrength.value,
     u.transmission.value, u.pca.value, u.viewport.value.x, u.explodeFactor.value, u.radialLiftY.value,
   ];

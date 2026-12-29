@@ -2702,7 +2702,12 @@ float avNoise3(vec3 x) {
         : this._singleClipArray;
     const nextMode = !enabled ? "off" : hasSecondary ? "multi" : "single";
 
+    const wasClipped = this.clipPlanes.length > 0;
     this.clipPlanes = planes;
+    if (wasClipped !== enabled && this.state.hoveredId !== null) {
+      this._updateStructureColor(this.state.hoveredId);
+      if (this.state.selectedId !== null) this._syncFocusOverlay();
+    }
     // The disabled transition must also retire the visible cap and pending worker result.
     this.invalidateSection?.();
 
@@ -3060,9 +3065,14 @@ float avNoise3(vec3 x) {
   setHovered(structureId, pointerPos) {
     const prev = this.state.hoveredId;
     this.state.hoveredId = structureId;
-    if (prev !== null) this._updateStructureColor(prev);
-    if (structureId !== null) this._updateStructureColor(structureId);
-    if (this.state.selectedId !== null) this._syncFocusOverlay();
+    // A cut reveals distant surfaces through the same opening. Tinting
+    // them on every pointer crossing makes the interior appear to flash.
+    // Keep tooltip tracking and reserve the tint for explicit selection.
+    if (!this.clipPlanes.length) {
+      if (prev !== null) this._updateStructureColor(prev);
+      if (structureId !== null) this._updateStructureColor(structureId);
+      if (this.state.selectedId !== null) this._syncFocusOverlay();
+    }
     this.callbacks.onHover?.(structureId, pointerPos);
   }
 
@@ -3982,8 +3992,8 @@ float avNoise3(vec3 x) {
       this.state.mode === "radial";
     if (!supportsFast) return false;
     if (this._systemHasDetachedParts(systemId)) return false;
-    // Split uses two shifted meshes. Hover must never show the unsplit batch.
-    if (this.splitState) return true;
+    // Cut hover is tooltip-only, including both shifted split halves.
+    if (this.splitState || this.clipPlanes.length) return true;
     // Desktop hover changes rapidly on pointermove: let the single hovered system use batchedMesh
     // without rebuilding index buffers; VR never sets hoveredId so all 7 systems stay on fastMesh.
     if (
@@ -4188,7 +4198,7 @@ float avNoise3(vec3 x) {
   _setInstanceColor(batched, instanceId, structId) {
     if (structId === this.state.selectedId) {
       this._tempColor.setHex(COLOR_SELECT);
-    } else if (structId === this.state.hoveredId) {
+    } else if (!this.clipPlanes.length && structId === this.state.hoveredId) {
       this._tempColor.setHex(COLOR_HOVER);
     } else {
       this._tempColor.setHex(COLOR_WHITE);
