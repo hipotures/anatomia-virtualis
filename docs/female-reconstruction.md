@@ -79,10 +79,12 @@ Diagnostics run in Rust before simplification, without browser overhead.
   or Z-Anatomy structure that falls outside the HRA envelope. Two oblique
   ray parity tests use a third direction for disagreements. Holes, seams
   and points close to the skin can affect these counts.
-- `bone_crossings` lists which HRA skeletal surfaces intersect edges of
-  every fourth triangle on imported parts, ignoring hits within 0.15 mm
-  of either endpoint. This includes cartilage, landmarks and possible
-  normal attachment contacts. A missing entry cannot prove clearance.
+- `bone_crossings` tests HRA skeletal surfaces, intervertebral discs and
+  menisci against edges of every fourth triangle on imported parts.
+  Hits within 0.15 mm of either endpoint are ignored. The discs and
+  menisci remain in the audit when displayed on the joints layer. Some
+  hits may be normal attachment contacts. A missing entry cannot prove
+  clearance.
 - `joint_vertex_gap_um` is the minimum distance between sampled vertices
   on nine pairs, using up to 1,024 and 4,096 vertices per side. These
   unsigned values in micrometres cannot measure penetration depth.

@@ -43,7 +43,13 @@ pub(crate) fn measure(
     let skin = Probe::new(get(hra::SKIN)?);
     let mut bones = Vec::new();
     for s in &manifest.structures {
-        if s.za_name.starts_with("VH_F_") && s.system_id == "skeletal" {
+        // Keep the same reference surfaces when the viewer groups discs
+        // and menisci with joints. The calf checks depend on the menisci.
+        if s.za_name.starts_with("VH_F_")
+            && (s.system_id == "skeletal"
+                || s.za_name.starts_with("VH_F_intervertebral_disk_")
+                || s.za_name.starts_with("VH_F_meniscus_"))
+        {
             bones.push((s, Probe::new(get(&s.za_name)?)));
         }
     }

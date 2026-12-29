@@ -83,9 +83,16 @@ if (m.provenance.dataset_revision.includes("+za.")) {
   }
   const crossings = Object.entries(audit.bone_crossings);
   assert.ok(crossings.length > 0);
+  const surfaces = new Set(crossings.flatMap(([, bones]) => bones));
+  for (const prefix of ["VH_F_meniscus_", "VH_F_intervertebral_disk_"]) {
+    assert.ok([...surfaces].some(n => n.startsWith(prefix)), "Missing reference surface " + prefix);
+  }
   for (const [name, bones] of crossings) {
     assert.ok(byName.has(name));
-    for (const bone of bones) assert.equal(byName.get(bone)?.system_id, "skeletal");
+    for (const bone of bones) {
+      const joint = /^VH_F_(meniscus|intervertebral_disk)_/.test(bone);
+      assert.equal(byName.get(bone)?.system_id, joint ? "connective" : "skeletal", bone);
+    }
   }
   console.log("Review outside samples",outside,"of",audit.envelope_samples,"and skeletal crossings on",crossings.length,"structures");
 }
