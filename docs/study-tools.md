@@ -116,8 +116,10 @@ It preserves each original glTF node name in `za_name`, applies node
 transforms, raises the set by 0.8 m, welds coincident positions within each
 part and uses the existing tissue, Meshopt, LOD and anchor pipelines.
 The source hierarchy and labels guide illustrative tissue assignments.
-The report's `omitted` list names the fat envelope, placenta, mouth,
-adipose samples and separate Allen and Yao specimens. Unmatched structures
+The paired interlobar mammary fat meshes are on layer 6. Lower the layer
+slider to 5 to expose the lobes and ducts. The report lists the placenta, mouth,
+abdominal adipose samples and separate Allen and Yao specimens in `omitted`.
+Unmatched structures
 remain visible with a null TA2 code. Translation coverage varies. Check
 `laterality_mismatches` before teaching side-specific anatomy. Source names
 and positions are retained even where they disagree. The inspector flags

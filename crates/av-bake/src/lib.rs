@@ -804,9 +804,9 @@ fn write_geometry(
     report.extraction_sha256 = sha256_hex(raw_glb_bytes);
     if let Some(hash) = fit_digest {
         manifest.provenance.dataset_name = "Female reconstruction".into();
-        manifest.provenance.dataset_revision.push_str("+fit.1");
+        manifest.provenance.dataset_revision.push_str("+fit.2");
         manifest.provenance.source_sha256 =
-            sha256_hex(format!("{}:{hash}:fit.1", report.extraction_sha256).as_bytes());
+            sha256_hex(format!("{}:{hash}:fit.2", report.extraction_sha256).as_bytes());
         if let Some(donor) = donor_digest {
             manifest.provenance.dataset_revision.push_str("+za.4");
             manifest.provenance.source_sha256 = sha256_hex(
@@ -1215,6 +1215,9 @@ fn lookup_polish_fallback(
         && !pl.is_empty()
     {
         return pl.clone();
+    }
+    if name_en == "Interlobar adipose tissue of mammary gland" {
+        return "Tkanka tłuszczowa międzypłatowa gruczołu sutkowego".into();
     }
     if let Some(pl) = lookup_embedded_polish(ta2_code, name_en) {
         return pl.to_string();

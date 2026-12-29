@@ -7,6 +7,16 @@ const m = read("manifest.json"), b = read("build_report.json");
 assert.equal(m.provenance.dataset_name, "Female reconstruction");
 const byName = new Map(m.structures.map(s => [s.za_name, s]));
 assert.equal(m.structures.length, byName.size);
+for (const side of ["L", "R"]) {
+  const fat = m.structures.find(s=>s.za_name === "VH_F_fat_" + side);
+  const lobes = m.structures.find(s=>s.za_name === "VH_F_mammary_lobes_" + side);
+  assert.equal(fat?.primary_tissue, 23);
+  assert.equal(fat.dissection_layer, 6);
+  assert.equal(fat.laterality, lobes.laterality);
+  assert.equal(fat.region_id, "thorax");
+  assert.equal(fat.system_id, lobes.system_id);
+  assert.ok(fat.bbox_min[2] < lobes.bbox_min[2] && fat.bbox_max[2] > lobes.bbox_max[2]);
+}
 assert.equal(m.structures.length + b.omitted.length + b.excluded.length + Object.keys(b.surface_inputs).length, b.input_objects);
 const donor = m.structures.filter(s=>s.attribution_id === "denver-vhf-human-atlas");
 assert.equal(donor.length, 74);

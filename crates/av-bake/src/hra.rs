@@ -37,6 +37,11 @@ pub fn side(name: &str) -> Laterality {
 }
 
 fn classify(system: &str, name: &str) -> (&'static str, &'static str) {
+    // These paired meshes belong to the mammary glands, unlike the
+    // separate abdominal specimens from the VHFAdipose collection.
+    if matches!(name, "VH_F_fat_L" | "VH_F_fat_R") {
+        return ("Visceral", "Fat");
+    }
     if name.contains("ligament") {
         return ("Joints", "Ligament");
     }
@@ -138,10 +143,7 @@ fn visit(
         .unwrap_or_default();
     // Exclude separate specimens and high-resolution
     // sub-atlases. Retain their exact IDs in the coverage report.
-    if !name.starts_with("VH_F_")
-        || matches!(group, "#VHFPlacenta" | "#VHFMouth" | "#VHFAdipose")
-        || matches!(name, "VH_F_fat_L" | "VH_F_fat_R")
-    {
+    if !name.starts_with("VH_F_") || matches!(group, "#VHFPlacenta" | "#VHFMouth" | "#VHFAdipose") {
         out.2.push(name.into());
         return Ok(());
     }
