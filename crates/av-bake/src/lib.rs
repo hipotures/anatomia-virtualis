@@ -49,7 +49,7 @@ pub fn read_glb_meshes(glb_bytes: &[u8]) -> Result<Vec<ExtractedGlbMesh>> {
 
 fn correct_reflection(indices: &mut [u32], normals: &mut [[f32; 3]]) {
     // Blender recalculates these normals from the transformed, still reversed faces.
-    for triangle in indices.chunks_exact_mut(3) {
+    for triangle in indices.as_chunks_mut::<3>().0 {
         triangle.swap(1, 2);
     }
     for value in normals.iter_mut().flatten() {
