@@ -25,6 +25,7 @@ import {
 } from "./camera-bounds.js";
 import { buildLab, installLighting } from "./lighting.js";
 import { sectionPlanes } from "./sections.js";
+import { eyeBounds, eyeTag } from "./eyes.js";
 import { DissectionHistory } from "./dissection-history.js";
 import {
   clipTissueSide,
@@ -1412,6 +1413,8 @@ export class AnatomyScene {
    * Register catalog manifest metadata before shards stream in from the Web Worker.
    */
   setManifest(manifest) {
+    this._tissueUniforms.eyeLeft = { value: eyeBounds(this.THREE, manifest.structures, "l") };
+    this._tissueUniforms.eyeRight = { value: eyeBounds(this.THREE, manifest.structures, "r") };
     this.structuresById.clear();
     this.systemOrder = manifest.systems.map((s) => s.id);
     for (const sys of manifest.systems) {
@@ -1593,10 +1596,11 @@ export class AnatomyScene {
       const flow = part.flow || new Int8Array(part.tissue.length);
       if (!part.flow) {
         const axis = this.structuresById.get(part.structureId)?.fiber_axis || [0, 1, 0];
+        const eye = eyeTag(part.zaName);
         const packed = axis.map((c) => Math.round(c * 127));
         for (let i = 0; i < flow.length; i += 4) {
           flow.set(packed, i);
-          flow[i + 3] = part.tissue[i] === 2 ? 127 : 0;
+          flow[i + 3] = part.tissue[i] === 2 ? 127 : eye;
         }
       }
       geo.setAttribute("avAxis", new THREE.BufferAttribute(flow, 4, true));

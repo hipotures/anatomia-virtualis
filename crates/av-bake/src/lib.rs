@@ -921,7 +921,12 @@ fn write_geometry(
         sys.shards.insert(LodLevel::Lod1, lod1.meta);
     }
 
-    manifest.surface = surface::bake(&mut report.surface_inputs, &mesh_by_za, out_dir)?;
+    manifest.surface = surface::bake(
+        &mut report.surface_inputs,
+        &mesh_by_za,
+        &manifest.structures,
+        out_dir,
+    )?;
     report.system_stats = stats_list;
     report.total_raw_triangles = total_raw_tris;
     report.total_lod0_triangles = total_lod0_tris;

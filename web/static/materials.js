@@ -10,6 +10,8 @@
 // via a single shared `32x2` RGBA DataTexture and `uPaletteMode` uniform without rebuilding
 // geometry or recompiling WebGL shader programs.
 
+import { eyeShader } from "./eyes.js";
+
 // One deterministic, repeating 128 KiB volume shared by all material variants.
 export function createGrainTexture(THREE) {
   const data = new Uint8Array(32 ** 3 * 4);
@@ -243,6 +245,8 @@ export function createTissueBatchedMaterial(
   mat.customProgramCacheKey = () => `av-tissue-pbr-v7-${variantKey}`;
   mat.onBeforeCompile = (shader) => {
     useCentroidClipping(THREE, shader);
+    shader.uniforms.uAvEyeLeft = sharedUniforms.eyeLeft;
+    shader.uniforms.uAvEyeRight = sharedUniforms.eyeRight;
     shader.uniforms.uAvGrain = sharedUniforms.grain;
     shader.uniforms.uAvDetail = sharedUniforms.detail;
     shader.uniforms.uAvPca = sharedUniforms.pca;
@@ -346,6 +350,7 @@ varying vec3 vAvLocalPos;
 varying vec4 vAvTissue;
 varying vec4 vAvFlow;
 varying vec3 vAvViewAxis;
+${eyeShader}
 uniform highp sampler3D uAvGrain;
 uniform float uAvDetail;
 uniform float uAvPca;
@@ -469,6 +474,11 @@ ${selectInit}
       }
       shadedRgb *= mix(vec3(1.0), avTint, avDetailFade);
     }
+  }
+
+  if (avTissueId == 24. && vAvFlow.w < -.25 && uAvPaletteMode < .5) {
+    shadedRgb = avEye(vAvLocalPos, vAvFlow.w < -.75, uAvDetail > .5 && uAvShaderQuality > .5) * avAo;
+    avTissueRough = vAvFlow.w < -.75 ? .18 : .31;
   }
 
   if (avSelectFlag > 0.75) {

@@ -1,3 +1,5 @@
+import { eyeShader } from "./eyes.js";
+
 // The exterior is a single, optional reference view outside the study catalog.
 function exteriorMesh(scene, part) {
   const T = scene.THREE;
@@ -8,6 +10,9 @@ function exteriorMesh(scene, part) {
   geometry.setIndex(new T.BufferAttribute(part.indices, 1));
   const material = new T.MeshStandardMaterial({ roughness: 0.63, side: T.DoubleSide });
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uAvEyeLeft = scene._tissueUniforms.eyeLeft;
+    shader.uniforms.uAvEyeRight = scene._tissueUniforms.eyeRight;
+    shader.uniforms.uAvDetail = scene._tissueUniforms.detail;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>
 attribute vec4 surfaceData;
@@ -19,7 +24,12 @@ vSurfacePos = position;`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
 varying vec3 vSurfacePos;
-varying float vSurface;`)
+varying float vSurface;
+uniform float uAvDetail;
+${eyeShader}`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+if (channel == 4.) roughnessFactor = .18;
+if (channel == 3.) roughnessFactor = .31;`)
       .replace("#include <color_fragment>", `#include <color_fragment>
 float channel = floor(vSurface + .5);
 vec3 pigment = vec3(.51, .239, .145);
@@ -28,6 +38,8 @@ if (channel == 1.) {
   pigment = mix(vec3(.016,.029,.052), vec3(.042,.065,.09), band);
 } else if (channel == 2.) {
   pigment = vec3(.64,.36,.25);
+} else if (channel == 3. || channel == 4.) {
+  pigment = avEye(vSurfacePos, channel == 4., uAvDetail > .5);
 }
 diffuseColor.rgb *= pigment;`);
   };

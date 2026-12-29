@@ -73,3 +73,13 @@ variation, cartilage has softer relief and smoother highlights, and lung,
 parenchyma and mucosa use different grain and roughness. The signed height
 gradient is bounded and fades with pixel footprint. These procedural features
 are illustrations. They never alter silhouettes, measurements or hit testing.
+
+## Eyes
+
+The exterior includes the filtered sclera and cornea (channels 3 and 4).
+Their catalog names, TA2 links and licenses remain in the report. The iris
+bounds in the manifest define the pupil and limbal ring in atlas coordinates.
+In realistic mode the opaque cornea also displays iris pigment, including
+when isolated. This approximation avoids a transparent pass. Use the Atlas or
+Systems palette to inspect each original shell independently. The angular
+striations fade at distance and are disabled in XR.

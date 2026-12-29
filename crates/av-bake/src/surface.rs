@@ -4,7 +4,7 @@ use crate::{
     ExtractedGlbMesh, attachments,
     shard::{IndexedMesh, ShardMeshEntry, build_system_shard_glb},
 };
-use av_core::schema::{LodLevel, ShardMeta, SurfaceInput};
+use av_core::schema::{LodLevel, ShardMeta, StructureRecord, SurfaceInput};
 use glam::Vec3;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -14,6 +14,8 @@ use std::{
 const SKIN: u8 = 0;
 const CLOTH: u8 = 1;
 const NAIL: u8 = 2;
+const SCLERA: u8 = 3;
+const CORNEA: u8 = 4;
 
 #[derive(Default)]
 struct Shell {
@@ -171,10 +173,11 @@ fn region_channel(name: &str) -> Option<u8> {
 pub fn bake(
     inputs: &mut BTreeMap<String, SurfaceInput>,
     geometry: &HashMap<String, ExtractedGlbMesh>,
+    structures: &[StructureRecord],
     dir: &Path,
 ) -> anyhow::Result<Option<ShardMeta>> {
     let mut shell = Shell::default();
-    for (name, input) in inputs {
+    for (name, input) in inputs.iter_mut() {
         if input.collection != attachments::REGIONS {
             continue;
         }
@@ -206,6 +209,28 @@ pub fn bake(
     }
     shell.fair_skin();
     shell.shorts();
+    // Only copy ocular surfaces retained by the license-filtered catalog.
+    for s in structures {
+        let channel = match s.za_name.as_str() {
+            "Sclera.l" | "Sclera.r" => SCLERA,
+            "Cornea.l" | "Cornea.r" => CORNEA,
+            _ => continue,
+        };
+        let src = &geometry[&s.za_name].mesh;
+        for tri in src.indices.as_chunks::<3>().0 {
+            shell.face(tri.map(|i| Vec3::from(src.positions[i as usize])), channel);
+        }
+        inputs.insert(
+            s.za_name.clone(),
+            SurfaceInput {
+                collection: s.system_id.clone(),
+                license_tag: s.license_tag.clone(),
+                ta2_code: s.ta2_code.clone(),
+                muscles: vec![],
+                surface_channel: Some(channel),
+            },
+        );
+    }
     let mesh = shell.finish();
     let entry = ShardMeshEntry {
         structure_id: 0,
