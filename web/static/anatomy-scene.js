@@ -2947,7 +2947,8 @@ float avNoise3(vec3 x) {
     if (this.state.drilldownRootId === null) {
       this._preDrilldownPose = {
         pos: [this.rootGroup.position.x, this.rootGroup.position.y, this.rootGroup.position.z],
-        yaw: this.rootGroup.rotation.y || 0,
+        rotation: this.rootGroup.quaternion.clone(),
+        bodyPose: this.state.bodyPose,
         scale: this.getWorldScale(),
       };
     }
@@ -3006,7 +3007,9 @@ float avNoise3(vec3 x) {
     this._preDrilldownPose = null;
     if (inVr) {
       if (saved) {
-        this.setWorldPose(saved.pos, saved.scale, { yaw: saved.yaw, floorClamp: true });
+        this.state.bodyPose = saved.bodyPose;
+        this.rootGroup.quaternion.copy(saved.rotation);
+        this.setWorldPose(saved.pos, saved.scale, { floorClamp: false });
       } else {
         this.setWorldPose([0, this.floorYOffset, -1.5], 1.0, { yaw: 0, floorClamp: true });
       }

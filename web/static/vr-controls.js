@@ -343,12 +343,11 @@ export class VrControllerManager {
           this.anatomyScene.endPeelStroke?.();
         }
         this._cancelSwipeCut();
-        this.twoTrigExplode=null;
+        this._finishDissectionGesture(hand);
         this._onGripUp(hand);
         if (hand==="left") { this.leftTrigger=false; this._leftChordUsed=false; }
         else { this.rightTrigger=false; this._rightChordUsed=false; }
         if (this.draggingPanel?.hand===hand) {this.draggingPanel.panel.isGrabbed=false; this.draggingPanel=null;}
-        if (this.draggingSlider?.hand===hand) this.draggingSlider=null;
       });
     }
     bindHand(this.lcEl, "left");
@@ -399,14 +398,22 @@ export class VrControllerManager {
     this.showToast(isMr ? "MR Ready · Standing on Floor" : "VR Ready · 1:1 Scale");
   }
 
+  _finishDissectionGesture(hand = null) {
+    const slider = this.draggingSlider && (!hand || this.draggingSlider.hand === hand);
+    const explode = Boolean(this.twoTrigExplode);
+    if (slider) this.draggingSlider = null;
+    this.twoTrigExplode = null;
+    if (slider || explode) this.anatomyScene.applyDissectionState();
+    return explode;
+  }
+
   onExitVr() {
     this.inVr = false;
-    this.draggingSlider = null;
+    this._finishDissectionGesture();
     this.draggingPanel = null;
     this.oneHandGrab = null;
     this.organGrab = null;
     this.twoGripScale = null;
-    this.twoTrigExplode = null;
     this.pendingPick = null;
     if (this.peelStroke) {
       this.peelStroke = null;
@@ -828,23 +835,11 @@ export class VrControllerManager {
       this._rightChordUsed = false;
     }
 
-    const wasDraggingSlider = this.draggingSlider?.hand === hand;
-    if (wasDraggingSlider) {
-      this.draggingSlider = null;
-      this.anatomyScene.applyDissectionState();
-    }
+    const wasTwoHandExplode = this._finishDissectionGesture(hand);
     if (this.draggingPanel?.hand === hand) {
       this.draggingPanel.panel.isGrabbed = false;
       this.draggingPanel.panel.dirty = true;
       this.draggingPanel = null;
-    }
-
-    const wasTwoHandExplode = Boolean(this.twoTrigExplode);
-    if (!this.leftTrigger || !this.rightTrigger) {
-      if (this.twoTrigExplode) {
-        this.twoTrigExplode = null;
-        this.anatomyScene.applyDissectionState();
-      }
     }
 
     // Commit right-hand sword-swipe Split-Body cut if active

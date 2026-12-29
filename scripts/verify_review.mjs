@@ -82,6 +82,29 @@ try {
     check(split(), "Split failed after return");
     s.clearSplitCut({ animate: false });
     console.log("PASS split hover, detach and return");
+
+    s.setEnvironment("lab");
+    for (const pose of ["supine", "prone"]) {
+      s.setBodyPose(pose);
+      const before = s.getStructureWorldMatrix(id).clone();
+      s.enterDrilldown(id, { inVr: true });
+      s.exitDrilldown({ inVr: true });
+      const after = s.getStructureWorldMatrix(id);
+      check(s.state.bodyPose === pose && before.elements.every((v, i) =>
+        Math.abs(v - after.elements[i]) < 1e-6), "Drill-down lost " + pose);
+    }
+    s.setBodyPose("standing");
+    s.setEnvironment("studio");
+    const ctrl = __AV__.vr.vrControls;
+    ctrl.twoTrigExplode = {};
+    s.setDissection("radial", 0.8, { fastOnly: true });
+    ctrl.lcEl.emit("controllerdisconnected");
+    const observed = new V().setFromMatrixPosition(s.pivotGroup.matrixWorld.clone().invert()
+      .multiply(s.getStructureWorldMatrix(id)));
+    check(!ctrl.twoTrigExplode && observed.distanceTo(new V(...s.getStructureWorldOffset(id))) < 1e-6,
+      "Disconnect left stale instance transforms");
+    s.setDissection("assembled", 0);
+    console.log("PASS drill-down pose and controller disconnect");
   });
 } finally {
   await browser.close();
