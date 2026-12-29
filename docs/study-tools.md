@@ -126,6 +126,12 @@ It preserves each original glTF node name in `za_name`, applies node
 transforms, raises the set by 0.8 m, welds coincident positions within each
 part and uses the existing tissue, Meshopt, LOD and anchor pipelines.
 The source hierarchy and labels guide illustrative tissue assignments.
+The optic chiasm uses the inner brain palette and the two dura meshes
+use a fibrous membrane material within the nervous system. The colon
+appendage uses fat. In realistic cuts the viewer recognizes 16 solid
+pancreatic, thymic and hepatic parts, 20 lung segments and 15 bowel parts
+by their exact HRA name patterns. Independent ducts, bronchi and
+impressions are excluded from solid fills. These are shading effects.
 The paired interlobar mammary fat meshes are on layer 6. Lower the layer
 slider to 5 to expose the lobes and ducts. The report lists the placenta, mouth,
 abdominal adipose samples and separate Allen and Yao specimens in `omitted`.

@@ -1,6 +1,7 @@
 // Coverage and geometry checks for the checksum-pinned United Female v1.10 set.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { surfaceTag } from "../web/static/cut-surface.js";
 const base = process.env.AV_FEMALE_DIR || "assets/female";
 const read = file => JSON.parse(readFileSync(base + "/" + file));
 const m = read("manifest.json"), b = read("build_report.json");
@@ -12,6 +13,20 @@ assert.equal(b.surface_inputs.VH_F_skin.surface_channel, 9);
 assert.ok(m.surface.triangle_count > 0 && m.surface.triangle_count < 150000);
 assert.ok(!m.structures.some(s=>s.za_name === "VH_F_skin"));
 assert.equal(m.structures.length, new Set(m.structures.map(s=>s.za_name)).size);
+assert.deepEqual([20,21,22].map(t => m.structures.filter(s =>
+  s.primary_tissue === t && surfaceTag(s.za_name,t) > 0).length), [16,20,15]);
+for (const [part,tissue,tag] of [
+  ["dura_mater_left",4,0], ["dura_mater_right",4,0], ["optic_chiasm",18,0],
+  ["body_of_pancreas",20,64], ["dorsal_pancreatic_duct",20,0],
+  ["duodenal_impression_of_liver",20,0], ["left_main_bronchus",21,0],
+  ["right_lateral_bronchopulmonary_segmennt",21,64],
+  ["epiploic_appendage_of_transverse_colon",23,0],
+  ["transverse_colon",22,96], ["ileum",22,96], ["rectum",22,96],
+]) {
+  const s = m.structures.find(s=>s.za_name === "VH_F_" + part);
+  assert.equal(s?.primary_tissue,tissue,part);
+  assert.equal(surfaceTag(s.za_name,s.primary_tissue),tag,part);
+}
 for (const side of ["L", "R"]) {
   const fat = m.structures.find(s=>s.za_name === "VH_F_fat_" + side);
   const lobes = m.structures.find(s=>s.za_name === "VH_F_mammary_lobes_" + side);

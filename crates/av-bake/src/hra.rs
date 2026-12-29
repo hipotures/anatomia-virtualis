@@ -37,6 +37,22 @@ pub fn side(name: &str) -> Laterality {
 }
 
 fn classify(system: &str, name: &str) -> (&'static str, &'static str) {
+    // Keep source system membership. These are rendering proxies, not TA2 aliases.
+    match name {
+        "VH_F_optic_chiasm" => return ("Nervous", "Brain-Inner"),
+        "VH_F_dura_mater_left" | "VH_F_dura_mater_right" => return ("Nervous", "Fascia"),
+        "VH_F_epiploic_appendage_of_transverse_colon" => return ("Visceral", "Fat"),
+        "VH_F_ileum"
+        | "VH_F_ileum_terminal"
+        | "VH_F_rectum"
+        | "VH_F_caecum"
+        | "VH_F_vermiform_appendix"
+        | "VH_F_duodenum_superior"
+        | "VH_F_duodenum_descending"
+        | "VH_F_duodenum_ascending"
+        | "VH_F_duodenum_horizontal" => return ("Visceral", "Intestine"),
+        _ => {}
+    }
     // These paired meshes belong to the mammary glands, unlike the
     // separate abdominal specimens from the VHFAdipose collection.
     if matches!(name, "VH_F_fat_L" | "VH_F_fat_R") {
