@@ -51,6 +51,11 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 - [ ] **Find the Structure:** Run a 5-question locate-in-3D quiz. Confirm accurate laser picking on small bones/vessels and helpful progressive hints.
 - [ ] **Remote Desktop → Quest 3 SSE:** Connect a desktop browser to the same session code, highlight a structure, adjust explosion, and push a quiz pin. Confirm near-instant sync in the headset without frame hitches.
 
+## Atlas surface detail
+
+- [ ] In both VR and MR, toggle **Skin view** from the systems panel while moving. Check stereo alignment at eyes, hands and ankles, first-load latency, visibility of the original dissection after toggling back and absence of picks through the exterior.
+- [ ] Record the atlas hash, quality, draw calls, frame intervals and tracking stability at the skull and chest. Confirm that desktop history targets are released on entry, the immersive shader omits fine procedural detail and the previous flat-screen quality returns after exit.
+
 ## Experimental study tools
 
 - [ ] Check seated reach, manual table placement and tracking recovery in passthrough.

@@ -79,6 +79,8 @@ cargo run --release -p av-server -- --baked-dir ./assets/baked
 
 Open `http://127.0.0.1:8080` on desktop, or `https://<LAN-IP>:8443` (optionally `?session=MED1` for live Remote Instructor SSE) in Meta Quest Browser.
 
+For the [surface detail features](docs/visual-detail.md), re-extract and bake as above, then restart the server. On a phone choose **Controls → Systems → Skin view** to load the exterior on demand. On desktop use **Skin view** under Anatomical Systems. In XR use the eighth slot in the systems panel. **Idle anti-aliasing** in Technical settings is optional and available on desktop only.
+
 Choose **Demo** for the [Red Thread guided tour](docs/demo-scenarios.md). On phones use **Controls → More → Demo**. Select **Practice · Find the arch** for an untimed, text-guided lesson with local results. The local server saves each Watch run under `logs/demo/<run-id>/`. Wait for the save receipt, then open that folder's `contact-sheet.html` in a browser to review the images or compare two runs. Keep this directory private. Set `AV_DEMO_DIR=off` to disable storage, as in the default container.
 
 Run `./scripts/fetch-assets.sh --help` for options (`--skip-blender`, `--skip-dataset`, `--data-dir`, `--force`).

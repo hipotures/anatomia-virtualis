@@ -57,12 +57,13 @@ To keep the minimal Blender dumper, offline Rust baker, HTTP/SSE server, and bro
 
 1. **`scripts/extract_z_anatomy.py` → `av-bake`**
    - `raw_geometry.glb`: Binary glTF 2.0 containing world-space flattened anatomical mesh nodes (parents unparented with world transforms baked, `.j`/`.g` labels and `<= 1` polygon markers excluded). Every exported node carries `extras.za_name` (exact original Blender object name) and `extras.za_collections` (array of Blender collection names).
-   - Raw v3 requires a boolean `extras.av_reflected` per GLB node, derived from the determinant of the complete Blender world transform. Rust reverses faces and recalculated normals once before tissue analysis, simplification and anchor generation. Re-extract older Blender dumps, including Macro, before baking. The baked wire format stays at v2.
+   - Raw v3 and v4 require a boolean `extras.av_reflected` per GLB node, derived from the determinant of the complete Blender world transform. Rust reverses faces and recalculated normals once before tissue analysis, simplification and anchor generation. Re-extract older Blender dumps, including Macro, before baking. The baked wire format stays at v2.
    - The pinned Blender source also has inward acetabular and glenoid labra before mirroring. Each raw shell has paired, opposite edges and the normals point inward at all six axis extremes after parity correction. Rust reverses only those named Blender meshes with the reviewed triangle counts (352 and 214 respectively) and inward extrema. M7 checks outward winding and normal agreement at LOD0. Signed volume alone never drives a correction.
+   - Raw v4 adds base meshes from the attachment and body region collections. The baker records their provenance and patch links in `build_report.json.surface_inputs` separately from the study catalog. See [Atlas surface detail](visual-detail.md).
    - `raw_scene_meta.json`:
      ```json
      {
-       "schema_version": 3,
+       "schema_version": 4,
        "blender_version": "3.6.x",
        "source_blend": "Startup.blend",
        "filtered_counts": { "labels_jg": 0, "degenerate_markers": 0, "non_mesh": 0 },
@@ -82,7 +83,9 @@ To keep the minimal Blender dumper, offline Rust baker, HTTP/SSE server, and bro
 2. **`av-bake` → `av-server` & `web/`**
    - `manifest.json` (`schema_version = 2`, backwards-compatible with reading `v1`): build provenance (`dataset_revision`, `source_sha256`, `blender_version`, `baker_version`, `license_profile`: `"publishable" | "all"`), `systems[]`, `structures[]` (including `primary_tissue`, `dissection_layer`, `fiber_axis`, and per-LOD surface `pin_anchors`), and `attributions[]`.
    - Optional Ultra and Macro system shards extend the detail choices. See [study tools](study-tools.md) for the bake flags and independent version 1 local file formats.
-   - `shards/<system_id>_<lod>.glb`: Per-system compressed binary glTF shards (`lod0`, `lod1`) using `EXT_meshopt_compression` + `KHR_mesh_quantization`. All primitives in a shard share a uniform vertex attribute layout (`POSITION`, `NORMAL`, `_AV_TISSUE` `u8x4` normalized `[tissueId, ao, curvature, longCoord]`), zero post-quantization degenerate triangles, split material seams, and deterministic node order matching `StructureRecord.batch_index` (`0..N-1`).
+   - `shards/<system_id>_<lod>.glb`: Per-system compressed binary glTF shards (`lod0`, `lod1`) using `EXT_meshopt_compression` + `KHR_mesh_quantization`. All primitives in a shard share a base vertex attribute layout (`POSITION`, `NORMAL`, `_AV_TISSUE` `u8x4` normalized `[tissueId, ao, curvature, longCoord]`), zero post-quantization degenerate triangles, split material seams, and deterministic node order matching `StructureRecord.batch_index` (`0..N-1`).
+   - Muscle and tendon primitives can additionally carry `_AV_FLOW`, a normalized signed `i8x4` tangent and tendon fraction. The client fills the same batch attribute from the manifest axis on legacy shards.
+   - Optional `manifest.surface` provides the shard metadata for a single exterior batch. The worker fetches and decodes it on first use. Its first tissue byte identifies an exterior channel and has no catalog meaning.
    - A raw GLB must have one geometry primitive per unique source key. Duplicate keys and structures that collapse entirely after quantization of both simplified and original geometry abort the bake with the structure name.
    - `build_report.json`: Deterministic summary of matched structures, unmatched/orphan objects (never silently dropped), filtered counts, excluded NC/unlicensed entries, tissue classification metrics (`tissue_report`), degenerate triangle removals, triangle counts, and shard byte sizes.
    - `laterality_mismatches` lists retained source names whose whole bounding box contradicts the atlas side convention (+X left). The two lateral temporomandibular ligaments oppose the side of their matching disc and capsule in the reviewed source. Keep their source names and side metadata pending anatomical review.
@@ -192,5 +195,3 @@ Runtime pipeline rules:
 - Bind `av-server` to `127.0.0.1:<port>` by default during LAN development.
 - Terminate TLS in front of `av-server` using Caddy with `mkcert` or a local CA (`scripts/run-https-proxy.sh`), providing the trusted HTTPS origin required by Meta Quest Browser for WebXR.
 - Keep all credentials, local TLS keys, raw archives, and baked asset directories outside Git.
-
-See [Atlas surface detail](visual-detail.md) for raw v4 auxiliary geometry and derived rendering data.

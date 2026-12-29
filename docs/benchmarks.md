@@ -17,6 +17,22 @@ Measured metrics recorded from real upstream Z-Anatomy source inputs (no estimat
 | `License.txt` SHA-256 | `5f69a4cd7087f9f254eea2ba65240f21b2d99d1abf46939608f16980ef1a1fe` (`463` bytes) |
 | `Startup.blend` (unpacked) | `293 MB` (Blender `3.05` 64-bit) |
 
+## Atlas surface detail (2026-12-29)
+
+On the environment and inputs above, three independent Blender 3.6.23 processes with `--factory-startup --threads 1` produced identical raw v4 geometry, metadata and translations. The GLB SHA-256 was `9a511410ee66b105daedb9e4c8a008dfcf887f8022faa524ed3ce7139475ebfa` for 3,788 objects and 6,072,148 triangles. The Oesophagus-profile dependency cycle warning remains. Before the empty-slot fix, one extraction had 312 unassigned triangles on the ethmoid. Of all mesh streams compared, only that material index stream differed.
+
+Two release builds of the atlas with `--publishable --retain-unmatched` took 20.62 and 20.80 seconds and produced byte-identical directories. Both the standard and the optional Ultra plus Macro outputs passed `av-server --check-publishable`. The latter used the existing raw v3 selective Macro input. Both retained 2,799 catalog structures. Of 705 attachment patches, 660 linked to at least one muscle and 45 remained in the report without links. Paired ends were available for 160 muscle parts. The report also includes 256 region inputs, of which 236 contribute skin faces.
+
+| Decoded shard set | Triangles | GLB bytes | Flow parts | Flow vertices |
+|---|---:|---:|---:|---:|
+| LOD1 | 662,636 | 9,759,744 | 484 | 137,712 |
+| LOD0 | 2,491,753 | 20,731,044 | 484 | 470,177 |
+| Exterior, on demand | 65,418 | 301,484 | 0 | 0 |
+
+Compared with the preceding local publishable atlas, the seven LOD1 shards grew by 777,584 bytes and 347 triangles. The exterior has 33,248 vertices and eight material channels. M7 decoded both internal levels with zero degenerate triangles, zero mixed-tissue triangles and no missing pins. Pin distances had p95 0.046 mm and maximum 0.058 mm at each level. The tissue report still records 1,024 unknown material triangles among 5,568,377 input triangles.
+
+Headless Chrome for Testing 161.0.8219.4 with SwiftShader reported 9 draw calls and 662,638 triangles in the single-camera Studio scene, and 15 calls for the tested split. The phone layout run on the pre-fix ethmoid export measured 97.7% unobstructed area at 412 × 915, 97.0% at 360 × 800 and 97.7% at 915 × 412. On the final atlas `verify_visual_detail.mjs` checked a touch viewport at 390 × 844 and a desktop viewport at 1024 × 650. It observed one exterior request across two activations, no mobile history allocation, eight desktop samples with pixel blending and release on simulated XR entry. Device GPU cost, phone thermals and physical headset pacing remain unmeasured.
+
 ## Rebuilt atlas verification (2026-12-29)
 
 The Ryzen 9 7950X3D, Blender 3.6.23 build `e467db79ca8c` and Z-Anatomy inputs listed above were used with `--factory-startup --threads 1`. Three independent processes produced byte-identical metadata, translations and geometry. Each export had 2,827 objects and 5,942,341 triangles. The raw v3 GLB SHA-256 was `21c8a73cf1acf4f312adc2ff5644418fea4bdd94b31f09c52d7d67bed9ac3204`. Blender still logged the Oesophagus-profile dependency cycle.
