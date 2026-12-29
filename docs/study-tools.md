@@ -149,7 +149,9 @@ or Latin is available. It preserves the reference numbering, including L6.
 These translations are editorial and do not assign terminology codes.
 Four ambiguous `perichondular` labels retain their source spelling. Check
 `laterality_mismatches` before teaching side-specific anatomy. Source names
-and positions are retained even where they disagree. The inspector flags
+and positions are retained even where they disagree. The importer reads
+whole side tokens even before a specimen suffix such as `_L_a` or `_R_inf`.
+The inspector flags
 these cases, including the two round ligaments of the uterus.
 Across catalogs, the quiz skips flagged targets and distractors, even
 when filling choices from another system. Search and dissection retain them.

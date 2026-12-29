@@ -46,6 +46,7 @@ for (const [part, code, side] of [
   ["body_of_uterus", "3502", "midline"], ["vagina", "3523", "midline"],
   ["mammary_lobes_R", "7101", "right"], ["ampulla_of_uterine_tube_L", "3491", "left"],
   ["left_optic_nerve", "6183", "left"], ["medial_rectus_extraocular_muscle_R", "2044", "right"],
+  ["renal_papilla_L_a", "3381", "left"], ["renal_pyramid_R_b", "3379", "right"],
 ]) {
   const s = m.structures.find(s=>s.za_name === "VH_F_" + part);
   assert.equal(s?.ta2_code, code, part);

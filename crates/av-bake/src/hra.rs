@@ -53,9 +53,10 @@ pub fn attribution() -> AttributionRecord {
 }
 
 pub fn side(name: &str) -> Laterality {
-    if name.starts_with("VHF:left-") || name.ends_with("_L") || name.contains("_left_") {
+    if name.starts_with("VHF:left-") || name.split('_').any(|s| matches!(s, "L" | "left")) {
         Laterality::Left
-    } else if name.starts_with("VHF:right-") || name.ends_with("_R") || name.contains("_right_") {
+    } else if name.starts_with("VHF:right-") || name.split('_').any(|s| matches!(s, "R" | "right"))
+    {
         Laterality::Right
     } else {
         Laterality::Midline
@@ -360,4 +361,7 @@ fn reject_unverified_source_and_check_side() {
     assert!(read(b"arbitrary input").is_err());
     assert_eq!(side("VH_F_left_ovary"), Laterality::Left);
     assert_eq!(side("VH_F_femur_R"), Laterality::Right);
+    assert_eq!(side("VH_F_renal_papilla_L_a"), Laterality::Left);
+    assert_eq!(side("VH_F_dura_mater_right"), Laterality::Right);
+    assert_eq!(side("VH_F_lumbar_vertebra_5"), Laterality::Midline);
 }
