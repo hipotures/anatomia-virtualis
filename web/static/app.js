@@ -11,6 +11,7 @@ import {
   searchStructures,
   sendSessionCommand,
 } from "./api.js";
+import { installTemporal } from "./temporal.js";
 import { installSurface } from "./surface.js";
 import { AnatomyScene } from "./anatomy-scene.js";
 import { loadPrefs, nextAnatLang, resetPrefs, savePrefs } from "./i18n.js";
@@ -1924,6 +1925,7 @@ async function boot() {
   ui.setBuildHeader(build);
   workerLoader.schemaVersion=manifest.schema_version;
   scene.setManifest(manifest);
+  installTemporal(scene, () => watch?.running || benchmark?.running);
   installSurface(scene, manifest.surface, workerLoader, {
     busy: () => quiz.isActive() || watch?.running || benchmark?.running,
     changed: () => panelRig?.markDirty("nav"),

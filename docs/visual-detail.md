@@ -92,3 +92,20 @@ lash names have reversed side suffixes. These are opaque, stylized patches,
 with directional grain at close range and simple shading in XR. No transparent
 hair cards or per-strand draws are added. Facial contact and lip color are
 illustrative and specific to the source template.
+
+## Desktop accumulation
+
+Enable **Technical settings → Idle anti-aliasing · 8 samples** with a fine
+pointer and a viewport at least 901 CSS pixels wide. After 150 ms of stillness,
+the renderer samples eight symmetric subpixel offsets and blends resolved
+display colors into an RGBA8 history target on the GPU. The two full-resolution
+color buffers use eight bytes per pixel combined. The final image is reused
+until interaction, camera, geometry, material, lighting or cut changes. Each
+jittered render restores the projection and inverse immediately. Offscreen
+passes bypass accumulation. Playback, benchmarks and immersive rendering
+release the targets. Coarse pointers never install the render wrapper.
+
+Run `node scripts/verify_visual_detail.mjs` with the same Playwright environment
+as the browser checks. The test checks lazy loading, mobile controls, eight
+exterior channels, shared flow data, real two-color history averaging, projection
+restoration, invalidation and simulated XR teardown.
