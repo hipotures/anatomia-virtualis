@@ -157,6 +157,17 @@ try {
       check(decodePreparation(doc, s, manifest).state.clipAxis === axis, "Clip round trip " + axis);
     }
     console.log("PASS preparation clip round trips");
+
+    const command = cmd => __AV__.remoteSse.onCommand(cmd);
+    command({ type: "clip", axis: "x", pos: 0.5 });
+    command({ type: "pointer", structure_id: id });
+    check(s.clipPlanes.length && s._clipCulledIds.size && s.pinnedStructureId === id, "Remote setup");
+    for (let i = 0; i < 2; i++) {
+      command({ type: "reset" });
+      check(!s.clipPlanes.length && !s._clipCulledIds.size && s.state.clipAxis === "off" &&
+        s.state.selectedId === null && s.pinnedStructureId === null, "Reset replay divergence");
+    }
+    console.log("PASS instructor reset and replay");
   });
 } finally {
   await browser.close();

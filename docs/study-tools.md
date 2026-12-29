@@ -40,7 +40,7 @@ The slider displays pre-registered frames. Registration, deformation modelling a
 
 ## Instructor sessions
 
-Set `AV_INSTRUCTOR_TOKEN` on the server to a random secret of at least 24 visible ASCII characters without spaces. Enter the secret in the instructor panel over HTTPS. The client sends it as a bearer token. Without a valid server secret, command writes return HTTP 403. Anyone with the room code can subscribe through `?session=MED1`. Keep private information out of rooms. Rooms are held in memory with a 30-minute expiry and replay the latest state on reconnect.
+Set `AV_INSTRUCTOR_TOKEN` on the server to a random secret of at least 24 visible ASCII characters without spaces. Enter the secret in the instructor panel over HTTPS. The client sends it as a bearer token. Without a valid server secret, command writes return HTTP 403. Instructor Reset clears active cuts, pins, selection, visibility overrides and dissection so new and existing viewers agree. Anyone with the room code can subscribe through `?session=MED1`. Keep private information out of rooms. Rooms are held in memory with a 30-minute expiry and replay the latest state on reconnect.
 
 Split keeps both halves visible during hover. Detaching an organ or entering drill-down rejoins the body first. Return detached organs before starting another split.
 

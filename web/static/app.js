@@ -246,6 +246,24 @@ async function boot() {
     syncQuizViews();
   }
 
+  function resetSharedScene() {
+    scene.clearPin();
+    scene.selectStructure(null);
+    scene.setHovered(null, null);
+    Object.assign(scene.state, {
+      secondAxis: "off", secondPos: 0.5, secondFlip: false, sliceMm: 0,
+      sectionView: false, box: false,
+    });
+    scene.setClipping("off", 0.5, false);
+    scene.setDissection("assembled", 0);
+    scene.resetVisibility();
+    scene.setVisualMode("normal");
+    runLodTasks(lodQueue.exitDrilldown());
+    scene.syncStudy?.();
+    syncDissectionControls();
+    syncVrSelectionLabel();
+  }
+
   function applyRemoteCommand(cmd) {
     if (!cmd || !cmd.type || quiz.isActive() || benchmark?.running || watch?.running) return;
     switch (cmd.type) {
@@ -292,14 +310,7 @@ async function boot() {
         panelRig?.markDirty("info");
         break;
       case "reset":
-        scene.clearPin();
-        scene.resetVisibility();
-        scene.setVisualMode("normal");
-        scene.setDissection("assembled", 0);
-        ui.setAllSystemCheckboxes(true);
-        syncDissectionControls();
-        syncVrSelectionLabel();
-        panelRig?.markDirty();
+        resetSharedScene();
         vrControls?.showToast("Instructor reset scene");
         break;
       default:
@@ -983,18 +994,9 @@ async function boot() {
     onResetAll: () => {
       scene.clearReference?.();
       scene.clearMeasure?.();
-      runLodTasks(lodQueue.exitDrilldown());
-      scene.setDissection("assembled",0);
-      scene.setClipping("off",.5,false);
       scene.history.clear();
-      scene.syncStudy?.();
-      scene.clearPin();
-      scene.resetVisibility();
+      resetSharedScene();
       scene.focusRegion(null);
-      scene.setVisualMode("normal");
-      ui.setAllSystemCheckboxes(true);
-      syncDissectionControls();
-      panelRig?.markDirty();
     },
     onStartQuiz: (mode, systemId) => {
       startQuiz(mode, systemId);
@@ -1459,9 +1461,7 @@ async function boot() {
     },
     recenterPanels: () => vrControls.recenterPanels(),
     resetAll: () => {
-      scene.resetVisibility();
-      scene.setVisualMode("normal");
-      scene.setDissection("assembled", 0);
+      resetSharedScene();
       if (vrControls?.inVr) {
         vrControls.placeBodyOnFloor({ distanceM: 1.5, scale: 1.0 });
       } else {
