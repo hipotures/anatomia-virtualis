@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 /// backwards-compatible for reading `v1` manifests via `#[serde(default)]`).
 pub const SCHEMA_VERSION: u32 = 2;
 
+/// Raw v3 records the parity of the flattened Blender hierarchy on every GLB node.
+pub const RAW_SCHEMA_VERSION: u32 = 3;
+
 /// Minimum supported schema version accepted when reading manifests or raw dumps.
 pub const MIN_SUPPORTED_SCHEMA_VERSION: u32 = 1;
 

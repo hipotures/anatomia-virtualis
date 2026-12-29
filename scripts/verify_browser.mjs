@@ -106,6 +106,24 @@ try {
     }
     results.p95 = times.sort((a, b) => a - b)[95];
     results.different = different;
+    const probe = new T.Mesh(undefined, new T.MeshBasicMaterial({ side: T.DoubleSide }));
+    probe.matrixAutoUpdate = false;
+    for (const [name, x] of [["Femur.l", 0.09], ["Femur.r", -0.09]]) {
+      const part = __AV__.manifest.structures.find(a => a.za_name === name);
+      s.selectStructure(part.id);
+      s.isolateSelected();
+      probe.geometry = s.systems.get(part.system_id).partGeometries.get(part.id);
+      probe.matrixWorld.copy(s.getStructureWorldMatrix(part.id));
+      const ray = new T.Raycaster(new T.Vector3(x, 0.46, 1).applyMatrix4(s.pivotGroup.matrixWorld),
+        new T.Vector3(0, 0, -1));
+      const near = ray.intersectObject(probe, false)[0];
+      const pick = s.pickWithRay(ray);
+      if (!near || pick?.structureId !== part.id || Math.abs(near.distance - pick.distance) > 1e-5)
+        throw Error(name + " exterior pick mismatch");
+      s.resetVisibility();
+    }
+    probe.material.dispose();
+    s.selectStructure(null);
     const liver = __AV__.manifest.structures.find((x) => x.za_name === "Liver");
     const c = new T.Vector3(...liver.centroid);
     s.setPinTarget(liver.id);

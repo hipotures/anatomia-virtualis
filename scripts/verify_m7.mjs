@@ -138,6 +138,9 @@ for (const lod of ["lod1", "lod0"]) {
       const triCount = idx.length / 3;
       totalTris += triCount;
 
+      // Check mirrored closed shells independently of the face policy shared by both pickers.
+      const femur = /^Femur\.[lr]$/.test(part.zaName);
+      let sixVolume = 0, normalAgreement = 0;
       const partTissues = new Set();
       for (let t = 0; t < triCount; t++) {
         const i0 = idx[t * 3];
@@ -163,11 +166,18 @@ for (const lod of ["lod1", "lod0"]) {
         const crx = e1y * e2z - e1z * e2y;
         const cry = e1z * e2x - e1x * e2z;
         const crz = e1x * e2y - e1y * e2x;
+        if (femur) {
+          sixVolume += ax * crx + ay * cry + az * crz;
+          normalAgreement += crx * part.normals[3*i0] + cry * part.normals[3*i0+1] + crz * part.normals[3*i0+2];
+        }
         if (crx * crx + cry * cry + crz * crz < 1e-18) {
           degenerateTris += 1;
         }
       }
 
+      if (femur) {
+        assert.ok(sixVolume > 0 && normalAgreement > 0, `${part.zaName} ${lod} needs outward winding and normals`);
+      }
       if (lod === "lod0") {
         tissuesByZa.set(part.zaName, partTissues);
       }

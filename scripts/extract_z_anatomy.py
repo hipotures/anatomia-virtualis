@@ -21,7 +21,7 @@ import struct
 import sys
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 UNASSIGNED_MATERIAL_SLOT = 65535
 
 PRIMARY_SYSTEM_COLLECTIONS = (
@@ -327,6 +327,7 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
                 "mesh": mesh_idx,
                 "extras": {
                     "za_name": obj.name,
+                    "av_reflected": world_mat.to_3x3().determinant() < 0,
                     "za_data_name": za_data_name,
                     "za_collections": cols,
                     "root_system_collection": root_sys,

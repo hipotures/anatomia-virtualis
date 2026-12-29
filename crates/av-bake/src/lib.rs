@@ -43,6 +43,20 @@ pub struct ExtractedGlbMesh {
 /// Read indexed triangle meshes, node `extras.za_name`, and optional raw v2
 /// `primitive.extras.av_tri_material_view` / `av_material_slots` from binary `.glb` bytes.
 pub fn read_glb_meshes(glb_bytes: &[u8]) -> Result<Vec<ExtractedGlbMesh>> {
+    read_geometry(glb_bytes, false)
+}
+
+fn correct_reflection(indices: &mut [u32], normals: &mut [[f32; 3]]) {
+    // Blender recalculates these normals from the transformed, still reversed faces.
+    for triangle in indices.chunks_exact_mut(3) {
+        triangle.swap(1, 2);
+    }
+    for value in normals.iter_mut().flatten() {
+        *value = -*value;
+    }
+}
+
+fn read_geometry(glb_bytes: &[u8], require_parity: bool) -> Result<Vec<ExtractedGlbMesh>> {
     let doc = gltf::Gltf::from_slice(glb_bytes).context("failed to parse binary glb")?;
     let blob = doc
         .blob
@@ -50,17 +64,27 @@ pub fn read_glb_meshes(glb_bytes: &[u8]) -> Result<Vec<ExtractedGlbMesh>> {
         .context("glb is missing its binary buffer chunk")?;
     let views: Vec<gltf::buffer::View<'_>> = doc.views().collect();
 
+    let require_parity = require_parity
+        || doc.as_json().asset.generator.as_deref()
+            == Some("anatomia-virtualis extract_z_anatomy.py");
     let mut out = Vec::new();
     for node in doc.nodes() {
         let Some(mesh) = node.mesh() else {
             continue;
         };
         let node_name = node.name().unwrap_or_default().to_string();
-        let za_name = node
+        let extras = node
             .extras()
             .as_ref()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.get()).ok())
-            .and_then(|val| val.get("za_name")?.as_str().map(ToOwned::to_owned));
+            .map(|raw| serde_json::from_str::<serde_json::Value>(raw.get()))
+            .transpose()?
+            .unwrap_or_default();
+        let za_name = extras["za_name"].as_str().map(ToOwned::to_owned);
+        let reflected = extras["av_reflected"].as_bool();
+        anyhow::ensure!(
+            !require_parity || reflected.is_some(),
+            "Missing transform parity for {node_name}. Re-extract the base and macro dumps with the v3 Blender extractor."
+        );
 
         for prim in mesh.primitives() {
             let reader = prim.reader(|_| Some(blob));
@@ -68,15 +92,18 @@ pub fn read_glb_meshes(glb_bytes: &[u8]) -> Result<Vec<ExtractedGlbMesh>> {
                 continue;
             };
             let positions: Vec<[f32; 3]> = pos_iter.collect();
-            let normals: Vec<[f32; 3]> = reader
+            let mut normals: Vec<[f32; 3]> = reader
                 .read_normals()
                 .map(|it| it.collect())
                 .unwrap_or_else(|| vec![[0.0, 0.0, 1.0]; positions.len()]);
-            let indices: Vec<u32> = reader
+            let mut indices: Vec<u32> = reader
                 .read_indices()
                 .map(|idx| idx.into_u32().collect())
                 .unwrap_or_else(|| (0..positions.len() as u32).collect());
 
+            if reflected == Some(true) {
+                correct_reflection(&mut indices, &mut normals);
+            }
             let tri_count = indices.len() / 3;
             let mut material_slots = Vec::new();
             let mut tri_material_slots = Vec::new();
@@ -521,7 +548,8 @@ pub fn bake_atlas_with_geometry(
     options: &BakeOptions,
     out_dir: &Path,
 ) -> Result<(AtlasManifest, BakeReport)> {
-    let extracted_meshes = read_glb_meshes(raw_glb_bytes)?;
+    let require_parity = raw_meta.schema_version >= av_core::schema::RAW_SCHEMA_VERSION;
+    let extracted_meshes = read_geometry(raw_glb_bytes, require_parity)?;
     let mut mesh_by_za: HashMap<String, ExtractedGlbMesh> =
         HashMap::with_capacity(extracted_meshes.len());
     for item in extracted_meshes {
@@ -618,7 +646,7 @@ pub fn bake_atlas_with_geometry(
             .map(|s| (s.za_name.as_str(), s))
             .collect();
         let mut changed = Vec::new();
-        for item in read_glb_meshes(&bytes)? {
+        for item in read_geometry(&bytes, require_parity)? {
             let name = item.za_name.unwrap_or(item.node_name);
             let Some(s) = allowed.get(name.as_str()) else {
                 continue;
@@ -1001,6 +1029,15 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/synthetic")
             .join(name)
+    }
+
+    #[test]
+    fn reflected_sheet_reverses_faces_and_normals_without_reordering_triangles() {
+        let mut indices = [0, 1, 2, 1, 3, 2];
+        let mut normals = [[0., 0., -1.]; 4];
+        correct_reflection(&mut indices, &mut normals);
+        assert_eq!(indices, [0, 2, 1, 1, 2, 3]);
+        assert_eq!(normals, [[0., 0., 1.]; 4]);
     }
 
     #[test]

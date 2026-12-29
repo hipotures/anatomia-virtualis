@@ -87,7 +87,7 @@ fn main() -> Result<()> {
         serde_json::from_str(&raw_meta_str).context("failed to parse raw_scene_meta.json")?;
 
     anyhow::ensure!(
-        (1..=av_core::schema::SCHEMA_VERSION).contains(&raw_meta.schema_version),
+        (1..=av_core::schema::RAW_SCHEMA_VERSION).contains(&raw_meta.schema_version),
         "Unsupported raw schema {}",
         raw_meta.schema_version
     );
