@@ -23,6 +23,7 @@ import {
   constrainOrbitPose,
   getEnvironmentCameraBounds,
 } from "./camera-bounds.js";
+import { createStudioLights } from "./studio-lights.js";
 import { buildLab, installLighting } from "./lighting.js";
 import { sectionPlanes } from "./sections.js";
 import { eyeBounds, eyeTag } from "./eyes.js";
@@ -313,21 +314,7 @@ export class AnatomyScene {
     const lights = new THREE.Group();
     lights.name = "studio-lights";
 
-    const hemi = new THREE.HemisphereLight(0xdce8f8, 0x1c1815, 0.64);
-    lights.add(hemi);
-
-    // Sculptural 3-point medical atlas rig: warm key, cool surgical fill, crisp back rim.
-    const key = new THREE.DirectionalLight(0xfff1de, 1.55);
-    key.position.set(2.4, 3.4, 2.9);
-    lights.add(key);
-
-    const fill = new THREE.DirectionalLight(0x7baad8, 0.56);
-    fill.position.set(-2.8, 1.6, 1.4);
-    lights.add(fill);
-
-    const rim = new THREE.DirectionalLight(0xdcecff, 0.88);
-    rim.position.set(-0.3, 2.7, -3.1);
-    lights.add(rim);
+    this.studio = createStudioLights(this, lights);
 
     // Subtle technical reference floor grid at y = 0 (meters); hidden in MR passthrough.
     const grid = new THREE.GridHelper(3.2, 16, 0x2b4360, 0x132030);
@@ -1196,6 +1183,7 @@ export class AnatomyScene {
   setImmersiveRendering(enabled) {
     if (this._immersiveRendering === enabled) return;
     this._immersiveRendering = enabled;
+    this.studio.update();
     this._tissueUniforms.detail.value = enabled ? 0 : screenDetail();
     for (const [systemId, rec] of this.systems) {
       if (!rec.batchedMesh) continue;
@@ -1362,6 +1350,7 @@ export class AnatomyScene {
 
     const xrFrame = this.sceneEl.renderer?.xr?.getFrame?.() || null;
     this.callbacks.onFrameTick?.(rawDtMs, dt, xrFrame);
+    this.studio.update();
     this.renderDepth();
   }
 

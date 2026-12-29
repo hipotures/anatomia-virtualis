@@ -22,6 +22,7 @@
 <body class="tm-root av-body">
   <a-scene
     id="av-scene"
+    light="defaultLightsEnabled: false"
     background="color: #060910"
     renderer="antialias: true; alpha: true; colorManagement: true; foveationLevel: 1"
     loading-screen="enabled: false"
@@ -81,6 +82,11 @@
             <button type="button" class="tm-segmented__option" data-env-mode="theatrum" aria-pressed="false" data-i18n="envTheatrum">Theatrum</button>
             <button type="button" class="tm-segmented__option" data-env-mode="lab" aria-pressed="false">Lab</button>
             <button type="button" class="tm-segmented__option" data-env-mode="mr" aria-pressed="false" data-i18n="envMr" title="Enter Mixed Reality Passthrough (Quest 3) or Theatrum fallback on desktop">MR</button>
+          </div>
+          <span class="av-label" id="lighting-label" data-i18n="lblLighting">Lighting</span>
+          <div class="tm-segmented tm-segmented--sm av-segmented--fill" role="group" aria-labelledby="lighting-label">
+            <button type="button" class="tm-segmented__option" data-lighting="bright" aria-pressed="false" data-i18n="lightBright">All sides</button>
+            <button type="button" class="tm-segmented__option" data-lighting="realistic" aria-pressed="true" data-i18n="lightRealistic">Realistic</button>
           </div>
           <span class="av-label av-mobile-only" id="atlas-language" data-i18n="settingsMenuLang">Interface, captions and voice</span>
           <div class="tm-segmented tm-segmented--sm av-segmented--fill av-mobile-only" role="group" aria-labelledby="atlas-language">

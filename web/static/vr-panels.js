@@ -605,7 +605,7 @@ export class VrPanelRig {
     const m = this.model;
     const s = m.getSceneState();
 
-    // Row 1: Dissection modes
+    // Row 1: Dissection modes and light preset
     drawText(c, "DISSECTION MODE", 20, 86, { size: 15, font: MONO, color: "#94a3b8" });
     const modes = [
       ["assembled", "Assembled"],
@@ -613,10 +613,16 @@ export class VrPanelRig {
       ["spread", "System Spread"],
     ];
     modes.forEach(([id, label], i) => {
-      p.addButton(`ctrl:mode:${id}`, 20 + i * 248, 96, 240, 44, label, {
+      p.addButton(`ctrl:mode:${id}`, 20 + i * 186, 96, 178, 44, label, {
         active: s.mode === id,
         onClick: () => m.setDissectionMode(id),
       });
+    });
+
+    const bright = s.lighting === "bright";
+    p.addButton("ctrl:lighting", 578, 96, 178, 44, bright ? "Light: All sides" : "Light: Realistic", {
+      active: !bright,
+      onClick: () => m.cycleLighting(),
     });
 
     // Row 2: Draggable Explode slider

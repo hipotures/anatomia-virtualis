@@ -8,6 +8,7 @@ export const DEFAULT_PREFS = Object.freeze({
   anatLang: "en", // "la" | "pl" | "en" (anatomical nomenclature)
   environment: "studio", // "studio" | "theatrum" | "lab"
   lod: "lod1", // "lod1" | "lod0"
+  lighting: "realistic",
   palette: "realistic", // "realistic" | "atlas" | "system"
   showLabels: true, // VR 3D callout labels on/off
   handOcclusion: true, // Depth-only real hand occlusion in MR passthrough
@@ -37,6 +38,7 @@ export function sanitizePrefs(raw) {
     anatLang: VALID_ANAT_LANGS.has(src.anatLang) ? src.anatLang : DEFAULT_PREFS.anatLang,
     environment: VALID_ENVS.has(src.environment) ? src.environment : DEFAULT_PREFS.environment,
     lod: VALID_LODS.has(src.lod) ? src.lod : DEFAULT_PREFS.lod,
+    lighting: src.lighting === "bright" ? "bright" : DEFAULT_PREFS.lighting,
     palette: VALID_PALETTES.has(src.palette) ? src.palette : DEFAULT_PREFS.palette,
     showLabels: typeof src.showLabels === "boolean" ? src.showLabels : DEFAULT_PREFS.showLabels,
     handOcclusion:
@@ -129,6 +131,9 @@ export const UI_STRINGS = {
     btnHide: "Hide",
     btnShow: "Show",
     lblEnvironment: "Environment",
+    lblLighting: "Lighting",
+    lightBright: "All sides",
+    lightRealistic: "Realistic",
     envStudio: "Studio",
     envTheatrum: "Theatrum",
     envMr: "MR",
@@ -256,6 +261,9 @@ export const UI_STRINGS = {
   },
   pl: {
     mobileControls: "Sterowanie",
+    lblLighting: "Oświetlenie",
+    lightBright: "Z każdej strony",
+    lightRealistic: "Realistyczne",
     mobileDissect: "Sekcja",
     mobileSystems: "Układy",
     mobileView: "Widok",

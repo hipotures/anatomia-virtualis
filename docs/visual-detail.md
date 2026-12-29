@@ -99,6 +99,17 @@ with directional grain at close range and simple shading in XR. No transparent
 hair cards or per-strand draws are added. Facial contact and lip color are
 illustrative and specific to the source template.
 
+## Lighting
+
+The **Lighting** control below Environment also appears in **Controls → View**
+on phones. The **Light** button in the XR control panel switches the same
+preference. **All sides** uses a bright hemisphere with even illumination
+above and below the specimen. **Realistic** (default) uses a warm side light,
+cool fill and rim light. The rig rotates with the flat-screen orbit azimuth
+and stays fixed in the XR room. Both use four lights with the automatic
+A-Frame lights disabled. Lighting is independent of the tissue palette and
+saved with local preferences.
+
 ## Desktop accumulation
 
 Enable **Technical settings → Idle anti-aliasing · 8 samples** with a fine

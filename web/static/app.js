@@ -463,6 +463,15 @@ async function boot() {
     await runLodTasks(tasks, { showProgress });
   }
 
+  function setLighting(mode) {
+    scene.studio.setMode(mode);
+    for (const button of document.querySelectorAll("[data-lighting]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.lighting === mode));
+    }
+    if (prefs.lighting !== mode) persistPrefs({ lighting: mode });
+    panelRig?.markDirty("ctrl");
+  }
+
   function persistPrefs(patch) {
     prefs = savePrefs({ ...prefs, ...patch });
   }
@@ -784,6 +793,7 @@ async function boot() {
     },
     onResetPrefs: () => {
       prefs = resetPrefs();
+      setLighting(prefs.lighting);
       ui.setUiLang(prefs.uiLang);
       applyAnatLang(prefs.anatLang);
       scene.setEnvironment(prefs.environment);
@@ -1335,6 +1345,7 @@ async function boot() {
       scene.setVisualMode(next);
       panelRig.markDirty("ctrl");
     },
+    cycleLighting: () => setLighting(scene.state.lighting === "bright" ? "realistic" : "bright"),
     cyclePaletteMode: () => {
       const next = cyclePaletteMode(scene.state.palette);
       scene.setPaletteMode(next);
@@ -1893,6 +1904,11 @@ async function boot() {
   sceneEl.addEventListener("exit-vr", () => {
     onXrSessionExited();
   });
+
+  for (const button of document.querySelectorAll("[data-lighting]")) {
+    button.addEventListener("click", () => setLighting(button.dataset.lighting));
+  }
+  setLighting(prefs.lighting);
 
   // Apply persisted browser preferences (`localStorage`) immediately on startup.
   ui.setUiLang(prefs.uiLang);

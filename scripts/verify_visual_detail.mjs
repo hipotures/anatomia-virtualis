@@ -24,6 +24,21 @@ try {
     await page.evaluate(() => __AV__.scene.sceneEl.renderer.setAnimationLoop(null));
     if (mobile) {
       await page.tap("#av-m-controls-btn");
+      await page.tap('[data-m-tab="view"]');
+      await page.tap('[data-lighting="bright"]');
+    } else await page.click('[data-lighting="bright"]');
+    await page.evaluate(() => {
+      const { scene, vr } = __AV__;
+      const lights = [];
+      scene.sceneEl.object3D.traverseVisible(o => { if (o.isLight) lights.push(o); });
+      if (lights.length !== 4 || lights.some(o => o.isAmbientLight)) throw Error("Duplicate lights");
+      if (scene.state.lighting !== "bright" || JSON.parse(localStorage.getItem("av.prefs.v1")).lighting !== "bright")
+        throw Error("Lighting preference");
+      vr.panelRig.model.cycleLighting();
+      if (scene.state.lighting !== "realistic" || document.querySelector('[data-lighting="realistic"]').getAttribute("aria-pressed") !== "true")
+        throw Error("XR lighting toggle out of sync");
+    });
+    if (mobile) {
       await page.tap('[data-m-tab="systems"]');
       await page.tap("#toggle-surface");
     } else await page.click("#toggle-surface");
