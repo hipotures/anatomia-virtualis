@@ -44,7 +44,7 @@ Set `AV_INSTRUCTOR_TOKEN` on the server to a random secret of at least 24 visibl
 
 Split keeps both halves visible during hover. Detaching an organ or entering drill-down rejoins the body first. Return detached organs before starting another split.
 
-Freehand culling includes a margin for hand motion between updates. Flip also reverses a frozen plane. Run `node scripts/verify_review.mjs` with the browser configuration below to check exact picking and clipping transitions.
+Freehand culling includes a margin for hand motion between updates. Flip also reverses a frozen plane. Run `node scripts/verify_review.mjs` with the browser configuration below to check exact picking and clipping transitions. With `AV_INSTRUCTOR_TOKEN` set on the server and in the test environment, the script also uses an isolated SSE room to compare a live viewer after Reset with a second viewer joining later.
 
 ## Developer checks
 

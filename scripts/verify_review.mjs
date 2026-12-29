@@ -252,6 +252,8 @@ try {
     spy.onBeforeRender = () => { draws++; };
     const camera = s.sceneEl.camera, builtIn = () => spy;
     const session = { enabledFeatures: ["depth-sensing"], depthUsage: "cpu-optimized", depthDataFormat: "float32" };
+    const xrState = Object.fromEntries(["getDepthSensingMesh", "hasDepthSensing", "getCamera",
+      "cameraAutoUpdate", "enabled", "isPresenting"].map(key => [key, xr[key]]));
     Object.assign(xr, { getDepthSensingMesh: builtIn, hasDepthSensing: () => true,
       getCamera: () => camera, cameraAutoUpdate: false, enabled: true, isPresenting: true });
     const empty = new T.Scene();
@@ -285,8 +287,63 @@ try {
       "Missing depth retained from previous frame");
     mr.onExitXr();
     check(xr.getDepthSensingMesh === builtIn && xr.hasDepthSensing(), "Renderer hooks not restored");
+    Object.assign(xr, xrState);
+    spy.geometry.dispose();
+    spy.material.dispose();
     console.log("PASS exclusive MR depth and per-frame eye validation");
   });
+  // Use an isolated room and send the instructor credential only from Node.
+  if (process.env.AV_INSTRUCTOR_TOKEN) {
+    const room = "R" + Date.now().toString(36);
+    const base = new URL(process.env.AV_TEST_URL || "http://127.0.0.1:8080");
+    const send = async command => {
+      const result = await fetch(new URL("/api/v1/session/" + room + "/command", base), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.AV_INSTRUCTOR_TOKEN },
+        body: JSON.stringify(command),
+      });
+      if (!result.ok) throw Error("Session command failed " + result.status);
+    };
+    const subscribe = async client => {
+      await client.evaluate(room => {
+        const remote = __AV__.remoteSse;
+        const apply = remote.onCommand;
+        window.lastCommand = null;
+        remote.onCommand = (cmd, event) => {
+          apply(cmd, event);
+          window.lastCommand = cmd.type;
+        };
+        remote.connect(room);
+      }, room);
+      await client.waitForFunction(() => __AV__.remoteSse._source.readyState === EventSource.OPEN);
+    };
+    const checkReset = async client => {
+      await client.waitForFunction(() => window.lastCommand === "reset");
+      await client.evaluate(() => {
+        const s = __AV__.scene;
+        if (s.clipPlanes.length || s._clipCulledIds.size || s.state.clipAxis !== "off" ||
+            s.state.selectedId !== null || s.pinnedStructureId !== null ||
+            [...s.state.systemVisible.values()].some(v => !v)) throw Error("Viewer did not reset");
+      });
+    };
+    await subscribe(page);
+    const liverId = await page.evaluate(() => __AV__.manifest.structures.find(x => x.za_name === "Liver").id);
+    await send({ type: "toggle_system", system_id: "skeletal", visible: false });
+    await send({ type: "clip", axis: "x", pos: 0.5 });
+    await send({ type: "pointer", structure_id: liverId });
+    await page.waitForFunction(id => __AV__.scene.pinnedStructureId === id &&
+      !__AV__.scene.state.systemVisible.get("skeletal") && __AV__.scene.clipPlanes.length > 0, liverId);
+    await send({ type: "reset" });
+    await checkReset(page);
+    const late = await browser.newPage({ viewport: { width: 540, height: 420 } });
+    late.on("pageerror", error => errors.push(error));
+    await late.goto(base.href);
+    await late.waitForFunction(() => window.__AV__?.scene.systems.size === 7 &&
+      [...__AV__.scene.systems.values()].every(r => r.batchedMesh));
+    await subscribe(late);
+    await checkReset(late);
+    console.log("PASS live SSE reset and second viewer snapshot");
+  }
   if (errors.length) throw errors[0];
 } finally {
   await browser.close();
