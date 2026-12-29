@@ -424,25 +424,35 @@ ${selectInit}
     if (avDetailFade > 0.01) {
       vec3 avTint = vec3(1.0);
       if (avTissueId >= 0.5 && avTissueId < 2.5 && uAvPca > .5 && uAvPaletteMode < .5) {
-        // Short symmetric line convolution follows changing tangents without UV seams.
-        float tendon = mix(avTissueId == 2. ? 1. : 0., vAvFlow.w, .45);
-        vec3 p = avP * (320./32.);
-        vec3 stepDir = vAvFlow.xyz * (.96/32.);
+        // Sample a line through the grain volume along the local fiber.
+        // Symmetry makes the result independent of the tangent's sign.
+        vec3 direction = vAvFlow.xyz * inversesqrt(max(dot(vAvFlow.xyz,vAvFlow.xyz),1.e-6));
+        vec3 p = avP * (620./32.);
+        vec3 stepDir = direction * (.92/32.);
         vec2 grain = textureLod(uAvGrain, p, 0.).rg;
         grain += textureLod(uAvGrain, p + stepDir, 0.).rg + textureLod(uAvGrain, p - stepDir, 0.).rg;
+        float fine = 1. - smoothstep(.00054,.0020,avPxSize);
         if (uAvDetail > 1.5) {
-          grain += textureLod(uAvGrain, p + 2.*stepDir, 0.).rg + textureLod(uAvGrain, p - 2.*stepDir, 0.).rg;
-          grain *= .2;
-        } else grain *= 1./3.;
-        float fine = 1. - smoothstep(.00065, .0034, avPxSize);
-        avDetailNoise = (grain.r - .5) * 1.58 * fine;
-        avTint = vec3(1.) + avDetailNoise * mix(vec3(.78,.96,.93),vec3(.43),tendon);
+          for (int i = 2; i <= 4; ++i) {
+            vec3 offset = float(i) * stepDir;
+            grain += textureLod(uAvGrain, p + offset, 0.).rg + textureLod(uAvGrain, p - offset, 0.).rg;
+          }
+          grain = (grain / 9. - .5) * 1.6;
+        } else grain = grain / 3. - .5;
+        grain *= fine;
+
+        // Both sides of the material seam have the same continuous weight.
+        float fraction = clamp(vAvFlow.w, 0., 1.);
+        float seam = 1. - abs(2. * fraction - 1.);
+        float tendon = smoothstep(.08,.92,fraction + grain.r*.60*seam);
+        vec3 tissue = mix(vec3(.222,.053,.044), vec3(.71,.61,.475), tendon);
+        shadedRgb = mix(shadedRgb, tissue * clamp(avAo + avCurv, .32, 1.18), avDetailFade);
+        avDetailNoise = grain.r * 1.55;
+        avTint = vec3(1.) + avDetailNoise * mix(vec3(.82,1.,.96),vec3(.44),tendon);
         vec3 across = cross(normalize(vNormal), vAvViewAxis);
         across *= inversesqrt(max(dot(across,across),1.e-8));
-        avBump = across * (grain.g - .5) * mix(.88,.52,tendon) * fine;
-        avTissueRough = mix(.46,.36,tendon);
-        avTint *= mix(vec3(.81,.75,.73),vec3(1.),tendon);
-        if(avTissueId == 1.) shadedRgb = mix(shadedRgb,vec3(.64,.50,.35)*avAo,tendon*tendon);
+        avBump = across * grain.g * mix(.91,.53,tendon);
+        avTissueRough = mix(.425,.37,tendon);
       } else if (avTissueId >= 1.5 && avTissueId <= 6.5) {
         avDetailNoise = avNoise3(vec3(avP.x * 130.0, avP.y * 42.0, avP.z * 130.0)) - 0.5;
         avTint = mix(vec3(0.93, 0.92, 0.89), vec3(1.06, 1.05, 1.03), avDetailNoise + 0.5);

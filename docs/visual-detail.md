@@ -32,7 +32,11 @@ approximation, unsuitable for inferring individual fascicles or force vectors.
 
 The realistic palette follows the interpolated local direction in a repeating
 procedural volume. Three filtered samples on coarse pointers or compact screens
-and five on desktop drive both pigment and a transverse normal perturbation.
+and nine on desktop drive both pigment and a transverse normal perturbation.
+The same continuous tendon fraction drives color, grain and roughness on
+both sides of a muscle attachment. The grain modulates the transition only
+where both tissues contribute. Original triangle labels remain available in
+the educational palette and for inspection.
 The effect fades with pixel footprint and is disabled in immersive rendering
 and reduced shader quality. The existing longitudinal fibers switch disables
 it. A shared normalized four-byte attribute replaces the old twelve-byte axis
