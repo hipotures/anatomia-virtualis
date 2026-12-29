@@ -9,6 +9,7 @@
 mod attachments;
 pub mod attributions;
 mod fibers;
+mod occlusion;
 pub mod output;
 pub mod shard;
 
@@ -735,6 +736,7 @@ fn write_geometry(
             analysis.fiber_axis,
             footprints.get(&s.za_name),
         );
+        occlusion::bake(&mut ext.mesh);
         if analysis.distinct_tissues > 1 {
             tissue_report.multi_tissue_objects += 1;
         }
@@ -787,6 +789,7 @@ fn write_geometry(
                 .collect();
             let analysis = analyze_and_populate_surface_attributes(&mut mesh);
             fibers::calculate(&mut mesh, analysis.fiber_axis, footprints.get(&name));
+            occlusion::bake(&mut mesh);
             changed.push(name.clone());
             macro_meshes.insert(name, mesh);
         }

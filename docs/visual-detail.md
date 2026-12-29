@@ -31,3 +31,12 @@ The effect fades with pixel footprint and is disabled in immersive rendering
 and reduced shader quality. The existing longitudinal fibers switch disables
 it. A shared normalized four-byte attribute replaces the old twelve-byte axis
 and per-batch axis texture. Legacy shards use the manifest axis.
+
+## Ray occlusion
+
+The Rust baker traces twelve deterministic cosine-weighted rays per source
+vertex in a per-structure bounding volume hierarchy. Hits within 24 mm reduce
+the existing cavity term with distance falloff and a single one-ring blur.
+The bias is 0.15 mm. This models self-shadowing and deliberately omits contact
+between independently removable structures. The existing AO control and vertex
+channel work on phones and in both eyes without a depth pass.
