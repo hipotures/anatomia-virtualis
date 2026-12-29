@@ -23,6 +23,9 @@ for (const name of ["Bile duct", "Pancreatic duct", "Urinary bladder", "Gallblad
 assert.equal(surfaceTag("Apical bronchus of left lung", 21), 0);
 assert.equal(surfaceTag("Superior lobe of left lung", 21), 64);
 assert.equal(surfaceTag("Ascending colon", 22), 96);
+assert.equal(surfaceTag("Mucosa of stomach", 22), 127);
+assert.equal(surfaceTag("Stomach", 22), 96);
+assert.equal(surfaceTag("Ileum", 22), 96);
 assert.equal(surfaceTag("Tongue", 22), 0);
 assert.equal(surfaceTag("Femur.r", 7), 32);
 assert.equal(surfaceTag("Cornea.l", 24), -127);

@@ -503,6 +503,11 @@ if (avSelectFlag > 0.) diffuseColor.rgb = vec3(1.);
           float resolved = 1. - smoothstep(.00045,.0019,avPxSize);
           avTint *= vec3(.92,.93,.95) - vec3(.05,.20,.17) * crease * resolved;
           avHeight -= .000073 * crease * resolved * avDetailFade;
+          if (vAvFlow.w > .9) {
+            avTint *= vec3(1.07,.79,.74);
+            avHeight -= .00012 * crease * resolved * avDetailFade;
+            avTissueRough = .31 + .075 * crease;
+          }
         }
       } else {
         avDetailNoise = avNoise3(avP * 55.0) - 0.5;

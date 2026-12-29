@@ -7,7 +7,8 @@ export function surfaceTag(name, tissue) {
   if ((tissue === 20 || tissue === 21) &&
       /\b(liver|pancreas|spleen|prostate|thymus|gland|lobe of (left|right) lung)\b/i.test(name))
     return 64;
-  if (tissue === 22 && /\b(oesophagus|stomach|duodenum|jejunum|colon|appendix)\b/i.test(name))
+  if (tissue === 22 && name === "Mucosa of stomach") return 127;
+  if (tissue === 22 && /\b(oesophagus|stomach|duodenum|jejunum|ileum|colon|appendix)\b/i.test(name))
     return 96;
   return eyeTag(name);
 }
@@ -56,6 +57,19 @@ vec3 avCut(vec3 base, float tid) {
   bool organ = (tid == 20. || tid == 21.) && vAvFlow.w > .25;
   bool solid = muscle || bone || organ || tid == 3. || (tid >= 8. && tid <= 10.) || tid == 23.;
   if (!solid) {
+    if (tid == 22. && vAvFlow.w > .7) {
+      // Shade the actual lining at the rear surface and only the narrow
+      // exposed wall at the clipping plane. Keep the lumen open.
+      bool gastric = vAvFlow.w > .9;
+      float wall = smoothstep(.00035, gastric ? .0014 : .0028, thickness);
+      vec3 grain = textureLod(uAvGrain, vAvLocalPos * (153./32.), 0.).rgb - .5;
+      float fold = 1. - smoothstep(.02,.13,abs(grain.r + .24 * grain.g));
+      float detail = 1. - smoothstep(.22,.85,length(vAvLocalEye - vAvLocalPos));
+      vec3 lining = base * (gastric ? vec3(1.05,.72,.68) : vec3(.91,.70,.68));
+      lining *= (.34 + .29 * incidence) * (1. + detail * (.52 * grain.g - .29 * fold));
+      vec3 rim = mix(base * .86, vec3(.69,.33,.23), smoothstep(.0001,.00065,thickness));
+      return mix(rim, lining, wall);
+    }
     // Hollow structures keep the dark lining, with a narrow cut lip.
     bool vessel = tid >= 11. && tid <= 14.;
     float lip = vessel ? smoothstep(.0001,.00085,thickness) : band;
@@ -90,6 +104,12 @@ vec3 avCut(vec3 base, float tid) {
     bundle += strand * vec3(.135,.095,.075);
     float tendon = smoothstep(.48,.98,vAvFlow.w) * (1. - smoothstep(.001,.008,thickness));
     base = mix(bundle, vec3(.69,.56,.42), tendon);
+  } else if (organ) {
+    // Lobular variation on the plane, with finer porous detail in the lung.
+    float pore = smoothstep(.14,.35,grain.r + .24 * cloud.b);
+    base *= 1. + cloud.g * vec3(.34,.57,.53) + .32 * grain.g;
+    base *= 1. - pore * (tid == 21. ? .44 : .15);
+    base = mix(base * vec3(1.18,1.30,1.22), base, smoothstep(.0002,.0014,thickness));
   } else {
     base *= 1. + .46 * cloud.g + .32 * grain.r;
   }

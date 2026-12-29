@@ -183,3 +183,12 @@ The unsuffixed ulnopisiform ligament is the right counterpart in this source.
 Run `AV_BAKED_DIR=assets/baked node scripts/verify_sources.mjs` after rebuilding.
 Rebuild all optional levels and refresh active sessions together. Numeric
 IDs and the digest used by reference packs change on re-extraction.
+
+## Organ interiors
+
+Realistic sections distinguish the separate gastric mucosa mesh from the
+outer wall. Digestive surfaces use a narrow projected rim and anchored
+pigment on the exposed lining. Solid organs use plane-space mottling and
+lung lobes have a finer pore pattern. This shading is illustrative. It
+does not measure wall thickness or reconstruct histology. Existing reduced
+quality and immersive shader fallbacks remain in place.
