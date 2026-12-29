@@ -136,7 +136,7 @@ pub fn landmarks(
         let pos = |i: u32| Vec3::from(mesh.positions[i as usize]);
         let mut best = None;
         let mut limit = 0.006_f32.powi(2);
-        for f in mesh.indices.chunks_exact(3) {
+        for f in mesh.indices.as_chunks::<3>().0 {
             let q = nearest(tip, pos(f[0]), pos(f[1]), pos(f[2]));
             let dist = tip.distance_squared(q);
             if dist < limit {
