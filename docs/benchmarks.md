@@ -33,6 +33,8 @@ Compared with the preceding local publishable atlas, the seven LOD1 shards grew 
 
 Headless Chrome for Testing 161.0.8219.4 with SwiftShader reported 9 draw calls and 662,638 triangles in the single-camera Studio scene, and 15 calls for the tested split. The phone layout run on the pre-fix ethmoid export measured 97.7% unobstructed area at 412 × 915, 97.0% at 360 × 800 and 97.7% at 915 × 412. On the final atlas `verify_visual_detail.mjs` checked a touch viewport at 390 × 844 and a desktop viewport at 1024 × 650. It observed one exterior request across two activations, no mobile history allocation, eight desktop samples with pixel blending and release on simulated XR entry. Device GPU cost, phone thermals and physical headset pacing remain unmeasured.
 
+The Realistic lighting check in `verify_visual_detail.mjs` measured seven additional draws and 632,734 triangles for a key-light shadow refresh at LOD1 and dissection layer 5 on desktop SwiftShader. A subsequent stationary draw reused the map. The touch profile submitted zero shadow draws. The test also compared pixels with and without shadow attenuation and checked target release on simulated XR entry.
+
 ## Rebuilt atlas verification (2026-12-29)
 
 The Ryzen 9 7950X3D, Blender 3.6.23 build `e467db79ca8c` and Z-Anatomy inputs listed above were used with `--factory-startup --threads 1`. Three independent processes produced byte-identical metadata, translations and geometry. Each export had 2,827 objects and 5,942,341 triangles. The raw v3 GLB SHA-256 was `21c8a73cf1acf4f312adc2ff5644418fea4bdd94b31f09c52d7d67bed9ac3204`. Blender still logged the Oesophagus-profile dependency cycle.

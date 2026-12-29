@@ -53,6 +53,8 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 
 ## Atlas surface detail
 
+- [ ] Switch **Light** between All sides and Realistic. Walk around the atlas, check that shading stays anchored to the room, confirm zero key-light shadow draws in XR and check the desktop preference on return.
+
 - [ ] In both VR and MR, toggle **Skin view** from the systems panel while moving. Check stereo alignment at eyes, hands and ankles, first-load latency, visibility of the original dissection after toggling back and absence of picks through the exterior.
 - [ ] Record the atlas hash, quality, draw calls, frame intervals and tracking stability at the skull and chest. Confirm that desktop history targets are released on entry, the immersive shader omits fine procedural detail and the previous flat-screen quality returns after exit.
 

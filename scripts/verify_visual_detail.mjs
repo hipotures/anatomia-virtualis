@@ -60,11 +60,53 @@ try {
       check(channels.size === 8, "Missing surface material");
       r.setPixelRatio(1);
       r.setSize(400, 340, false);
-      const draw = () => r.render(world, c);
+      const draw = () => {
+        s.extraCalls = s.extraTriangles = 0;
+        s.studio.update();
+        r.render(world, c);
+      };
       draw();
+      check(s.extraCalls === (mobile ? 0 : 1), "Unexpected exterior shadow count");
       s.setMaxDissectionLayer(5);
       check(!s.surface.visible && s.pivotGroup.visible, "Layer change must resume dissection");
       draw();
+      const shadowCalls = s.extraCalls, shadowTriangles = s.extraTriangles;
+      if (mobile) {
+        check(!r.shadowMap.enabled && shadowCalls === 0, "Mobile must skip shadow rendering");
+      } else {
+        check(r.shadowMap.enabled && shadowCalls > 0 && shadowTriangles > 0, "No desktop shadow draw");
+        draw();
+        check(s.extraCalls === 0, "Static camera must reuse the shadow map");
+        s.orbit.yaw += .5;
+        draw();
+        check(s.extraCalls === shadowCalls, "Orbit did not refresh the map");
+        s.setSystemVisible("skeletal", false);
+        draw();
+        check(s.extraCalls > 0 && s.extraTriangles < shadowTriangles, "Stale shadow after hiding the skeleton");
+        s.setSystemVisible("skeletal", true);
+        s.orbit.yaw -= .5;
+        draw();
+        const key = world.getObjectByName("studio-lights").getObjectByProperty("castShadow", true);
+        check(key?.shadow.map, "Shadow map missing");
+        const pixels = () => {
+          const image = new Uint8Array(4 * gl.drawingBufferWidth * gl.drawingBufferHeight);
+          gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, image);
+          return image;
+        };
+        const shaded = pixels();
+        const strength = key.shadow.intensity;
+        key.shadow.intensity = 0;
+        draw();
+        check(pixels().some((v, i) => v > shaded[i] + 8), "No visible cast shadows");
+        key.shadow.intensity = strength;
+        s.setImmersiveRendering(true);
+        check(!key.shadow.map && !r.shadowMap.enabled, "XR retained desktop shadows");
+        s.setImmersiveRendering(false);
+        draw();
+        document.querySelector('[data-lighting="bright"]').click();
+        check(!key.shadow.map && !r.shadowMap.enabled, "Bright mode retained desktop shadows");
+        document.querySelector('[data-lighting="realistic"]').click();
+      }
       const muscle = s.systems.get("muscular");
       const axis = muscle.fastMesh.geometry.attributes.avAxis;
       check(axis === muscle.batchedMesh.geometry.attributes.avAxis && axis.itemSize === 4 &&
@@ -103,7 +145,7 @@ try {
       toggle.click();
       check(r.render === originalRender && mode.value === (mobile ? 1 : 2), "Renderer restoration");
       check(gl.getError() === gl.NO_ERROR, "WebGL error");
-      return { mobile, channels: channels.size, triangles: __AV__.manifest.surface.triangle_count };
+      return { mobile, shadowCalls, shadowTriangles, channels: channels.size, triangles: __AV__.manifest.surface.triangle_count };
     }, mobile);
     assert.deepEqual(errors, []);
     assert.equal(requests, 1);

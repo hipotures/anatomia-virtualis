@@ -110,6 +110,13 @@ and stays fixed in the XR room. Both use four lights with the automatic
 A-Frame lights disabled. Lighting is independent of the tissue palette and
 saved with local preferences.
 
+In Realistic mode, desktop pointers at widths from 901 CSS pixels use one
+2048 × 2048 filtered shadow map for the key light. Rotation, pose, LOD and
+visibility changes refresh it. Pan and zoom reuse the cached map. Telemetry
+includes the extra draws and triangles on refresh. All sides, ghosts, active
+cuts, exploded or detached parts, compact screens, touch and immersive modes
+release the shadow target. Baked cavity shading remains available throughout.
+
 ## Desktop accumulation
 
 Enable **Technical settings → Idle anti-aliasing · 8 samples** with a fine

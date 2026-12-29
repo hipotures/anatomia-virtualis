@@ -1653,6 +1653,8 @@ export class AnatomyScene {
     fastMesh.name = `fast-${systemId}-${lod}`;
     fastMesh.userData.systemId = systemId;
     fastMesh.userData.isAnatomyFastMesh = true;
+    this.studio.caster(fastMesh);
+    this.studio.caster(batched);
     fastMesh.frustumCulled = false;
     fastMesh.renderOrder = rOrder;
     fastMesh.visible = false;
@@ -4126,6 +4128,7 @@ float avNoise3(vec3 x) {
   }
 
   applyVisibilityAndHighlights(onlySystemId = null) {
+    this.studio?.invalidate();
     for (const [systemId, rec] of this.systems.entries()) {
       if (onlySystemId && systemId !== onlySystemId) continue;
       const batched = rec.batchedMesh;
@@ -4251,6 +4254,7 @@ float avNoise3(vec3 x) {
         mesh.matrix.elements[14] += sp.localNormal.z * h;
       }
       mesh.renderOrder = rec.fastMesh.renderOrder;
+      this.studio.caster(mesh);
       this.selectedHighlightMesh = mesh;
       this.pivotGroup.add(mesh);
 

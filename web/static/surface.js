@@ -72,6 +72,7 @@ diffuseColor.rgb *= pigment;`);
   // Share the pivot transform without changing any saved dissection transforms.
   mesh.matrix = scene.pivotGroup.matrix;
   mesh.visible = false;
+  scene.studio.caster(mesh);
   scene.rootGroup.add(mesh);
   return mesh;
 }
@@ -117,6 +118,7 @@ export function installSurface(scene, meta, loader, { busy, changed, error }) {
       if (mesh) mesh.visible = show;
       scene.pivotGroup.visible = !show;
       view.visible = show;
+      scene.studio.invalidate();
       if (show) scene.setHovered(null);
       changed();
     },
