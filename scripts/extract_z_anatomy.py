@@ -158,9 +158,25 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
             obj.parent = None
             obj.matrix_world = world_mat
             temp_col.objects.link(obj)
-            depsgraph = bpy.context.evaluated_depsgraph_get()
-            eval_obj = obj.evaluated_get(depsgraph)
-            temp_mesh = bpy.data.meshes.new_from_object(eval_obj)
+            # In Blender 3.6 the six ethmoid Boolean cutters refer to index 0
+            # with no slots. Expose that empty slot during evaluation so the
+            # modifier copies a defined index. Never assign a material here.
+            empty_slots = []
+            try:
+                if obj.name == "Ethmoid bone":
+                    for mod in obj.modifiers:
+                        if mod.type != "BOOLEAN" or mod.material_mode != "INDEX" or not mod.object:
+                            continue
+                        operand = mod.object.data
+                        if not operand.materials:
+                            operand.materials.append(None)
+                            empty_slots.append(operand)
+                depsgraph = bpy.context.evaluated_depsgraph_get()
+                eval_obj = obj.evaluated_get(depsgraph)
+                temp_mesh = bpy.data.meshes.new_from_object(eval_obj)
+            finally:
+                for operand in empty_slots:
+                    operand.materials.clear()
             temp_col.objects.unlink(obj)
             obj.parent = orig_parent
             obj.matrix_basis = orig_basis

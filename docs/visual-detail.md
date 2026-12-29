@@ -5,6 +5,12 @@ writes raw v4 with unmodified base meshes for collections 2 and 9 in addition to
 the seven anatomical systems. Node parity remains mandatory from v3 onward.
 Older raw dumps remain usable without those extra inputs.
 
+In the pinned source the six Boolean cutters for the ethmoid refer to material
+index zero without slots. Blender 3.6.23 can evaluate these with out-of-range
+indices. The extractor temporarily exposes an empty first slot on these
+operands for index-based Boolean evaluation. It restores the original slots
+after the mesh dump and never saves the source file.
+
 The baker applies the same license filter to all inputs. The ordered
 `build_report.json.surface_inputs` map records original object names, collection,
 license, available TA2 code and linked muscles. Empty lists preserve unmatched
