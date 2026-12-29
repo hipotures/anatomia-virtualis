@@ -40,3 +40,11 @@ the existing cavity term with distance falloff and a single one-ring blur.
 The bias is 0.15 mm. This models self-shadowing and deliberately omits contact
 between independently removable structures. The existing AO control and vertex
 channel work on phones and in both eyes without a depth pass.
+
+## Adaptive subdivision
+
+LOD0 and LOD1 refine coarse, curved interior edges before simplification using
+a cubic point-normal midpoint, shared across both adjacent triangles, with a
+displacement limited by both face altitudes and 1.2 mm. Meshopt targets remain
+relative to the input triangle count. Flat, sharp, open and non-manifold edges
+stay intact. Ultra and selective macro keep their original topology.

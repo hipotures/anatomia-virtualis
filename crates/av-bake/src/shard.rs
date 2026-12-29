@@ -203,6 +203,11 @@ pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
         LodLevel::Lod1 => (24usize, 0.11f32, 0.0030f32, 0.018f32),
     };
 
+    // Keep reduction targets tied to the source rather than the denser work mesh.
+    let refined = crate::subdivision::refine(mesh, lod);
+    let mesh = refined.as_ref().unwrap_or(mesh);
+    let ratio = ratio * raw_tris as f32 / (mesh.indices.len() / 3) as f32;
+    let raw_tris = mesh.indices.len() / 3;
     let has_tri_tissues = mesh.tri_tissue_ids.len() == raw_tris;
     let mut buckets: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
     if has_tri_tissues {

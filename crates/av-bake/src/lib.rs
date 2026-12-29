@@ -12,6 +12,7 @@ mod fibers;
 mod occlusion;
 pub mod output;
 pub mod shard;
+mod subdivision;
 
 use anyhow::{Context, Result};
 use av_core::explosion::{ExplosionInput, compute_explosion_vectors};
