@@ -61,7 +61,7 @@ pub fn credits(list: &mut Vec<AttributionRecord>, ids: &BTreeSet<String>) {
             id: DENVER.into(), license_tag: "CC-BY-4.0".into(),
             title: "University of Denver Center for Orthopaedic Biomechanics · T. E. Andreassen, D. R. Hume, L. D. Hamilton, K. E. Walker, S. E. Higinbotham and K. B. Shelburne (2023)".into(),
             source_url: "https://digitalcommons.du.edu/visiblehuman/1/".into(),
-            notes: "NLM Visible Human Female · https://doi.org/10.1038/s41597-022-01905-2 · https://creativecommons.org/licenses/by/4.0/ · HRA placement and simplification by slorksmo, https://github.com/slorksmo/Human-Atlas/blob/831234cef6e6e75977f3cc9dc810ecd370e6a5c9/public/ATTRIBUTION.md · Recentered and remeshed for this atlas. Approximate alignment. The donor fit reports 17.4–36.1 mm bone disagreement.".into(),
+            notes: "NLM Visible Human Female · https://doi.org/10.1038/s41597-022-01905-2 · https://creativecommons.org/licenses/by/4.0/ · HRA placement and simplification by slorksmo, https://github.com/slorksmo/Human-Atlas/blob/831234cef6e6e75977f3cc9dc810ecd370e6a5c9/public/ATTRIBUTION.md · Recentered and remeshed for this atlas. Medial gastrocnemius fitted to the calf envelope. Approximate alignment. The donor fit reports 17.4–36.1 mm bone disagreement.".into(),
         });
     }
 }
@@ -217,10 +217,23 @@ fn add_muscles(scene: &mut hra::Scene, dir: &Path) -> Result<()> {
         }
         let bytes = &bins[part.chunk - 13];
         let f = |i: usize| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let medial = name.ends_with("-GastrocnemiusMedial");
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
         let positions = (0..part.vertex_count)
             .map(|i| {
                 let p = part.positions + i * 12;
-                (Vec3::new(f(p), f(p + 4), f(p + 8)) + offset).to_array()
+                let mut v = Vec3::new(f(p), f(p + 4), f(p + 8)) + offset;
+                if medial {
+                    // Align the distal belly with the HRA calf. Fade the
+                    // correction towards the knee and the anterior surface.
+                    let weight = ((0.409 - v.y) / 0.094).clamp(0., 1.);
+                    v.x += 0.026 * v.x.signum() * weight;
+                    v.z += 0.010 * ((-v.z - 0.117) / 0.025).clamp(0., 1.);
+                }
+                min = min.min(v);
+                max = max.max(v);
+                v.to_array()
             })
             .collect();
         let indices: Vec<_> = bytes[part.indices..part.indices + 4 * part.index_count]
@@ -249,8 +262,8 @@ fn add_muscles(scene: &mut hra::Scene, dir: &Path) -> Result<()> {
             polygon_count: count as u32,
             material_slots: material_slots.clone(),
             used_material_slots: 1,
-            bbox_min: (Vec3::from(part.bounds[0]) + offset).into(),
-            bbox_max: (Vec3::from(part.bounds[1]) + offset).into(),
+            bbox_min: min.into(),
+            bbox_max: max.into(),
         });
         scene.1.push(ExtractedGlbMesh {
             node_name: name.clone(),

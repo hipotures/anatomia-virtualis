@@ -29,6 +29,9 @@ The adaptation reports **17.4–36.1 mm** disagreement in bone alignment across
 groups. We undo its stage translation using eight matching HRA bone bounds.
 A residual under 0.1 mm checks the coordinate conversion only. Retained
 concept IDs, including spelling variants, identify the source meshes.
+From fit.3 the two medial gastrocnemius meshes also receive a correction
+of up to 26 mm laterally and 10 mm anteriorly on the posterior surface.
+The lateral shift tapers towards the knee. Bounds and normals are recomputed.
 
 ## Donor registration
 
@@ -88,8 +91,12 @@ Diagnostics run in Rust before simplification, without browser overhead.
   paths can trigger this heuristic. The separate `laterality_mismatches`
   test uses the global X origin, which can differ from the local midline.
 
-In revision `united-female/v1.10+fit.2+za.5`, 4,863 of 241,279 samples
-fell outside the envelope across 201 structures. Review digital vessels,
+In revision `united-female/v1.10+fit.3+za.7`, 3,205 of 241,279 samples
+fell outside the envelope across 168 structures. The previous fit.2+za.5
+measured 4,863. The revised wrist, finger and calf stations reduced outside
+samples on the proper palmar digital arteries from 446 to 349, palmar
+digital veins from 362 to 201 and medial gastrocnemius from 251 to 48.
+The candidate bone crossing pairs were unchanged. Review digital vessels,
 forearm tissues and calf muscles in particular. The first pass had 13,590
 outside samples out of 241,289. The wrist, fingers, forefoot, medial leg
 and abdominal wall now use additional cross sections. The lumbar fit

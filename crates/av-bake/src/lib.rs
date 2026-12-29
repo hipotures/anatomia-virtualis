@@ -804,13 +804,13 @@ fn write_geometry(
     report.extraction_sha256 = sha256_hex(raw_glb_bytes);
     if let Some(hash) = fit_digest {
         manifest.provenance.dataset_name = "Female reconstruction".into();
-        manifest.provenance.dataset_revision.push_str("+fit.2");
+        manifest.provenance.dataset_revision.push_str("+fit.3");
         manifest.provenance.source_sha256 =
-            sha256_hex(format!("{}:{hash}:fit.2", report.extraction_sha256).as_bytes());
+            sha256_hex(format!("{}:{hash}:fit.3", report.extraction_sha256).as_bytes());
         if let Some(donor) = donor_digest {
-            manifest.provenance.dataset_revision.push_str("+za.6");
+            manifest.provenance.dataset_revision.push_str("+za.7");
             manifest.provenance.source_sha256 = sha256_hex(
-                format!("{}:{donor}:za.6", manifest.provenance.source_sha256).as_bytes(),
+                format!("{}:{donor}:za.7", manifest.provenance.source_sha256).as_bytes(),
             );
             for record in &mut manifest.attributions {
                 if matches!(

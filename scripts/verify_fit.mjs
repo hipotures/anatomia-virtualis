@@ -60,7 +60,14 @@ if (m.provenance.dataset_revision.includes("+za.")) {
   const audit = b.registration;
   const outside = Object.values(audit.outside_samples).reduce((a,b)=>a+b,0);
   assert.ok(audit.envelope_samples > 200000);
-  assert.ok(outside / audit.envelope_samples < 0.025, "Envelope fit regressed");
+  assert.ok(outside / audit.envelope_samples < 0.015, "Envelope fit regressed");
+  for (const [side, suffix] of [["left","l"],["right","r"]]) {
+    const calf = "VHF:" + side + "-GastrocnemiusMedial";
+    assert.ok((audit.outside_samples[calf] ?? 0) <= 35);
+    assert.ok(!(audit.bone_crossings[calf] ?? []).some(n=>/tibia|meniscus/.test(n)));
+    assert.ok((audit.outside_samples["Proper palmar digital arteries." + suffix] ?? 0) <= 185);
+    assert.ok((audit.outside_samples["Palmar digital veins." + suffix] ?? 0) <= 115);
+  }
   assert.ok(Object.keys(audit.pair_height_delta_um).length > 700);
   assert.ok(audit.pair_height_delta_um.AdductorBrevis != null);
   assert.ok(audit.reversed_pairs.every(name=>name === "Vagus nerve (X)"));
