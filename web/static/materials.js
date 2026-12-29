@@ -383,6 +383,7 @@ float avDetailFade = 0.0;
 float avDetailNoise = 0.0;
 vec3 avBump = vec3(0.);
 float avGradN = 0.0;
+float avHeight = 0.0;
 ${selectInit}
 {
   vec3 baseTissueRgb = uAvSystemColor;
@@ -429,22 +430,39 @@ ${selectInit}
           grain *= .2;
         } else grain *= 1./3.;
         float fine = 1. - smoothstep(.00065, .0034, avPxSize);
-        avDetailNoise = (grain.r - .5) * 2.5 * fine;
+        avDetailNoise = (grain.r - .5) * 1.58 * fine;
         avTint = vec3(1.) + avDetailNoise * mix(vec3(.78,.96,.93),vec3(.43),tendon);
         vec3 across = cross(normalize(vNormal), vAvViewAxis);
         across *= inversesqrt(max(dot(across,across),1.e-8));
-        avBump = across * (grain.g - .5) * mix(1.05,.60,tendon) * fine;
-        avTissueRough = mix(.42,.34,tendon);
+        avBump = across * (grain.g - .5) * mix(.88,.52,tendon) * fine;
+        avTissueRough = mix(.46,.36,tendon);
+        avTint *= mix(vec3(.81,.75,.73),vec3(1.),tendon);
         if(avTissueId == 1.) shadedRgb = mix(shadedRgb,vec3(.64,.50,.35)*avAo,tendon*tendon);
       } else if (avTissueId >= 1.5 && avTissueId <= 6.5) {
         avDetailNoise = avNoise3(vec3(avP.x * 130.0, avP.y * 42.0, avP.z * 130.0)) - 0.5;
         avTint = mix(vec3(0.93, 0.92, 0.89), vec3(1.06, 1.05, 1.03), avDetailNoise + 0.5);
-      } else if (avTissueId >= 6.5 && avTissueId <= 10.5) {
-        avDetailNoise = (avNoise3(avP * 105.0) * 0.5 + avNoise3(avP * 24.0) * 0.5) - 0.5;
-        avTint = mix(vec3(0.91, 0.89, 0.84), vec3(1.06, 1.05, 1.02), avDetailNoise + 0.5);
-      } else if (avTissueId >= 19.5 && avTissueId <= 22.5) {
-        avDetailNoise = (avNoise3(avP * 48.0) * 0.65 + avNoise3(avP * 130.0) * 0.35) - 0.5;
-        avTint = mix(vec3(0.88, 0.82, 0.80), vec3(1.09, 1.03, 1.00), avDetailNoise + 0.5);
+      } else if (avTissueId == 7. && uAvPaletteMode < .5) {
+        float fine = 1. - smoothstep(.00054,.0025,avPxSize);
+        float cloud = avNoise3(avP * 80.) - .5;
+        float grain = avNoise3(avP * 580.);
+        float pores = smoothstep(.625,.87,grain) * fine;
+        avDetailNoise = cloud * .65 + pores * .38;
+        avTint = vec3(.96,.93,.91) + cloud * vec3(.32,.40,.48) - pores * vec3(.23,.27,.29);
+        avHeight = (.00013 * (.5 - grain) * fine - .00018 * pores) * avDetailFade;
+        avTissueRough = .60 + .13 * pores;
+      } else if (avTissueId == 8. && uAvPaletteMode < .5) {
+        float frost = avNoise3(avP * 145.) - .5;
+        avTint = vec3(1.02,1.04,1.08) + .21 * frost;
+        avTissueRough = .27 + .05 * frost;
+        avHeight = frost * .00012 * avDetailFade;
+      } else if (avTissueId >= 20. && avTissueId <= 22. && uAvPaletteMode < .5) {
+        float lobe = avNoise3(avP * 64.) - .5;
+        float grain = avNoise3(avP * 260.) - .5;
+        float lung = float(avTissueId == 21.);
+        avDetailNoise = lobe * .68 + grain * .32;
+        avTint = vec3(1.) + avDetailNoise * vec3(.36,.58,.64);
+        avHeight = (.00045*lobe + (.00017+.00036*lung)*grain) * avDetailFade;
+        avTissueRough = .30 + lung * .13 + .06 * grain;
       } else {
         avDetailNoise = avNoise3(avP * 55.0) - 0.5;
         avTint = mix(vec3(0.94, 0.93, 0.92), vec3(1.05, 1.05, 1.03), avDetailNoise + 0.5);
@@ -476,7 +494,15 @@ ${selectInit}
       .replace(
         "#include <normal_fragment_begin>",
         `#include <normal_fragment_begin>
-if (dot(avBump, avBump) > 0.) normal = normalize(normal + avBump * avDetailFade);`
+if (uAvShaderQuality > .5 && uAvDetail > .5 && uAvPaletteMode < .5) {
+  // Convert the scalar relief into a view-space surface gradient. Derivatives
+  // are evaluated together, outside the tissue-specific branches.
+  vec3 dx = -dFdx(vViewPosition), dy = -dFdy(vViewPosition);
+  vec3 gx = cross(dy, normal), gy = cross(normal, dx);
+  float area = dot(dx, gx);
+  vec3 grad = (gx*dFdx(avHeight) + gy*dFdy(avHeight)) * (sign(area)/max(abs(area),1.e-12));
+  normal = normalize(normal + avBump * avDetailFade - grad * min(1.,.32/max(.001,length(grad))));
+}`
       )
       .replace(
         "#include <roughnessmap_fragment>",

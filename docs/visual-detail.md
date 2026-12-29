@@ -65,3 +65,11 @@ worker request on first use supplies one batch. The view temporarily hides
 the internal atlas and suspends anatomical picking. Toggle it off to resume,
 or select a structure, change a layer or start dissection. The view is local
 and excluded from saved study state. Older atlases omit the switch.
+
+## Tissue materials
+
+In the realistic palette cortical bone has fine pores over broad warm
+variation, cartilage has softer relief and smoother highlights, and lung,
+parenchyma and mucosa use different grain and roughness. The signed height
+gradient is bounded and fades with pixel footprint. These procedural features
+are illustrations. They never alter silhouettes, measurements or hit testing.
