@@ -2672,9 +2672,8 @@ float avNoise3(vec3 x) {
     const nextMode = !enabled ? "off" : hasSecondary ? "multi" : "single";
 
     this.clipPlanes = planes;
-    if (this.state.sectionView) {
-      this.invalidateSection?.();
-    }
+    // The disabled transition must also retire the visible cap and pending worker result.
+    this.invalidateSection?.();
 
     // Fast path: persistent plane array already bound to materials -> zero material mutations,
     // zero shader recompiles. Plane motion invalidates rays separately from part bounds.
@@ -2902,11 +2901,13 @@ float avNoise3(vec3 x) {
       this.state.clipFlip
     );
     const previous = this.clipPlane.normal;
-    if (this.clipPlane.constant !== cfg.constant || previous.x !== cfg.normal[0] ||
-        previous.y !== cfg.normal[1] || previous.z !== cfg.normal[2]) {
-      this.picker.clipChanged();
-    }
+    const moved = this.clipPlane.constant !== cfg.constant || previous.x !== cfg.normal[0] ||
+      previous.y !== cfg.normal[1] || previous.z !== cfg.normal[2];
     this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], cfg.constant);
+    if (moved) {
+      this.picker.clipChanged();
+      if (this.state.sectionView) this.invalidateSection?.();
+    }
     // Persistent plane reference is already bound; only updates if transitioning from off.
     if (this._materialsClipMode !== "single") {
       this._applyClipPlanesToMaterials(true);

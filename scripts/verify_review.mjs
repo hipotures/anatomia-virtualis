@@ -125,6 +125,25 @@ try {
       check(new Set(labels).size === 4, "Duplicate Polish answers");
     }
     console.log("PASS localized quiz choices and region changes");
+
+    const slice = document.getElementById("slice"), map = document.getElementById("slice-map");
+    const cap = s.sceneEl.object3D.children.find(m => m.material?.map?.image === map);
+    slice.checked = true;
+    slice.oninput();
+    for (let i = 0; i < 100 && map.hidden; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    check(!map.hidden && cap?.visible, "Missing section cap");
+    slice.checked = false;
+    slice.oninput();
+    check(map.hidden && !cap.visible, "Stale slice after disabling");
+    slice.checked = true;
+    slice.oninput();
+    await new Promise(resolve => setTimeout(resolve, 185));
+    s.setClipping("off", 0.5, false);
+    await new Promise(resolve => setTimeout(resolve, 375));
+    check(map.hidden && !cap.visible, "Stale worker revived slice");
+    slice.checked = false;
+    slice.oninput();
+    console.log("PASS section disable and worker cancellation");
   });
 } finally {
   await browser.close();
