@@ -537,7 +537,7 @@ export class AtlasUI {
   setBuildHeader(build) {
     this._lastBuild = build;
     const profile = build.provenance?.license_profile?.toUpperCase() || "UNKNOWN";
-    this.els.subtitle.textContent = `Z-Anatomy · ${profile} · ${build.structure_count.toLocaleString()} ${this.t("partsUnit")}`;
+    this.els.subtitle.textContent = `${build.provenance?.dataset_name || "Atlas"} · ${profile} · ${build.structure_count.toLocaleString()} ${this.t("partsUnit")}`;
   }
 
   setDissectionReadout(mode, factor) {
@@ -931,7 +931,7 @@ export class AtlasUI {
         <div class="av-subtitle av-mono">
           ${escapeHtml(s.license_tag)} · ${escapeHtml(detail.attribution?.title || s.attribution_id)}
         </div>
-        <div class="av-subtitle av-mono">Z-Anatomy ID: ${escapeHtml(s.za_name)}</div>
+        <div class="av-subtitle av-mono">ID: ${escapeHtml(s.za_name)}</div>
       </div>
 
       <div class="av-disclaimer">

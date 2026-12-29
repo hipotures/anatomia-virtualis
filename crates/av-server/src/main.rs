@@ -28,6 +28,10 @@ struct Settings {
     #[arg(long, env = "AV_BAKED_DIR", default_value = "./assets/baked")]
     baked_dir: PathBuf,
 
+    /// Optional independent HRA catalog. Never overlay its IDs on Z-Anatomy.
+    #[arg(long, env = "AV_FEMALE_DIR")]
+    female_dir: Option<PathBuf>,
+
     /// Private Watch output directory. Set to "off" to disable capture storage.
     #[arg(long, env = "AV_DEMO_DIR", default_value = "logs/demo")]
     demo_dir: PathBuf,
@@ -84,6 +88,28 @@ async fn main() -> Result<()> {
         None
     };
 
+    #[cfg(target_os = "linux")]
+    let _female_lock = settings
+        .female_dir
+        .as_ref()
+        .map(|dir| av_core::output::lock_directory(dir, false))
+        .transpose()?;
+    let female = if let Some(dir) = settings.female_dir {
+        let m = AtlasManifest::from_json_str(&fs::read_to_string(dir.join("manifest.json"))?)?;
+        anyhow::ensure!(
+            m.provenance.dataset_name == "HRA United Female",
+            "Expected a female HRA catalog"
+        );
+        if settings.check_publishable {
+            av_core::output::verify(&dir, &m, true)?;
+        }
+        let mut f = AppState::from_manifest(settings.web_dir.clone(), dir, Some(m))?;
+        f.catalog_prefix = "/female";
+        f.female_available = true;
+        Some(f)
+    } else {
+        None
+    };
     if settings.check_publishable {
         let atlas = manifest
             .as_ref()
@@ -91,6 +117,7 @@ async fn main() -> Result<()> {
         return av_core::output::verify(&settings.baked_dir, atlas, true);
     }
     let mut state = AppState::from_manifest(settings.web_dir, settings.baked_dir, manifest)?;
+    state.female_available = female.is_some();
     if settings.demo_dir != std::path::Path::new("off") {
         info!(path = %settings.demo_dir.display(), "Watch capture directory");
         state.demo = Some(demo::Store::new(settings.demo_dir).into());
@@ -114,13 +141,23 @@ async fn main() -> Result<()> {
 
     let heartbeat = state.heartbeat.clone();
     let sessions = state.sessions.clone();
+    let female_sessions = female.as_ref().map(|f| f.sessions.clone());
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             sessions.expire().await;
+            if let Some(sessions) = &female_sessions {
+                sessions.expire().await;
+            }
         }
     });
-    let router = build_router(state).await?;
+    let mut router = build_router(state).await?;
+    if let Some(female) = female {
+        let routes = av_server::catalog_routes(&female)
+            .layer(tower_http::compression::CompressionLayer::new().no_br())
+            .with_state(female);
+        router = router.nest_service("/female", routes);
+    }
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
     let addr = listener.local_addr()?;
 

@@ -1,0 +1,291 @@
+//! Import the pinned HuBMAP reference set in its own coordinate system.
+//! Only this verified binary can use the separate attribution path.
+use crate::{ExtractedGlbMesh, IndexedMesh};
+use anyhow::{Context, Result, ensure};
+use av_core::license::LicenseClassification;
+use av_core::schema::{AttributionRecord, Laterality, RawObjectMeta, RawSceneMeta, sha256_hex};
+use glam::{Mat3, Mat4, Vec3};
+
+const DIGEST: &str = "95f0c3d2f918582608692ca1139e8bdb18c147a16470e9ee9af8b276bd77c422";
+pub const URL: &str = "https://lod.humanatlas.io/ref-organ/united-female/v1.10/";
+
+pub fn license() -> LicenseClassification {
+    LicenseClassification {
+        license_tag: "CC-BY-4.0",
+        attribution_id: "hra-united-female-v1.10",
+        publishable: true,
+        exclusion_reason: None,
+    }
+}
+
+pub fn attribution() -> AttributionRecord {
+    AttributionRecord { id:license().attribution_id.into(), license_tag:license().license_tag.into(),
+        title:"HRA United Female v1.10 · Kristen Browne and Heidi Schlehlein (2026)".into(),
+        source_url:URL.into(), notes:"HuBMAP Human Reference Atlas, based on the NLM Visible Human Dataset. https://doi.org/10.48539/HBM637.DWBM.744 · https://creativecommons.org/licenses/by/4.0/ · Selected internal structures, translated, regrouped, shaded and simplified for this viewer.".into() }
+}
+
+pub fn side(name: &str) -> Laterality {
+    if name.ends_with("_L") || name.contains("_left_") {
+        Laterality::Left
+    } else if name.ends_with("_R") || name.contains("_right_") {
+        Laterality::Right
+    } else {
+        Laterality::Midline
+    }
+}
+
+fn classify(system: &str, name: &str) -> (&'static str, &'static str) {
+    if name.contains("ligament") {
+        return ("Joints", "Ligament");
+    }
+    if name.contains("cartilage")
+        || name.contains("disc_")
+        || name.contains("anulus_fibrosus")
+        || name.contains("nucleus_pulposus")
+    {
+        return ("Joints", "Cartilage");
+    }
+    if name.contains("muscle") {
+        return ("Muscular system", "Muscle");
+    }
+    if name.contains("nerve") {
+        return ("Nervous", "Nerve");
+    }
+    if name.contains("vein") || name.contains("vena_cava") {
+        return ("Cardiovascular", "Vein");
+    }
+    if name.contains("arter") || name.contains("aorta") {
+        return ("Cardiovascular", "Artery");
+    }
+    if name.contains("brain") {
+        return ("Nervous", "Brain");
+    }
+    if name.contains("lung") || name.contains("bronch") {
+        return ("Visceral", "Lung");
+    }
+    if name.contains("intestine") || name.contains("colon") || name.contains("stomach") {
+        return ("Visceral", "Intestine");
+    }
+    match system {
+        "VH_F_lower_limb" | "VH_F_skeletal_system" => ("Skeletal", "Bone"),
+        "VH_F_nervous_system" if name.contains("spinal") => ("Nervous", "Nerve"),
+        "VH_F_nervous_system" => ("Nervous", "Eye"),
+        "VH_F_lymphatic_system" => ("Lymphoid", "Organ"),
+        "VH_F_circulatory_system" => ("Cardiovascular", "Organ"),
+        "VH_F_muscular_system" => ("Muscular system", "Muscle"),
+        _ => ("Visceral", "Organ"),
+    }
+}
+
+// The Maya export splits normals at polygon boundaries. Shared positions
+// must have a common index before simplification, within each part only.
+fn weld(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, mut indices: Vec<u32>) -> IndexedMesh {
+    let mut ids = std::collections::HashMap::new();
+    let mut vertices = Vec::new();
+    let mut sums = Vec::new();
+    let mut fallback = Vec::new();
+    let mut remap = Vec::with_capacity(positions.len());
+    for (p, n) in positions.into_iter().zip(normals) {
+        let id = *ids.entry(p.map(f32::to_bits)).or_insert_with(|| {
+            vertices.push(p);
+            sums.push(Vec3::ZERO);
+            fallback.push(Vec3::from(n));
+            vertices.len() - 1
+        });
+        sums[id] += Vec3::from(n);
+        remap.push(id as u32);
+    }
+    for index in &mut indices {
+        *index = remap[*index as usize];
+    }
+    let normals = sums
+        .into_iter()
+        .zip(fallback)
+        .map(|(n, f)| n.normalize_or(f).to_array())
+        .collect();
+    IndexedMesh::from_pos_nrm_idx(vertices, normals, indices)
+}
+
+fn visit(
+    node: gltf::Node<'_>,
+    parent: Mat4,
+    system: &str,
+    blob: &[u8],
+    out: &mut (RawSceneMeta, Vec<ExtractedGlbMesh>, Vec<String>),
+) -> Result<()> {
+    let name = node.name().context("Missing HRA node name")?;
+    let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+    for child in node.children() {
+        visit(child, matrix, system, blob, out)?;
+    }
+    let Some(mesh) = node.mesh() else {
+        return Ok(());
+    };
+    let extras: serde_json::Value = serde_json::from_str(
+        node.extras()
+            .as_ref()
+            .context("Missing HRA metadata")?
+            .get(),
+    )?;
+    let group = extras["anatomical_structure_of"]
+        .as_str()
+        .unwrap_or_default();
+    // Exclude separate specimens, the external envelope and high-resolution
+    // sub-atlases. Retain their exact IDs in the coverage report.
+    if !name.starts_with("VH_F_")
+        || matches!(
+            group,
+            "#VHFPlacenta" | "#VHFMouth" | "#VHFSkinV1.2" | "#VHFAdipose"
+        )
+        || matches!(name, "VH_F_fat_L" | "VH_F_fat_R")
+    {
+        out.2.push(name.into());
+        return Ok(());
+    }
+    let mut label = extras["label"]
+        .as_str()
+        .filter(|s| !s.is_empty() && *s != "-")
+        .map(str::to_owned)
+        .unwrap_or_else(|| name.trim_start_matches("VH_F_").replace('_', " "));
+    if matches!(side(name), Laterality::Left | Laterality::Right) {
+        for side in ["Left ", "Right ", "left ", "right "] {
+            label = label.replace(side, "");
+        }
+    }
+    let label = match label.to_ascii_lowercase().as_str() {
+        "uterine cervix" => "Cervix of uterus".into(),
+        "uterine vein" => "Uterine veins".into(),
+        "fimbria of uterine tube" => "Fimbriae of uterine tube".into(),
+        "ovarian ligament" => "Proper ovarian ligament".into(),
+        "mammary lobe" => "Lobes of mammary gland".into(),
+        "main lactiferous duct" => "Lactiferous ducts".into(),
+        "lactiferous sinus" => "Lactiferous sinuses".into(),
+        "suspensory ligament of breast" => "Suspensory ligaments of breast".into(),
+        "female areola" => "Areola".into(),
+        "areolar tubercle" => "Areolar tubercles".into(),
+        _ => label,
+    };
+    let (root, material) = classify(system, name);
+    let prim = mesh.primitives().next().context("Missing primitive")?;
+    ensure!(
+        mesh.primitives().len() == 1 && prim.mode() == gltf::mesh::Mode::Triangles,
+        "Unsupported primitive {name}"
+    );
+    let reader = prim.reader(|_| Some(blob));
+    let normal_matrix = Mat3::from_mat4(matrix).inverse().transpose();
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = -min;
+    let positions: Vec<_> = reader
+        .read_positions()
+        .context("Missing positions")?
+        .map(|p| {
+            let p = matrix.transform_point3(p.into());
+            min = min.min(p);
+            max = max.max(p);
+            p.to_array()
+        })
+        .collect();
+    let normals: Vec<_> = reader
+        .read_normals()
+        .context("Missing normals")?
+        .map(|v| {
+            (normal_matrix * Vec3::from(v))
+                .normalize_or_zero()
+                .to_array()
+        })
+        .collect();
+    let mut indices: Vec<_> = reader
+        .read_indices()
+        .context("Missing indices")?
+        .into_u32()
+        .collect();
+    ensure!(
+        normals.len() == positions.len() && indices.iter().all(|&i| (i as usize) < positions.len()),
+        "Invalid HRA mesh {name}"
+    );
+    if matrix.determinant() < 0. {
+        for face in indices.as_chunks_mut::<3>().0 {
+            face.swap(1, 2);
+        }
+    }
+    let count = indices.len() / 3;
+    let mut cols = vec![system.into(), group.into()];
+    if system == "VH_F_reproductive_system"
+        || name.contains("uterine")
+        || name.contains("ovarian")
+        || name.contains("bladder")
+    {
+        cols.insert(0, "Pelvis".into());
+    }
+    out.0.objects.push(RawObjectMeta {
+        node_name: name.into(),
+        za_name: name.into(),
+        za_data_name: Some(label),
+        za_collections: cols,
+        root_system_collection: Some(root.into()),
+        parent_za_name: None,
+        object_type: Some("MESH".into()),
+        polygon_count: count as u32,
+        material_slots: vec![material.into()],
+        used_material_slots: 1,
+        bbox_min: min.to_array(),
+        bbox_max: max.to_array(),
+    });
+    out.1.push(ExtractedGlbMesh {
+        node_name: name.into(),
+        za_name: Some(name.into()),
+        material_slots: vec![material.into()],
+        tri_material_slots: vec![0; count],
+        mesh: weld(positions, normals, indices),
+    });
+    Ok(())
+}
+
+pub fn read(bytes: &[u8]) -> Result<(RawSceneMeta, Vec<ExtractedGlbMesh>, Vec<String>)> {
+    ensure!(
+        sha256_hex(bytes) == DIGEST,
+        "Expected HRA United Female v1.10 GLB"
+    );
+    let doc = gltf::Gltf::from_slice(bytes)?;
+    let blob = doc.blob.as_deref().context("Missing binary data")?;
+    let mut out = (
+        RawSceneMeta {
+            schema_version: av_core::schema::RAW_SCHEMA_VERSION,
+            blender_version: "N/A".into(),
+            source_blend: "3d-vh-f-united.glb".into(),
+            filtered_counts: Default::default(),
+            objects: Vec::new(),
+            leaders: Vec::new(),
+            texts: Default::default(),
+        },
+        Vec::new(),
+        Vec::new(),
+    );
+    // Shift the complete internal set above the viewer floor without scaling organs.
+    let up = Mat4::from_translation(Vec3::Y * 0.80);
+    for root in doc.scenes().next().context("Missing scene")?.nodes() {
+        let base = up * Mat4::from_cols_array_2d(&root.transform().matrix());
+        for group in root.children() {
+            visit(
+                group.clone(),
+                base,
+                group.name().context("Missing group")?,
+                blob,
+                &mut out,
+            )?;
+        }
+    }
+    ensure!(
+        out.0.objects.len() + out.2.len() == doc.nodes().filter(|n| n.mesh().is_some()).count(),
+        "Missing HRA nodes"
+    );
+    out.2.sort();
+    Ok(out)
+}
+
+#[test]
+fn reject_unverified_source_and_check_side() {
+    assert!(read(b"arbitrary input").is_err());
+    assert_eq!(side("VH_F_left_ovary"), Laterality::Left);
+    assert_eq!(side("VH_F_femur_R"), Laterality::Right);
+}

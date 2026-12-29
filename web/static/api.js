@@ -1,7 +1,8 @@
 // Lightweight REST API client for av-server.
+export const atlasPrefix = new URLSearchParams(globalThis.location?.search).get("atlas") === "female" ? "/female" : "";
 
 async function fetchJson(url) {
-  const resp = await fetch(url);
+  const resp = await fetch(atlasPrefix + url);
   if (!resp.ok) {
     throw new Error(`API ${resp.status} for ${url}`);
   }
@@ -35,7 +36,7 @@ export function fetchStructureDetail(id) {
 }
 
 export async function generateQuiz(payload) {
-  const resp = await fetch("/api/v1/quiz/generate", {
+  const resp = await fetch(atlasPrefix + "/api/v1/quiz/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -48,7 +49,7 @@ export async function generateQuiz(payload) {
 
 export async function sendSessionCommand(code, command) {
   const token=document.getElementById("instructor-key").value;
-  const resp = await fetch(`/api/v1/session/${encodeURIComponent(code)}/command`, {
+  const resp = await fetch(`${atlasPrefix}/api/v1/session/${encodeURIComponent(code)}/command`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization:"Bearer "+token },
     body: JSON.stringify(command),

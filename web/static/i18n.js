@@ -175,6 +175,8 @@ export const UI_STRINGS = {
     palSystem: "Systems",
     temporalAA: "Idle anti-aliasing · 8 samples",
     skinView: "Skin view",
+    maleAtlas: "Male · Z-Anatomy",
+    femaleAtlas: "Female · HRA",
     lblFascia: "Fascia",
     lblSystems: "Anatomical Systems",
     lblRegions: "Regional Presets",
@@ -222,7 +224,7 @@ export const UI_STRINGS = {
       "Drag: Orbit · Right/Shift+Drag: Pan · Wheel: Zoom · Alt+Wheel: Depth Pick · P: Peel · H: Hide · Shift+H: Hide Group · I: Isolate · Ctrl+Z/Y: Undo/Redo · L: LA/PL/EN",
     btnResetView: "Reset View & Visibility",
     disclaimerFull:
-      "Educational 3D anatomy viewer (initial male model from Z-Anatomy, CC BY-SA 4.0). Not a certified clinical or diagnostic device.",
+      "Educational 3D anatomy viewer (Z-Anatomy, CC BY-SA 4.0 · HRA United Female, CC BY 4.0). Not a certified clinical or diagnostic device.",
     disclaimerShort: "Educational visual exploration tool, not a clinical or diagnostic device.",
     lblVisibilityFocus: "Visibility & Focus",
     btnIsolate: "Isolate",
@@ -342,6 +344,8 @@ export const UI_STRINGS = {
     palSystem: "Układy",
     temporalAA: "Wygładzanie w bezruchu · 8 próbek",
     skinView: "Widok skóry",
+    maleAtlas: "Mężczyzna · Z-Anatomy",
+    femaleAtlas: "Kobieta · HRA",
     lblFascia: "Powięzie",
     lblSystems: "Układy anatomiczne",
     lblRegions: "Regiony ciała",
@@ -389,7 +393,7 @@ export const UI_STRINGS = {
       "LPM: Obrót · PPM/Shift: Przesuw · Kółko: Zoom · Alt+Kółko: W głąb · P: Zdejmowanie · H: Ukryj · Shift+H: Ukryj grupę · I: Izoluj · Ctrl+Z/Y: Cofnij · L: LA/PL/EN",
     btnResetView: "Resetuj widok i widoczność",
     disclaimerFull:
-      "Edukacyjny atlas anatomii 3D (model bazowy Z-Anatomy, CC BY-SA 4.0). Nie jest certyfikowanym wyrobem medycznym ani diagnostycznym.",
+      "Edukacyjny atlas anatomii 3D (Z-Anatomy, CC BY-SA 4.0 · HRA United Female, CC BY 4.0). Nie jest certyfikowanym wyrobem medycznym ani diagnostycznym.",
     disclaimerShort:
       "Narzędzie edukacyjne do wizualizacji anatomii, nie jest urządzeniem diagnostycznym.",
     lblVisibilityFocus: "Widoczność i zbliżenie",

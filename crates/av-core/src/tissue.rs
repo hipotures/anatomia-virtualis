@@ -139,6 +139,7 @@ pub fn classify_blender_material(mat_name: &str, system_id: &str, za_name: &str)
 
     // 2. Exact & strongly typed anatomical tissue materials in Z-Anatomy Startup.blend.
     match m.as_str() {
+        "muscle" if system_id == "muscular" => return TissueKind::Muscle,
         "tendon" => return TissueKind::Tendon,
         "ligament" | "origin-ligament" => return TissueKind::Ligament,
         "fascia" => return TissueKind::Fascia,

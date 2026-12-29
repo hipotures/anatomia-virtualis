@@ -85,3 +85,36 @@ shows the actual article title and language because some entries refer to a
 larger group. The raw v4 optional text map is local to the extractor and baker.
 Only an allowlisted Wikipedia URL from the matching source text is included
 in the detail response. No embedded prose is served or sent for translation.
+
+## HRA United Female
+
+The optional second catalog uses Kristen Browne and Heidi Schlehlein's
+[3D Reference Organ Set for Female v1.10](https://doi.org/10.48539/HBM637.DWBM.744)
+from the HuBMAP Human Reference Atlas, based on the NLM Visible Human Dataset,
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The model is an independent internal reference with partial coverage of
+skeletal and muscular anatomy. It is not registered to Z-Anatomy.
+
+```bash
+./scripts/fetch-female.sh
+cargo run --release -p av-bake -- --hra-female data/hra/3d-vh-f-united.glb \
+  --ta2-csv data/z-anatomy/TA2.csv --out-dir assets/female --publishable
+cargo run --release -p av-server -- --baked-dir assets/baked --female-dir assets/female
+```
+
+Choose **Female · HRA** in Systems before entering XR or open `/?atlas=female`.
+Switching reloads the scene. The catalogs have separate URLs, sessions, quizzes,
+IDs and preparation stores. The Z-Anatomy tour and exterior are unavailable in
+the HRA catalog. No female assets are fetched by the default client.
+
+The importer checks the exact GLB digest before applying HRA attribution.
+It preserves each original glTF node name in `za_name`, applies node
+transforms, raises the set by 0.8 m, welds coincident positions within each
+part and uses the existing tissue, Meshopt, LOD and anchor pipelines.
+The source hierarchy and labels guide illustrative tissue assignments.
+The report's `omitted` list names the skin and fat envelope, placenta, mouth,
+adipose samples and separate Allen and Yao specimens. Unmatched structures
+remain visible with a null TA2 code. Translation coverage varies. Check
+`laterality_mismatches` before teaching side-specific anatomy. Source names
+and positions are retained even where they disagree. The inspector flags
+these cases, including the two round ligaments of the uterus.

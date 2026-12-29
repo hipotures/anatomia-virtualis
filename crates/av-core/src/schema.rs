@@ -354,6 +354,8 @@ pub struct SurfaceInput {
 /// Deterministic build report emitted by `av-bake` alongside `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BakeReport {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
     pub schema_version: u32,
     pub license_profile: LicenseProfile,
     #[serde(default)]

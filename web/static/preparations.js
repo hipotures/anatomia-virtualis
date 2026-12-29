@@ -1,5 +1,4 @@
 import { collectLocalExplodeSet } from "./dissection.js";
-const storageKey = "av.preparations.v1";
 const flags = [
   "ghostOthers",
   "showFascia",
@@ -161,6 +160,7 @@ export function decodePreparation(doc, scene, manifest) {
 }
 
 export function installPreparations(scene, manifest, restore) {
+  const storageKey = "av.preparations.v1" + (manifest.provenance.dataset_name === "HRA United Female" ? ".female" : "");
   const el = (id) => document.getElementById("prep-" + id);
   const notes = document.getElementById("notes");
   const read = () => new Map(JSON.parse(localStorage.getItem(storageKey) || "[]"));

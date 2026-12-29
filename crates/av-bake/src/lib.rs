@@ -9,6 +9,7 @@
 mod attachments;
 pub mod attributions;
 mod fibers;
+mod hra;
 mod occlusion;
 pub mod output;
 pub mod shard;
@@ -361,6 +362,17 @@ pub fn build_catalog(
     profile: LicenseProfile,
     options: &BakeOptions,
 ) -> (AtlasManifest, BakeReport) {
+    source_catalog(raw_meta, ta2_rows, translations, profile, options, false)
+}
+
+fn source_catalog(
+    raw_meta: &RawSceneMeta,
+    ta2_rows: &[Ta2Row],
+    translations: &HashMap<String, (String, String)>,
+    profile: LicenseProfile,
+    options: &BakeOptions,
+    hra: bool,
+) -> (AtlasManifest, BakeReport) {
     let mut ta2_lookup: HashMap<String, &Ta2Row> = HashMap::new();
     for row in ta2_rows {
         ta2_lookup.insert(fold_search_text(&row.name_en), row);
@@ -378,7 +390,10 @@ pub fn build_catalog(
     let mut unmatched_retained = 0usize;
 
     for obj in &raw_meta.objects {
-        let norm = normalize_za_name(&obj.za_name);
+        let mut norm = normalize_za_name(&obj.za_name);
+        if hra {
+            norm.laterality = hra::side(&obj.za_name);
+        }
         if norm.is_label_object {
             filtered_counts.labels_jg += 1;
             continue;
@@ -388,7 +403,11 @@ pub fn build_catalog(
             continue;
         }
 
-        let license = classify_z_anatomy_license(&obj.za_name, &obj.za_collections);
+        let license = if hra {
+            hra::license()
+        } else {
+            classify_z_anatomy_license(&obj.za_name, &obj.za_collections)
+        };
         if !is_allowed_under_profile(&license, profile) {
             excluded.push(ExcludedEntry {
                 za_name: obj.za_name.clone(),
@@ -579,7 +598,11 @@ pub fn build_catalog(
         .map(|(idx, slug)| build_system_def(slug, idx as i32))
         .collect();
 
-    let attributions = attributions::attributions_for_ids(&used_attributions);
+    let attributions = if hra {
+        vec![hra::attribution()]
+    } else {
+        attributions::attributions_for_ids(&used_attributions)
+    };
     let dataset_revision = if options.dataset_revision.is_empty() {
         "z-anatomy-master".to_string()
     } else {
@@ -589,9 +612,19 @@ pub fn build_catalog(
     let manifest = AtlasManifest {
         schema_version: SCHEMA_VERSION,
         provenance: BuildProvenance {
-            dataset_name: "Z-Anatomy".to_string(),
+            dataset_name: if hra {
+                "HRA United Female"
+            } else {
+                "Z-Anatomy"
+            }
+            .to_string(),
             dataset_revision,
-            source_url: "https://github.com/Z-Anatomy/Models-of-human-anatomy".to_string(),
+            source_url: if hra {
+                hra::URL
+            } else {
+                "https://github.com/Z-Anatomy/Models-of-human-anatomy"
+            }
+            .to_string(),
             source_sha256: options.source_sha256.clone(),
             blender_version: raw_meta.blender_version.clone(),
             baker_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -606,6 +639,7 @@ pub fn build_catalog(
 
     attachments::link(&mut surface_inputs, &manifest.structures);
     let report = BakeReport {
+        omitted: Vec::new(),
         surface_inputs,
         schema_version: SCHEMA_VERSION,
         license_profile: profile,
@@ -656,7 +690,7 @@ pub fn bake_atlas_with_geometry(
     output::publish(out_dir, |stage| {
         write_geometry(
             raw_glb_bytes,
-            raw_meta,
+            Some(raw_meta),
             ta2_rows,
             translations,
             profile,
@@ -666,17 +700,54 @@ pub fn bake_atlas_with_geometry(
     })
 }
 
+/// A separate path so raw Z-Anatomy metadata can never opt into HRA licensing.
+pub fn bake_female(
+    bytes: &[u8],
+    rows: &[Ta2Row],
+    ta2_sha256: String,
+    dir: &Path,
+) -> Result<(AtlasManifest, BakeReport)> {
+    let options = BakeOptions {
+        dataset_revision: "united-female/v1.10".into(),
+        ta2_sha256,
+        retain_unmatched_geometry: true,
+        ..Default::default()
+    };
+    output::publish(dir, |stage| {
+        write_geometry(
+            bytes,
+            None,
+            rows,
+            &HashMap::new(),
+            LicenseProfile::Publishable,
+            &options,
+            stage,
+        )
+    })
+}
+
 fn write_geometry(
     raw_glb_bytes: &[u8],
-    raw_meta: &RawSceneMeta,
+    source: Option<&RawSceneMeta>,
     ta2_rows: &[Ta2Row],
     translations: &HashMap<String, (String, String)>,
     profile: LicenseProfile,
     options: &BakeOptions,
     out_dir: &Path,
 ) -> Result<(AtlasManifest, BakeReport)> {
-    let require_parity = raw_meta.schema_version >= 3;
-    let extracted_meshes = read_geometry(raw_glb_bytes, require_parity)?;
+    let imported;
+    let require_parity = source.is_some_and(|r| r.schema_version >= 3);
+    let (raw_meta, extracted_meshes, omitted) = if let Some(raw) = source {
+        (
+            raw,
+            read_geometry(raw_glb_bytes, require_parity)?,
+            Vec::new(),
+        )
+    } else {
+        let (raw, meshes, omitted) = hra::read(raw_glb_bytes)?;
+        imported = raw;
+        (&imported, meshes, omitted)
+    };
     let mut mesh_by_za: HashMap<String, ExtractedGlbMesh> =
         HashMap::with_capacity(extracted_meshes.len());
     for item in extracted_meshes {
@@ -687,8 +758,16 @@ fn write_geometry(
         mesh_by_za.insert(key, item);
     }
 
-    let (mut manifest, mut report) =
-        build_catalog(raw_meta, ta2_rows, translations, profile, options);
+    let (mut manifest, mut report) = source_catalog(
+        raw_meta,
+        ta2_rows,
+        translations,
+        profile,
+        options,
+        source.is_none(),
+    );
+    report.input_objects += omitted.len();
+    report.omitted = omitted;
     report.extraction_sha256 = sha256_hex(raw_glb_bytes);
     if manifest.provenance.source_sha256.is_empty() {
         manifest
@@ -958,7 +1037,10 @@ fn write_geometry(
     report.total_lod1_bytes = total_lod1_bytes;
     report.tissue_report = tissue_report;
 
-    fs::write(out_dir.join("manifest.json"), manifest.to_json_pretty()?)?;
+    fs::write(
+        out_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
     fs::write(
         out_dir.join("build_report.json"),
         serde_json::to_string_pretty(&report)?,

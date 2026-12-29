@@ -46,6 +46,8 @@ const HEADER_SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing"
 /// Shared immutable server state loaded once at startup.
 #[derive(Clone)]
 pub struct AppState {
+    pub female_available: bool,
+    pub catalog_prefix: &'static str,
     pub web_dir: PathBuf,
     pub baked_dir: PathBuf,
     pub catalog: Option<Arc<AtlasCatalog>>,
@@ -105,6 +107,8 @@ impl AppState {
             (None, None)
         };
         Ok(Self {
+            female_available: false,
+            catalog_prefix: "",
             web_dir,
             baked_dir,
             catalog,
@@ -148,19 +152,11 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let web_dir = state.web_dir.clone();
-    let baked_dir = state.baked_dir.clone();
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
         .expose_headers([HEADER_SERVER_TIMING]);
-
-    let baked_service = Router::new()
-        .fallback_service(ServeDir::new(baked_dir))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            baked_asset_cache_headers,
-        ));
 
     let api = Router::new()
         .route_service("/", ServeFile::new(web_dir.join("index.html")))
@@ -170,19 +166,11 @@ pub async fn build_router(state: AppState) -> Result<Router> {
             "/assets/scenarios",
             ServeDir::new(web_dir.join("assets/scenarios")),
         )
-        .nest("/assets/baked", baked_service)
+        .merge(catalog_routes(&state))
         .route("/health", get(health))
         .route("/health/live", get(health_live))
         .route("/health/ready", get(health_ready))
         .route("/.well-known/homestack/status", get(homestack_status))
-        .route("/api/v1/build", get(build_info))
-        .route("/api/v1/manifest", get(get_manifest))
-        .route("/api/v1/systems", get(get_systems))
-        .route("/api/v1/structures/search", get(search_structures))
-        .route("/api/v1/structures/{id}", get(get_structure_detail))
-        .route("/api/v1/quiz/generate", post(post_quiz_generate))
-        .route("/api/v1/session/{code}/events", get(get_session_events))
-        .route("/api/v1/session/{code}/command", post(post_session_command))
         .route(
             "/api/v1/telemetry",
             post(post_telemetry).layer(axum::extract::DefaultBodyLimit::max(
@@ -190,7 +178,7 @@ pub async fn build_router(state: AppState) -> Result<Router> {
             )),
         )
         .route("/api/v1/telemetry/recent", get(get_telemetry_recent))
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new().no_br())
         .layer(cors)
         // Demo writes are same-origin only. Never serve the output directory.
         .merge(demo::routes())
@@ -206,6 +194,26 @@ pub async fn build_router(state: AppState) -> Result<Router> {
         .with_state(state);
 
     Ok(application.into_router().merge(api))
+}
+
+/// Keep IDs, quizzes, sessions and shard digests local to one dataset.
+pub fn catalog_routes(state: &AppState) -> Router<AppState> {
+    let baked = Router::new()
+        .fallback_service(ServeDir::new(state.baked_dir.clone()))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            baked_asset_cache_headers,
+        ));
+    Router::new()
+        .nest("/assets/baked", baked)
+        .route("/api/v1/build", get(build_info))
+        .route("/api/v1/manifest", get(get_manifest))
+        .route("/api/v1/systems", get(get_systems))
+        .route("/api/v1/structures/search", get(search_structures))
+        .route("/api/v1/structures/{id}", get(get_structure_detail))
+        .route("/api/v1/quiz/generate", post(post_quiz_generate))
+        .route("/api/v1/session/{code}/events", get(get_session_events))
+        .route("/api/v1/session/{code}/command", post(post_session_command))
 }
 
 /// Accept one client debug telemetry snapshot (JSON object) and store it.
@@ -387,6 +395,7 @@ async fn build_info(State(state): State<AppState>) -> Json<Value> {
                 "system_count": m.systems.len(),
                 "structure_count": m.structures.len(),
                 "shard_count": shard_count,
+                "female_available": state.female_available,
             }))
         }
         None => Json(json!({
@@ -451,7 +460,7 @@ async fn get_systems(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
                     lod_key,
                     json!({
                         "file": meta.file,
-                        "url": url,
+                        "url": format!("{}{url}", state.catalog_prefix),
                         "byte_size": meta.byte_size,
                         "sha256": meta.sha256,
                         "triangle_count": meta.triangle_count,

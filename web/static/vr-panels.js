@@ -903,7 +903,7 @@ export class VrPanelRig {
         active: debug,
         onClick: () => m.setInfoTab("debug"),
       });
-      if (!m.getSceneState().passthroughActive) {
+      if (m.supportsWatch !== false && !m.getSceneState().passthroughActive) {
         p.addButton("info:tab:watch", 429, 270, 105, 42, "Demo", {
           active: watch, onClick: () => m.setInfoTab("watch"),
         });
@@ -1001,7 +1001,10 @@ export class VrPanelRig {
     drawText(c, `PL: ${clipText(c, s.name_pl, p.pw - 90)}`, 20, 442, { size: 20, color: "#cbd5e1" });
     drawText(c, `EN: ${clipText(c, s.name_en, p.pw - 90)}`, 20, 472, { size: 20, color: "#cbd5e1" });
 
-    const metaLine = `${s.ta2_code ? `TA2 ${s.ta2_code}` : "No TA2"} · ${s.system_id} · ${s.region_id} · ${s.laterality}`;
+    const sideWarning = (s.laterality === "left" && s.bbox_max[0] < 0) ||
+      (s.laterality === "right" && s.bbox_min[0] > 0);
+    const metaLine = `${s.ta2_code ? `TA2 ${s.ta2_code}` : "No TA2"} · ${s.system_id} · ${s.region_id} · ${s.laterality}` +
+      (sideWarning ? " · CHECK SOURCE SIDE" : "");
     drawText(c, clipText(c, metaLine, p.pw - 40), 20, 506, {
       size: 16,
       font: MONO,
@@ -1075,7 +1078,7 @@ export class VrPanelRig {
       size: 17,
       color: "#cbd5e1",
     });
-    drawText(c, `Z-Anatomy ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 760, {
+    drawText(c, `ID: ${clipText(c, s.za_name, p.pw - 180)}`, 20, 760, {
       size: 15,
       font: MONO,
       color: "#64748b",

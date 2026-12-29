@@ -1,0 +1,26 @@
+// Coverage and geometry checks for the checksum-pinned United Female v1.10 set.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const base = process.env.AV_FEMALE_DIR || "assets/female";
+const read = file => JSON.parse(readFileSync(base + "/" + file));
+const m = read("manifest.json"), b = read("build_report.json");
+assert.equal(m.provenance.dataset_name, "HRA United Female");
+assert.equal(m.provenance.dataset_revision, "united-female/v1.10");
+assert.equal(b.input_objects, 956);
+assert.equal(m.structures.length + b.omitted.length, b.input_objects);
+assert.equal(m.structures.length, new Set(m.structures.map(s=>s.za_name)).size);
+assert.ok(m.structures.every(s => s.license_tag === "CC-BY-4.0" &&
+  s.attribution_id === "hra-united-female-v1.10" && s.primary_tissue !== 0 &&
+  s.pin_anchors.lod0.length && s.pin_anchors.lod1.length));
+assert.ok(b.total_lod1_triangles > 0 && b.total_lod1_triangles < 800000);
+for (const [part, code, side] of [
+  ["left_ovary", "3470", "left"], ["right_ovary", "3470", "right"],
+  ["body_of_uterus", "3502", "midline"], ["vagina", "3523", "midline"],
+  ["mammary_lobes_R", "7101", "right"], ["ampulla_of_uterine_tube_L", "3491", "left"],
+]) {
+  const s = m.structures.find(s=>s.za_name === "VH_F_" + part);
+  assert.equal(s?.ta2_code, code, part);
+  assert.equal(s.laterality, side);
+}
+assert.ok(b.laterality_mismatches.includes("VH_F_left_round_ligament_of_uterus"));
+console.log("Verified HRA provenance, coverage, LOD budget and anatomy links");

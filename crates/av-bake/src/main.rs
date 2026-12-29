@@ -18,8 +18,12 @@ use tracing::info;
 )]
 struct Cli {
     /// Path to raw scene metadata emitted by `scripts/extract_z_anatomy.py`.
-    #[arg(long)]
-    raw_meta: PathBuf,
+    #[arg(long, required_unless_present = "hra_female")]
+    raw_meta: Option<PathBuf>,
+
+    /// Bake a separate, checksum-pinned HRA United Female v1.10 GLB.
+    #[arg(long, conflicts_with_all = ["raw_meta","raw_glb","translations_csv","all","source_sha256","dataset_revision"])]
+    hra_female: Option<PathBuf>,
 
     /// Path to raw geometry `.glb` emitted by `scripts/extract_z_anatomy.py`.
     /// If omitted, only catalog metadata (`manifest.json` + `build_report.json`) is generated.
@@ -81,8 +85,27 @@ fn main() -> Result<()> {
         LicenseProfile::Publishable
     };
 
-    let raw_meta_str = fs::read_to_string(&cli.raw_meta)
-        .with_context(|| format!("failed to read {}", cli.raw_meta.display()))?;
+    let ta2_file = fs::read(&cli.ta2_csv)
+        .with_context(|| format!("failed to open {}", cli.ta2_csv.display()))?;
+    let ta2_rows = parse_ta2_csv(ta2_file.as_slice())?;
+    if let Some(path) = cli.hra_female {
+        let (manifest, report) = av_bake::bake_female(
+            &fs::read(path)?,
+            &ta2_rows,
+            av_core::schema::sha256_hex(&ta2_file),
+            &cli.out_dir,
+        )?;
+        info!(
+            structures = manifest.structures.len(),
+            lod1_tris = report.total_lod1_triangles,
+            omitted = report.omitted.len(),
+            "HRA United Female geometry baked"
+        );
+        return Ok(());
+    }
+    let path = cli.raw_meta.context("Missing --raw-meta")?;
+    let raw_meta_str =
+        fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
     let raw_meta: RawSceneMeta =
         serde_json::from_str(&raw_meta_str).context("failed to parse raw_scene_meta.json")?;
 
@@ -91,9 +114,6 @@ fn main() -> Result<()> {
         "Unsupported raw schema {}",
         raw_meta.schema_version
     );
-    let ta2_file = fs::read(&cli.ta2_csv)
-        .with_context(|| format!("failed to open {}", cli.ta2_csv.display()))?;
-    let ta2_rows = parse_ta2_csv(ta2_file.as_slice())?;
 
     let translations = if let Some(tr_path) = &cli.translations_csv {
         let f = fs::File::open(tr_path)

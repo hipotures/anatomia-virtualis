@@ -1,5 +1,6 @@
 // Remote Instructor SSE subscriber for live desktop-to-headset session sync.
 
+import { atlasPrefix } from "./api.js";
 export class RemoteSessionClient {
   constructor(onCommand, onStatusChange) {
     this.onCommand = onCommand;
@@ -16,7 +17,7 @@ export class RemoteSessionClient {
     this.disconnect();
     this.code = code;
 
-    const url = `/api/v1/session/${encodeURIComponent(code)}/events`;
+    const url = `${atlasPrefix}/api/v1/session/${encodeURIComponent(code)}/events`;
     const es = new EventSource(url);
     this._source = es;
 

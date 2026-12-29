@@ -37,3 +37,6 @@ __pycache__/
 
 # Local client debug telemetry (AV_TELEMETRY_LOG)
 logs/
+
+/assets/study/
+/assets/female/

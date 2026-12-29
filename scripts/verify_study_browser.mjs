@@ -1,0 +1,58 @@
+// Run against the two-catalog server with the pinned Z-Anatomy and HRA bakes.
+import assert from "node:assert/strict";
+const { chromium } = await import(process.env.AV_PLAYWRIGHT || "playwright-core");
+const browser = await chromium.launch({executablePath:process.env.AV_CHROME,
+  args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
+const base = process.env.AV_TEST_URL || "http://127.0.0.1:8080";
+try {
+  for (const mobile of [false,true]) {
+    const page = await browser.newPage({ viewport:mobile ? {width:390,height:844} : {width:1024,height:750},
+      isMobile:mobile,hasTouch:mobile });
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", m => { if (m.type()==="error") errors.push(m.text().slice(0,350)); });
+    page.on("request", r => { if (r.url().includes("wikipedia.org")) errors.push("Unexpected Wikipedia request"); });
+    const ready = () => page.waitForFunction(() => window.__AV__?.scene.systems.size === 7 &&
+      [...__AV__.scene.systems.values()].every(s => s.batchedMesh),null,{timeout:90000});
+    const pick = async name => {
+      await page.evaluate(name => {
+        const {scene,manifest} = __AV__;
+        scene.selectStructure(manifest.structures.find(x=>x.za_name===name).id,{focusCamera:true});
+      },name);
+      await page.waitForFunction(name=>document.getElementById("inspector-body").textContent.includes(name),name);
+    };
+    try {
+      await page.goto(base);
+      await ready();
+      assert.equal(await page.evaluate(()=>__AV__.manifest.study),undefined);
+      await pick("Vastus lateralis muscle.l");
+      assert.match(await page.locator(".av-reading-link").getAttribute("href"),/Quadriceps_femoris_muscle/);
+      const toggle = pattern => page.locator("#inspector-body button").filter({hasText:pattern}).first().evaluate(b=>b.click());
+      for (const [mode,re] of [["attachments",/Show attachments|Pokaż przyczepy/],["nerves",/Trace nerves|Podświetl nerwy/]]) {
+        await toggle(re);
+        await page.waitForFunction(mode=>__AV__.scene.studyOverlay.mode===mode && __AV__.scene.sceneEl.object3D.getObjectByName("study-overlay")?.visible,mode);
+        assert.equal(await page.evaluate(()=>__AV__.scene.state.compareIds.size),2);
+        await page.waitForFunction(()=>document.querySelector("#inspector-body").innerText.length > 0 ||
+          document.querySelector("#inspector-body").textContent.length > 0);
+      }
+      await pick("Femur.l");
+      const marks = page.locator("#inspector-body select");
+      await marks.evaluate(e=>{e.value="0"; e.dispatchEvent(new Event("change"))});
+      assert.equal(await page.evaluate(()=>__AV__.scene.studyOverlay.landmark),0);
+      await pick("Mucosa of stomach");
+      await page.waitForFunction(()=>__AV__.scene.studyOverlay.landmark===-1 && !__AV__.scene.state.compareIds);
+      const link = page.locator("#atlas-picker a[data-atlas=female]");
+      await Promise.all([page.waitForURL(/atlas=female/), link.evaluate(a=>a.click())]);
+      await ready();
+      await pick("VH_F_left_ovary");
+      assert.equal(await page.evaluate(()=>__AV__.manifest.provenance.dataset_name),"HRA United Female");
+      assert.ok(await page.locator("#watch-menu").isHidden());
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+      assert.deepEqual(errors,[]);
+      console.log("Study inspector and HRA switch passed", mobile ? "phone" : "desktop");
+    } catch (e) {
+      console.error(errors.slice(0,5), page.url(), await page.evaluate(()=>document.body.innerText.slice(0,180)));
+      throw e;
+    } finally { await page.close(); }
+  }
+} finally { await browser.close(); }

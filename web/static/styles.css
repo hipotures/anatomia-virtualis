@@ -586,3 +586,11 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+#atlas-picker:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+#atlas-picker a { flex: 1 1 auto; text-decoration: none; }
+#atlas-picker [aria-current] { color: #66ced6; border-color: currentColor; }

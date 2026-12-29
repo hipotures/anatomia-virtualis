@@ -80,6 +80,11 @@ export function renderStudyCard(scene, ui, part, body, study) {
     b.onclick = fn;
   }
   const all = [...scene.structuresById.values()];
+  if ((part.laterality === "left" && part.bbox_max[0] < 0) ||
+      (part.laterality === "right" && part.bbox_min[0] > 0)) {
+    add("div", text("Check side · source label and position disagree.",
+      "Sprawdź stronę · oznaczenie źródłowe i położenie są rozbieżne.")).style.color = "#ffac45";
+  }
   if (study?.landmarks?.length) {
     const select = add("select", "");
     select.className = "tm-select";

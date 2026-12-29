@@ -3,6 +3,7 @@
 // 3-panel spatial VR cockpit, Touch Plus controllers, and Auto 72Hz quality controller.
 
 import {
+  atlasPrefix,
   fetchBuildInfo,
   fetchManifest,
   fetchStructureDetail,
@@ -186,6 +187,7 @@ async function boot() {
         throw new Error("Wait for the atlas to load");
       scene.rootGroup.updateMatrixWorld(true);
       scene.clearReference?.();
+      scene.studyOverlay?.clear();
       preQuizSnapshot = {
         state:structuredClone(scene.state), detached:new Map(scene.detachedTransforms), history:scene.history,
         orbit:{...scene.orbit,dragging:false,target:scene.orbit.target.clone(),goalTarget:scene.orbit.goalTarget.clone()},
@@ -1568,9 +1570,10 @@ async function boot() {
     getInfoTab: () => vrInfoTab,
     isBenchmarkRunning: () => Boolean(benchmark?.running || watch?.running),
     isWatching: () => watch?.running,
-    watchMenu: () => watch.menu(),
-    stopWatch: () => watch.stop(),
-    pauseWatch: () => watch.toggle(),
+    supportsWatch: !atlasPrefix,
+    watchMenu: () => watch?.menu(),
+    stopWatch: () => watch?.stop(),
+    pauseWatch: () => watch?.toggle(),
     getBenchmark: () => benchmark.status(),
     stopBenchmark: () => benchmark.stop(),
     startBenchmark: () => {
@@ -1952,6 +1955,17 @@ async function boot() {
     atlasSource: manifest.provenance.source_sha256,
   };
   ui.setBuildHeader(build);
+  if (build.female_available) {
+    const picker = document.getElementById("atlas-picker");
+    picker.hidden = false;
+    for (const link of picker.querySelectorAll("a")) {
+      const target = new URL(location.href);
+      if (link.dataset.atlas === "female") target.searchParams.set("atlas", "female");
+      else target.searchParams.delete("atlas");
+      link.href = target.href;
+      if (Boolean(atlasPrefix) === (link.dataset.atlas === "female")) link.setAttribute("aria-current","page");
+    }
+  }
   workerLoader.schemaVersion=manifest.schema_version;
   scene.setManifest(manifest);
   installTemporal(scene, () => watch?.running || benchmark?.running);
@@ -2013,7 +2027,8 @@ async function boot() {
   syncDissectionControls();
   panelRig.markDirty();
 
-  watch = installWatch({
+  document.getElementById("watch-menu").hidden = Boolean(atlasPrefix);
+  if (!atlasPrefix) watch = installWatch({
     scene, controls: vrControls, ui, panelRig, manifest,
     busy: () => benchmark.running || quiz.isActive() || preQuizSnapshot || scene.state.passthroughActive ||
       scene.state.drilldownRootId !== null || scene.splitState || scene._dissectionAnim ||
