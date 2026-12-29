@@ -86,15 +86,17 @@ Diagnostics run in Rust before simplification, without browser overhead.
   paths can trigger this heuristic. The separate `laterality_mismatches`
   test uses the global X origin, which can differ from the local midline.
 
-In revision `united-female/v1.10+fit.1+za.4`, 4,834 of 241,279 samples
-fell outside the envelope across 196 structures. Review digital vessels,
+In revision `united-female/v1.10+fit.2+za.5`, 4,863 of 241,279 samples
+fell outside the envelope across 201 structures. Review digital vessels,
 forearm tissues and calf muscles in particular. The first pass had 13,590
 outside samples out of 241,289. The wrist, fingers, forefoot, medial leg
-and anterior abdominal wall now use additional cross sections. The two
-lateral temporomandibular
+and abdominal wall now use additional cross sections. The lumbar fit
+widens and shifts the posterior wall around the fixed HRA vertebrae
+and kidney capsules. M7 checks five anterior and four posterior bands
+for gross protrusions at LOD0. The two lateral temporomandibular
 ligaments with conflicting source sides are listed in `omitted`.
 
-There are 1,278 candidate crossings on 371 structures. The nine sampled
+There are 1,191 candidate crossings on 370 structures. The nine sampled
 distances range from 0.311 to 4.716 mm. Of 920 paired names, the vagus
 nerve has a reversed center order. The global side test flags 23 labels.
 These are review items. Clinical alignment and full vascular and neural

@@ -21,18 +21,18 @@ Measured metrics recorded from real upstream Z-Anatomy source inputs (no estimat
 
 Rust release bake on Linux x86-64, AMD Ryzen 9 7950X3D, four available
 logical CPUs, Z-Anatomy raw v4 from Blender 3.6.23. Source revision
-`united-female/v1.10+fit.1+za.4`, combined digest
-`d1a2cfcae36722c1f2c6a5de03cea539f4d19ecef9e3fbb80a4b72d6f6dc54a1`.
+`united-female/v1.10+fit.2+za.5`, combined digest
+`a9b6b9492cab0f41d8acb2aa78a08c6dc2c63528c45c3d506624ac8ddda53bfe`.
 The [registration report](female-reconstruction.md#registration-diagnostics)
 covers source alignment independently of compression.
 
 | Internal systems | Triangles | Compressed bytes |
 |---|---:|---:|
-| LOD1 | 740,134 | 9,567,612 |
-| LOD0 | 3,583,331 | 25,325,192 |
+| LOD1 | 778,323 | 9,778,416 |
+| LOD0 | 3,779,418 | 26,289,368 |
 
 Node 22 Meshopt decode on both levels found zero degenerate triangles,
-zero mixed-tissue triangles and no missing pin anchors across 2,611
+zero mixed-tissue triangles and no missing pin anchors across 2,613
 structures. The greatest measured anchor distance was 0.058 mm.
 The separate contour used 119,980 triangles and 509,664 bytes.
 Headless Chromium exercised the catalog switch, source labels, attachment

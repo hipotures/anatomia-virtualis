@@ -139,6 +139,20 @@ if (manifest.surface) {
 }
 
 const wall = Array(5).fill(-Infinity), omentum = Array(5).fill(-Infinity);
+const back = Array(4).fill(Infinity), renal = Array(4).fill(Infinity);
+
+// Two posterior bands per side where the renal capsules previously
+// protruded through the donor wall in the fitted atlas.
+function sampleFlanks(part) {
+  const target = /^VH_F_kidney_capsule_/.test(part.zaName) ? renal : back;
+  if (target === back && !/^Latissimus dorsi muscle\./.test(part.zaName)) return;
+  for (let k=0; k<part.positions.length; k+=3) {
+    const x = part.positions[k] * 1000 + 8, y = part.positions[k+1] * 1000;
+    if (Math.abs(Math.abs(x)-107) > 13 || y < 995 || y >= 1055) continue;
+    const i = Math.floor((y-995)/30) + (x < 0 ? 0 : 2);
+    target[i] = Math.min(target[i], part.positions[k+2]);
+  }
+}
 
 // Compare anterior extents in thin bands on the full-resolution mesh.
 // This catches a draped omentum covering the anterior abdominal wall.
@@ -176,7 +190,10 @@ for (const lod of ["lod1", "lod0"]) {
 
     for (const part of decoded.parts) {
       assert.equal(part.hasTissueAttribute, true, `${sys.id} (${lod}) missing _AV_TISSUE`);
-      if (fitted && lod === "lod0") sampleAbdomen(part);
+      if (fitted && lod === "lod0") {
+        sampleAbdomen(part);
+        sampleFlanks(part);
+      }
       const pos = part.positions;
       const idx = part.indices;
       const tis = part.tissue;
@@ -302,6 +319,8 @@ for (const lod of ["lod1", "lod0"]) {
 if (fitted) {
   assert.ok(wall.every((z,i) => Number.isFinite(omentum[i]) && z > omentum[i]),
     "Inspect abdominal wall and omentum extents " + JSON.stringify({wall, omentum}));
+  assert.ok(back.every((z,i) => Number.isFinite(renal[i]) && z < renal[i]),
+    "Inspect posterior wall and kidney extents " + JSON.stringify({back, renal}));
 }
 
 // 4. Verify all 6 reference anatomical objects from the audit

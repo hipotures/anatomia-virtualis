@@ -66,7 +66,30 @@ fn axial(p: Vec3) -> Vec3 {
         ],
     )[1];
     let wall = ramp(p.z, -15., 75.) * (1. - ramp(p.x.abs(), 67., 165.));
-    Vec3::new(cx + p.x * sx, y, cz + p.z * sz + wall * anterior)
+    // The donor waist is narrower and its posterior midline is shallower
+    // than the reference. Fit the wall around the fixed lumbar processes,
+    // renal capsules and flanks using transverse sections of both envelopes.
+    let [_, width, midline, flank] = mix(
+        y,
+        &[
+            [798., 0., 0., 0.],
+            [865., 0., 18., 4.],
+            [917., 0.03, 13., 8.],
+            [970., 0.12, 21., 25.],
+            [1010., 0.17, 25., 35.],
+            [1050., 0.17, 19., 32.],
+            [1095., 0.14, 12., 15.],
+            [1140., 0.07, 5., 9.],
+            [1200., 0., 0., 0.],
+        ],
+    );
+    let side = ramp(p.x.abs(), 15., 88.);
+    let posterior = ramp(-p.z, 3., 57. - side * 16.) * (midline + (flank - midline) * side);
+    Vec3::new(
+        cx + p.x * (sx + width),
+        y,
+        cz + p.z * sz + wall * anterior - posterior,
+    )
 }
 
 // Oblique wrist frame, with independent centerlines for the palm and
