@@ -203,8 +203,10 @@ dependencies = [
  "gltf",
  "gltf-json",
  "meshopt",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]

@@ -21,10 +21,8 @@ COPY --from=build --chmod=0755 /src/target/x86_64-unknown-linux-musl/release/av-
 COPY web /opt/anatomia-virtualis/web
 COPY assets/baked /opt/anatomia-virtualis/assets/baked
 
-# Fail the build immediately if publishable baked shards/manifest were not prepared before image build.
-RUN test -f /opt/anatomia-virtualis/assets/baked/manifest.json \
-    && test -f /opt/anatomia-virtualis/assets/baked/ATTRIBUTIONS.md \
-    && test -d /opt/anatomia-virtualis/assets/baked/shards
+# Verify the actual copied profile, file set and digests before packaging.
+RUN av-server --baked-dir /opt/anatomia-virtualis/assets/baked --check-publishable
 
 ARG AV_SOURCE_COMMIT
 ENV AV_BIND=0.0.0.0:8080 \

@@ -66,6 +66,8 @@ cargo run --release -p av-bake -- \
   --out-dir ./assets/baked --publishable --retain-unmatched
 ```
 
+Use a dedicated bake directory. A successful bake replaces its entire generated output, including optional levels and metadata-only builds. Stop the server before replacing its atlas and restart it to load the new catalog. Run `cargo run --release -p av-server -- --check-publishable --baked-dir assets/baked` to verify the distribution profile, file list and shard digests.
+
 Start the local server (bound to `127.0.0.1:8080`) and optional Caddy HTTPS proxy for Meta Quest 3 WebXR (`immersive-vr` / `immersive-ar`):
 
 ```bash

@@ -31,6 +31,10 @@ struct Settings {
     /// Private Watch output directory. Set to "off" to disable capture storage.
     #[arg(long, env = "AV_DEMO_DIR", default_value = "logs/demo")]
     demo_dir: PathBuf,
+
+    /// Validate the complete publishable image input, then exit without listening.
+    #[arg(long)]
+    check_publishable: bool,
 }
 
 async fn shutdown_signal() {
@@ -73,6 +77,12 @@ async fn main() -> Result<()> {
         None
     };
 
+    if settings.check_publishable {
+        let atlas = manifest
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Missing manifest"))?;
+        return av_core::output::verify(&settings.baked_dir, atlas, true);
+    }
     let mut state = AppState::from_manifest(settings.web_dir, settings.baked_dir, manifest)?;
     if settings.demo_dir != std::path::Path::new("off") {
         info!(path = %settings.demo_dir.display(), "Watch capture directory");

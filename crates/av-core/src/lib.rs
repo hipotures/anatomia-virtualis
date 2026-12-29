@@ -3,6 +3,7 @@
 
 pub mod explosion;
 pub mod license;
+pub mod output;
 pub mod quiz;
 pub mod schema;
 pub mod search;

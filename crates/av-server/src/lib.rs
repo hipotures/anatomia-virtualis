@@ -263,6 +263,19 @@ async fn baked_asset_cache_headers(
 ) -> Response {
     let rel_path = req.uri().path().trim_start_matches('/').to_string();
     let is_glb = rel_path.ends_with(".glb");
+    let allowed = match rel_path.as_str() {
+        "manifest.json" | "build_report.json" | "ATTRIBUTIONS.md" => state.catalog.is_some(),
+        "macro_source.json" => state.catalog.as_ref().is_some_and(|c| {
+            c.manifest()
+                .systems
+                .iter()
+                .any(|sys| sys.shards.contains_key(&av_core::schema::LodLevel::Macro))
+        }),
+        _ => state.shard_versions.contains_key(&rel_path),
+    };
+    if !allowed {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let requested_v = extract_query_param(req.uri().query(), "v").map(ToOwned::to_owned);
 
     if is_glb
@@ -839,6 +852,25 @@ mod tests {
         )
         .expect("state with manifest");
         let app = build_router(state).await.expect("build router");
+
+        std::fs::write(shards_dir.join("skeletal_ultra.glb"), b"stale").unwrap();
+        for path in [
+            "shards/skeletal_ultra.glb",
+            "shards/skeletal_ultra.glb?v=old",
+            "macro_source.json",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/assets/baked/{path}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
 
         // 1. Systems + shard URLs + region presets
         let sys_resp = app

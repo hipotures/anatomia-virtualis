@@ -7,6 +7,7 @@
 //! and 2-stage explosion vector precomputation.
 
 pub mod attributions;
+pub mod output;
 pub mod shard;
 
 use anyhow::{Context, Result};
@@ -548,6 +549,28 @@ pub fn bake_atlas_with_geometry(
     options: &BakeOptions,
     out_dir: &Path,
 ) -> Result<(AtlasManifest, BakeReport)> {
+    output::publish(out_dir, |stage| {
+        write_geometry(
+            raw_glb_bytes,
+            raw_meta,
+            ta2_rows,
+            translations,
+            profile,
+            options,
+            stage,
+        )
+    })
+}
+
+fn write_geometry(
+    raw_glb_bytes: &[u8],
+    raw_meta: &RawSceneMeta,
+    ta2_rows: &[Ta2Row],
+    translations: &HashMap<String, (String, String)>,
+    profile: LicenseProfile,
+    options: &BakeOptions,
+    out_dir: &Path,
+) -> Result<(AtlasManifest, BakeReport)> {
     let require_parity = raw_meta.schema_version >= av_core::schema::RAW_SCHEMA_VERSION;
     let extracted_meshes = read_geometry(raw_glb_bytes, require_parity)?;
     let mut mesh_by_za: HashMap<String, ExtractedGlbMesh> =
@@ -1074,6 +1097,32 @@ mod tests {
         );
         assert_eq!(all_manifest.structures.len(), 7);
         assert!(all_report.excluded.is_empty());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("baked");
+        fs::create_dir_all(dir.join("shards")).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            all_manifest.to_json_pretty().unwrap(),
+        )
+        .unwrap();
+        let stale = dir.join("shards/skeletal_ultra.glb");
+        fs::write(&stale, b"old").unwrap();
+        assert!(output::publish(&dir, |_| -> Result<()> { anyhow::bail!("interrupted") }).is_err());
+        assert!(stale.exists());
+        let publish_meta = |stage: &Path| -> Result<()> {
+            fs::write(stage.join("manifest.json"), pub_manifest.to_json_pretty()?)?;
+            fs::write(
+                stage.join("build_report.json"),
+                serde_json::to_vec(&pub_report)?,
+            )?;
+            Ok(())
+        };
+        output::publish(&dir, publish_meta).unwrap();
+        assert!(!stale.exists());
+        fs::write(dir.join("notes"), b"keep").unwrap();
+        assert!(output::publish(&dir, publish_meta).is_err());
+        assert!(dir.join("notes").exists());
         assert_eq!(all_report.orphans.len(), 1);
     }
 

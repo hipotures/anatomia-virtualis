@@ -140,16 +140,14 @@ fn main() -> Result<()> {
         );
     } else {
         let (manifest, report) = build_catalog(&raw_meta, &ta2_rows, &translations, profile, &opts);
-        fs::create_dir_all(&cli.out_dir)
-            .with_context(|| format!("failed to create {}", cli.out_dir.display()))?;
-        fs::write(
-            cli.out_dir.join("manifest.json"),
-            manifest.to_json_pretty()?,
-        )?;
-        fs::write(
-            cli.out_dir.join("build_report.json"),
-            serde_json::to_string_pretty(&report)?,
-        )?;
+        av_bake::output::publish(&cli.out_dir, |stage| {
+            fs::write(stage.join("manifest.json"), manifest.to_json_pretty()?)?;
+            fs::write(
+                stage.join("build_report.json"),
+                serde_json::to_string_pretty(&report)?,
+            )?;
+            Ok(())
+        })?;
         info!(
             matched = report.matched_structures,
             orphans = report.orphans.len(),
