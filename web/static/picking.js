@@ -237,6 +237,14 @@ export class AnatomyPicker {
     bucket.sysMaxZ = sMaxZ;
   }
 
+  // Ray.applyMatrix4 normalizes the direction. Preserve its length separately
+  // when converting a distance limit into the scaled part's coordinate frame.
+  _partDistance(limit) {
+    if (!Number.isFinite(limit)) return Infinity;
+    const linear = this._normalMat.setFromMatrix4(this._invPartMat);
+    return limit * this._tmpPoint.copy(this._localRay.direction).applyMatrix3(linear).length();
+  }
+
   /**
    * Intersect a world-space ray against all visible anatomical structures.
    * Returns `{ structureId, point, normal, distance }` in world space, or `null`.
@@ -353,7 +361,7 @@ export class AnatomyPicker {
 
       scratchRc.ray.copy(this._partRay);
       scratchRc.near = 0;
-      scratchRc.far = bestLocalDist;
+      scratchRc.far = this._partDistance(bestLocalDist);
       scratchMesh.geometry = geo;
       // Match the visible faces in normal, split and transparent modes. An
       // invisible backface must not intercept a ray aimed at a deeper organ.
@@ -385,7 +393,7 @@ export class AnatomyPicker {
                 blocks[offset + 3],
                 blocks[offset + 4],
                 blocks[offset + 5],
-                bestLocalDist
+                scratchRc.far
               ) < 0
             ) {
               continue;
@@ -524,7 +532,7 @@ export class AnatomyPicker {
 
       scratchRc.ray.copy(this._partRay);
       scratchRc.near = 0;
-      scratchRc.far = maxLocalDist;
+      scratchRc.far = this._partDistance(maxLocalDist);
       scratchMesh.geometry = geo;
       scratchMesh.material.side = rec.batchedMesh.material.side;
 
@@ -545,7 +553,7 @@ export class AnatomyPicker {
                 o.x, o.y, o.z, bInvDx, bInvDy, bInvDz,
                 blocks[offset], blocks[offset + 1], blocks[offset + 2],
                 blocks[offset + 3], blocks[offset + 4], blocks[offset + 5],
-                maxLocalDist
+                scratchRc.far
               ) < 0
             ) continue;
             geo.setDrawRange(offset * 32, 192);
