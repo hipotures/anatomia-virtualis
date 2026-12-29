@@ -1,4 +1,4 @@
-# Build context: repository root with pre-baked `--publishable` assets in `./assets/baked`.
+# Build context includes publishable assets/baked and assets/female.
 # Produces a minimal, stateless linux/amd64 OCI image (static Rust musl binary + Alpine)
 # suitable for unprivileged Proxmox LXC deployment via HomeStack or standalone OCI runtimes.
 FROM docker.io/library/rust:1.99.0-alpine@sha256:0cce0a5e0e8ba67b455257a3a02a1d99005f382748789d6464460028810f1627 AS build
@@ -20,9 +20,11 @@ RUN addgroup -g 10001 -S app && adduser -u 10001 -S -G app -H -s /sbin/nologin a
 COPY --from=build --chmod=0755 /src/target/x86_64-unknown-linux-musl/release/av-server /usr/local/bin/av-server
 COPY web /opt/anatomia-virtualis/web
 COPY assets/baked /opt/anatomia-virtualis/assets/baked
+COPY assets/female /opt/anatomia-virtualis/assets/female
 
 # Verify the actual copied profile, file set and digests before packaging.
-RUN av-server --baked-dir /opt/anatomia-virtualis/assets/baked --check-publishable
+RUN av-server --baked-dir /opt/anatomia-virtualis/assets/baked \
+    --female-dir /opt/anatomia-virtualis/assets/female --check-publishable
 
 ARG AV_SOURCE_COMMIT
 ENV AV_BIND=0.0.0.0:8080 \
@@ -30,6 +32,7 @@ ENV AV_BIND=0.0.0.0:8080 \
     AV_SOURCE_COMMIT=${AV_SOURCE_COMMIT} \
     AV_WEB_DIR=/opt/anatomia-virtualis/web \
     AV_BAKED_DIR=/opt/anatomia-virtualis/assets/baked \
+    AV_FEMALE_DIR=/opt/anatomia-virtualis/assets/female \
     RUST_LOG=info
 
 EXPOSE 8080

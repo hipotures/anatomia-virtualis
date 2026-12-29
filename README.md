@@ -8,6 +8,11 @@ Anatomia Virtualis is an educational and visual exploration tool, not a certifie
 
 See [experimental study tools](docs/study-tools.md) for higher-detail baking, preparations, reference packs and instructor access.
 
+The release image includes a [separate female internal anatomy reference](docs/study-tools.md#hra-united-female)
+from HuBMAP HRA. Choose **Systems → Female · HRA** before entering XR.
+Select a muscle in Z-Anatomy for attachment sites and related nerve groups.
+Selected bones and organs also provide a landmark menu.
+
 ## Planned experience
 
 - Explore the full human body at room scale (`1:1`) in VR or Mixed Reality passthrough, or inspect it on a standard desktop browser.
@@ -102,6 +107,11 @@ Run `./scripts/fetch-assets.sh --help` for options (`--skip-blender`, `--skip-da
 The initial anatomical dataset is built from [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy) (derived from BodyParts3D and Wikipedia definitions, licensed under CC BY-SA 4.0) and its `TA2.csv` terminology export.
 
 Raw archives and generated 3D assets are kept external to Git. The baking pipeline tracks provenance and provides a `--publishable` filter to exclude third-party sub-models carrying Non-Commercial (NC) terms or missing explicit license statements.
+
+The separate HRA catalog adapts [United Female v1.10](https://doi.org/10.48539/HBM637.DWBM.744)
+by Kristen Browne and Heidi Schlehlein (2026), HuBMAP, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The importer selects internal structures, adjusts the origin, welds vertices,
+assigns tissue classes and creates compressed levels of detail.
 
 ## License
 

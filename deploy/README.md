@@ -4,6 +4,15 @@
 
 ## Runtime Contract
 
+The image build needs both `assets/baked` (Z-Anatomy with selective Macro)
+and `assets/female` (HRA United Female). Use the two bake commands in the
+[release workflow](../.github/workflows/ci.yml). The image validates both
+directories and sets `AV_FEMALE_DIR`. The secondary catalog uses the
+`/female` route prefix and a separate session namespace. No Ultra copies
+are shipped. API and static responses support gzip to limit concurrent
+compression memory. The preflight measurements below describe the older
+single-catalog image.
+
 - **Containerfile:** [`../Containerfile`](../Containerfile) (`linux/amd64`, multi-stage build).
 - **Base image & why:** `docker.io/library/alpine:3.24.2` pinned by digest. `av-server` + `av-core` are pure Rust and link statically against musl (`x86_64-unknown-linux-musl`, `+crt-static`, stripped, verified zero `INTERP`). Alpine keeps unpacked rootfs tiny (`52.9 MB` including the full `2,799`-structure `LOD0`+`LOD1` publishable atlas) and is recognized natively by Proxmox OCI LXC import for `/etc/hosts` and `/etc/resolv.conf`.
 - **Runtime user:** fixed nonroot user `app` (`10001:10001`).
