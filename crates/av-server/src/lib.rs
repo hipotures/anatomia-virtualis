@@ -51,6 +51,7 @@ pub struct AppState {
     pub catalog: Option<Arc<AtlasCatalog>>,
     pub manifest_json: Option<Bytes>,
     pub shard_versions: Arc<HashMap<String, String>>,
+    source_commit: Option<String>,
     pub load_time_ms: f64,
     pub sessions: Arc<SessionHub>,
     instructor_token: Option<String>,
@@ -71,6 +72,18 @@ impl AppState {
         baked_dir: PathBuf,
         manifest: Option<AtlasManifest>,
     ) -> Result<Self> {
+        let source_commit = std::env::var("AV_SOURCE_COMMIT")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                let out = std::process::Command::new("git")
+                    .args(["rev-parse", "HEAD"])
+                    .output()
+                    .ok()?;
+                out.status
+                    .success()
+                    .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            });
         let started = Instant::now();
         let mut versions = HashMap::new();
         let (catalog, manifest_json) = if let Some(m) = manifest {
@@ -96,6 +109,7 @@ impl AppState {
             catalog,
             manifest_json,
             shard_versions: Arc::new(versions),
+            source_commit,
             load_time_ms: started.elapsed().as_secs_f64() * 1000.0,
             sessions: Arc::new(SessionHub::new()),
             instructor_token: std::env::var("AV_INSTRUCTOR_TOKEN")
@@ -366,6 +380,7 @@ async fn build_info(State(state): State<AppState>) -> Json<Value> {
             Json(json!({
                 "schema_version": m.schema_version,
                 "loaded": true,
+                "source_commit": state.source_commit,
                 "load_time_ms": (state.load_time_ms * 100.0).round() / 100.0,
                 "provenance": m.provenance,
                 "system_count": m.systems.len(),

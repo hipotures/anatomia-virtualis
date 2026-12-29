@@ -16,6 +16,7 @@ Automated browser tests and simulated WebXR checks verify logic, API contracts, 
 - [ ] **Room and transparency comparison** — At a fixed head distance and gaze, compare Studio, Theatrum and Lab with the same LOD, foveation and panel visibility. Log normal, Ghost Skeleton and X-Ray separately. Check silhouette contrast and look for shimmer at the feet.
 - [ ] **Non-blocking Web Worker loading:** Toggle heavy systems (muscular, vascular, nervous) OFF/ON and trigger `LOD0` drill-down while moving head continuously. Confirm zero tracking freezes or drops to 15 FPS during Meshopt decoding.
 - [ ] **Complete quality transitions** — With all systems visible and no drill-down, switch Balanced → High → Balanced. Check that `pendingLods` empties and all seven `mountedLods` entries reach the requested level each time. Check pacing after the last mount and exit XR mid-transition to verify desktop recovery.
+- [ ] **Cut workload** — Pin the build and shard hashes. Compare Balanced with clipping off, a stationary plane, moving Freehand and Split. Repeat once with `?cutIndex=full` and once with `?cutShader=simple`. Compare index bytes, CPU time, triangles, frame intervals, missed frames and stereo visibility at the same pose. Repeat slow stages at fixed quality and check sustained High separately.
 
 ## 2. P0 — Spatial Panels, Rays & Occlusion (M3)
 

@@ -59,6 +59,11 @@ const SYSTEM_RENDER_ORDER = Object.freeze({
   lymphatic: 7,
 });
 
+// Support radius of a manifest bounding box along the unit plane normal.
+function projectedRadius(box, nx, ny, nz) {
+  return Math.abs(nx) * box.hx + Math.abs(ny) * box.hy + Math.abs(nz) * box.hz;
+}
+
 export class AnatomyScene {
   constructor(sceneEl, callbacks = {}) {
     this.sceneEl = sceneEl;
@@ -134,7 +139,7 @@ export class AnatomyScene {
     this._activeStandingHeightM = 1.75;
     this.floorYOffset = 0;
     this._preDrilldownPose = null;
-    this._structureSpheres = new Map(); // structureId -> { cx, cy, cz, r }
+    this._structureBounds = new Map();
     this._clipCulledIds = new Set();
     this._splitCulledIdsA = new Set();
     this._splitCulledIdsB = new Set();
@@ -192,7 +197,10 @@ export class AnatomyScene {
     this._tempColor = new this.THREE.Color();
     this._lastHoverCheck = 0;
 
+    const params = new URLSearchParams(location.search);
     this.telemetry = {
+      cutShader: params.get("cutShader") === "simple" ? "simple" : "pbr",
+      cutIndex: params.get("cutIndex") === "full" ? "full" : "incremental",
       fps: 0,
       frameMs: 0,
       p50FrameMs: 0,
@@ -212,6 +220,9 @@ export class AnatomyScene {
       scaleFactor: 1.0,
       pickMsP95: 0,
       clipCulledCount: 0,
+      indexBytes: 0,
+      indexCpuMs: 0,
+      indexRebuilds: 0,
       clipTotalCount: 0,
       standingHeightM: 1.75,
       rawBakedHeightM: 1.7041,
@@ -219,6 +230,7 @@ export class AnatomyScene {
     this._immersiveRendering = false;
     this._shaderQualityUniform = { value: 1.0 };
     this._tissueUniforms = {
+      simpleCuts: this.telemetry.cutShader === "simple",
       paletteTex: { value: createTissuePaletteTexture(this.THREE) },
       paletteMode: { value: paletteModeIndex("realistic") },
       shaderQuality: this._shaderQualityUniform,
@@ -1429,19 +1441,17 @@ export class AnatomyScene {
     this._canonicalPivot = computeCanonicalAnatomyPivot(manifest.structures);
     this._modelFootLocalY = 0; // Normalized to exact y = 0 inside rootGroup via pivotGroup
     this.telemetry.rawBakedHeightM = Number(this._canonicalPivot.rawHeight.toFixed(4));
-    this._structureSpheres.clear();
+    this._structureBounds.clear();
     for (const s of manifest.structures) {
       this.structuresById.set(s.id, s);
       if (s.bbox_min && s.bbox_max) {
         const cx = 0.5 * (s.bbox_min[0] + s.bbox_max[0]);
         const cy = 0.5 * (s.bbox_min[1] + s.bbox_max[1]);
         const cz = 0.5 * (s.bbox_min[2] + s.bbox_max[2]);
-        const r = Math.hypot(
-          0.5 * (s.bbox_max[0] - s.bbox_min[0]),
-          0.5 * (s.bbox_max[1] - s.bbox_min[1]),
-          0.5 * (s.bbox_max[2] - s.bbox_min[2])
-        );
-        this._structureSpheres.set(s.id, { cx, cy, cz, r });
+        const hx = s.bbox_max[0] - cx;
+        const hy = s.bbox_max[1] - cy;
+        const hz = s.bbox_max[2] - cz;
+        this._structureBounds.set(s.id, { cx, cy, cz, hx, hy, hz, r: Math.hypot(hx, hy, hz) });
       }
     }
     this.telemetry.clipTotalCount = manifest.structures.length;
@@ -1624,6 +1634,7 @@ export class AnatomyScene {
         vertexCount: range.vertexCount,
         indexStart: range.indexStart,
         indexCount: range.indexCount,
+        packedStart: -1,
       });
     }
 
@@ -1640,7 +1651,7 @@ export class AnatomyScene {
     fastGeo.setAttribute("avAxis", new THREE.BufferAttribute(axisAttrData, 3));
     const srcIndex = batched.geometry.getIndex();
     const fastIndexArray = new srcIndex.array.constructor(srcIndex.array.length);
-    fastGeo.setIndex(new THREE.BufferAttribute(fastIndexArray, 1));
+    fastGeo.setIndex(new THREE.BufferAttribute(fastIndexArray, 1).setUsage(THREE.DynamicDrawUsage));
     fastGeo.setDrawRange(0, 0);
 
     const fastMesh = new THREE.Mesh(fastGeo, rec.fastSolidMaterial);
@@ -2715,11 +2726,9 @@ float avNoise3(vec3 x) {
   }
 
   /**
-   * Coarse CPU bounding-sphere culling against the active clip plane.
-   * Skips structures completely on the clipped side (`dist < -radius`) so both `fastMesh`
-   * and `BatchedMesh` immediately drop 30-65% of GPU vertex & discard fragment work.
+   * Cull only structures whose entire bounding box stays on the clipped side.
    */
-  _applyClipSphereCulling({ force = false } = {}) {
+  _applyClipBoundsCulling({ force = false } = {}) {
     if (this.splitState) return;
     const active = this.state.clipAxis !== "off" && this.clipPlanes.length > 0;
     if (!active) {
@@ -2748,7 +2757,7 @@ float avNoise3(vec3 x) {
     this._cullTmpMat.copy(this.pivotGroup.matrixWorld).invert();
     this._cullTmpLocalPlane.copy(this.clipPlane).applyMatrix4(this._cullTmpMat);
 
-    // Bound the entire swept plane at each sphere, including rotation about the
+    // Bound the entire swept plane at each box, including rotation about the
     // middle of the body. The GPU and picker still use the exact current plane.
     const moving = this.state.clipAxis === "freehand";
     const pivotY = 0.9, travel = 0.025, minDot = 0.999;
@@ -2785,13 +2794,19 @@ float avNoise3(vec3 x) {
       for (const [instId, structId] of rec.partsByBatchIndex.entries()) {
         let culled = false;
         if (canCullMode && !this.detachedTransforms.has(structId)) {
-          const sp = this._structureSpheres.get(structId);
+          const sp = this._structureBounds.get(structId);
           if (sp) {
             const cx = sysOff ? sp.cx + sysOff[0] : sp.cx;
             const cy = sysOff ? sp.cy + sysOff[1] : sp.cy;
             const cz = sysOff ? sp.cz + sysOff[2] : sp.cz;
-            const margin = moving ? travel + chord * Math.sqrt(cx*cx + (cy-pivotY)**2 + cz*cz) : 0;
-            culled = nx * cx + ny * cy + nz * cz + d < -sp.r - margin - 0.008;
+            let radius = projectedRadius(sp, nx, ny, nz);
+            if (moving) {
+              // The support radius can grow by at most chord * r as the plane
+              // rotates. The circumscribed sphere bounds it in every direction.
+              radius = Math.min(sp.r, radius + chord * sp.r);
+              radius += travel + chord * Math.sqrt(cx*cx + (cy-pivotY)**2 + cz*cz);
+            }
+            culled = nx * cx + ny * cy + nz * cz + d < -radius - SPLIT_MARGIN;
           }
         }
         const wasCulled = this._clipCulledIds.has(structId);
@@ -2835,7 +2850,7 @@ float avNoise3(vec3 x) {
 
     if (axis === "freehand") {
       this._applyClipPlanesToMaterials(true);
-      this._applyClipSphereCulling({ force: true });
+      this._applyClipBoundsCulling({ force: true });
       if (this.clipHelper) this.clipHelper.visible = true;
       return;
     }
@@ -2850,7 +2865,7 @@ float avNoise3(vec3 x) {
     this.clipPlane.copy(localPlane).applyMatrix4(this.pivotGroup.matrixWorld);
 
     this._applyClipPlanesToMaterials(cfg.enabled);
-    this._applyClipSphereCulling({ force: true });
+    this._applyClipBoundsCulling({ force: true });
     if (this.pinnedStructureId !== null) this._syncPinPosition();
 
     if (this.clipHelper) {
@@ -2912,7 +2927,7 @@ float avNoise3(vec3 x) {
     if (this._materialsClipMode !== "single") {
       this._applyClipPlanesToMaterials(true);
     }
-    this._applyClipSphereCulling({ force: false });
+    this._applyClipBoundsCulling({ force: false });
     if (this.pinnedStructureId !== null) this._syncPinPosition();
 
     if (this.clipHelper) {
@@ -3362,7 +3377,7 @@ float avNoise3(vec3 x) {
       this.picker.markDirty(onlySystemId);
       this.invalidateSection?.();
       if (!this.splitState && (this.state.clipAxis !== "off" || this._clipCulledIds.size > 0)) {
-        this._applyClipSphereCulling({ force: true });
+        this._applyClipBoundsCulling({ force: true });
       }
     }
     this._syncContactShadow();
@@ -3473,7 +3488,7 @@ float avNoise3(vec3 x) {
     this.telemetry.standingHeightM = Number((this._activeStandingHeightM * scale).toFixed(2));
     this.refreshAxialClipPlane();
     if (!this.splitState && this.state.clipAxis === "freehand") {
-      this._applyClipSphereCulling({ force: false });
+      this._applyClipBoundsCulling({ force: false });
     }
     if (this.splitState) this._syncSplitHalves();
     if (!this.detachedTransforms.size) this.picker.markDirty();
@@ -3550,7 +3565,7 @@ float avNoise3(vec3 x) {
       splitGeoB.setAttribute("avAxis", srcFastGeo.getAttribute("avAxis"));
       const srcIdx = rec.batchedMesh.geometry.getIndex();
       const splitIndexArrayB = new srcIdx.array.constructor(srcIdx.array.length);
-      splitGeoB.setIndex(new THREE.BufferAttribute(splitIndexArrayB, 1));
+      splitGeoB.setIndex(new THREE.BufferAttribute(splitIndexArrayB, 1).setUsage(THREE.DynamicDrawUsage));
       splitGeoB.setDrawRange(0, 0);
 
       const meshB = new THREE.Mesh(splitGeoB, rec.splitSolidMatB);
@@ -3567,17 +3582,18 @@ float avNoise3(vec3 x) {
     }
   }
 
-  _computeSplitSphereCullSets() {
+  _computeSplitCullSets() {
     this._splitCulledIdsA.clear();
     this._splitCulledIdsB.clear();
     const sp = this.splitState;
     if (!sp) return;
     const { x: nx, y: ny, z: nz } = sp.localPlane.normal;
     const d = sp.localPlane.constant;
-    for (const [structId, sphere] of this._structureSpheres.entries()) {
-      const dist = nx * sphere.cx + ny * sphere.cy + nz * sphere.cz + d;
-      if (dist < -sphere.r - SPLIT_MARGIN) this._splitCulledIdsA.add(structId);
-      if (dist > sphere.r + SPLIT_MARGIN) this._splitCulledIdsB.add(structId);
+    for (const [structId, box] of this._structureBounds.entries()) {
+      const dist = nx * box.cx + ny * box.cy + nz * box.cz + d;
+      const limit = projectedRadius(box, nx, ny, nz) + SPLIT_MARGIN;
+      if (dist < -limit) this._splitCulledIdsA.add(structId);
+      if (dist > limit) this._splitCulledIdsB.add(structId);
     }
     this.telemetry.clipCulledCount = Math.min(
       this._splitCulledIdsA.size,
@@ -3665,7 +3681,7 @@ float avNoise3(vec3 x) {
     for (const systemId of this.systems.keys()) {
       this._ensureSplitMeshB(systemId);
     }
-    this._computeSplitSphereCullSets();
+    this._computeSplitCullSets();
     this._materialsClipMode = "off"; // Force one-time material bind to split planes
     this._applySplitMaterialsOnce();
     this._syncSplitHalves();
@@ -3970,19 +3986,37 @@ float avNoise3(vec3 x) {
     const srcIdx = batched.geometry.getIndex()?.array;
     if (!srcIdx) return;
 
+    const started = performance.now();
     const split = this.splitState;
     const splitIdxB = split ? rec.splitIndexArrayB : null;
     const refine = split && !split.pendingSystems.has(rec.def.id);
     const positions = batched.geometry.getAttribute("position").array;
     const offsets = { a: 0, b: 0 };
+    const full = this.telemetry.cutIndex === "full";
+    let first = fastIdx.length, end = 0;
 
     for (const [instanceId, structId] of rec.partsByBatchIndex.entries()) {
-      if (structId === skipId) continue;
-      if (!batched.getVisibleAt(instanceId)) continue;
       const r = rec.partIndexRanges.get(structId);
       if (!r || r.indexCount <= 0) continue;
+      const previous = r.packedStart;
+      r.packedStart = -1;
+      if (structId === skipId || !batched.getVisibleAt(instanceId)) continue;
+
+      // Source ranges are immutable for this LOD. Retain every part that still
+      // occupies its old span, without changing draw order or adding draws.
+      if (!split) {
+        r.packedStart = offsets.a;
+        offsets.a += r.indexCount;
+        if (full || previous !== r.packedStart) {
+          fastIdx.set(srcIdx.subarray(r.indexStart, r.indexStart + r.indexCount), r.packedStart);
+          first = Math.min(first, r.packedStart);
+          end = offsets.a;
+        }
+        continue;
+      }
+
       const slice = srcIdx.subarray(r.indexStart, r.indexStart + r.indexCount);
-      const keepA = !split || !this._splitCulledIdsA.has(structId);
+      const keepA = !this._splitCulledIdsA.has(structId);
       const keepB = splitIdxB && !this._splitCulledIdsB.has(structId);
       if (refine && keepA && keepB) {
         appendSplitTriangles(
@@ -4000,19 +4034,28 @@ float avNoise3(vec3 x) {
       }
     }
 
-    this._updateIndexRange(fastMesh.geometry, offsets.a);
+    this._updateIndexRange(fastMesh.geometry, offsets.a, split ? 0 : first, split ? offsets.a : end);
     if (splitIdxB) this._updateIndexRange(rec.splitMeshB.geometry, offsets.b);
 
     rec.fastIndexDirty = false;
     rec.fastSkipId = skipId;
+    this.telemetry.indexRebuilds++;
+    this.telemetry.indexCpuMs += performance.now() - started;
   }
 
-  _updateIndexRange(geometry, count) {
+  _updateIndexRange(geometry, count, first = 0, end = count) {
     geometry.setDrawRange(0, count);
-    if (!count) return;
+    if (end <= first) return;
     const index = geometry.getIndex();
+    this.telemetry.indexBytes += (end - first) * index.array.BYTES_PER_ELEMENT;
+    // Multiple changes can precede a render, especially for hidden systems.
+    // Keep unflushed ranges until Three uploads the current buffer.
+    for (const range of index.updateRanges) {
+      first = Math.min(first, range.start);
+      end = Math.max(end, range.start + range.count);
+    }
     index.clearUpdateRanges();
-    index.addUpdateRange(0, count);
+    index.addUpdateRange(first, end - first);
     index.needsUpdate = true;
   }
 

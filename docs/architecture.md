@@ -141,7 +141,7 @@ Built with Rust (edition 2024), Laravel Rust, Axum, and Tokio, serving both the 
 
 | Operation | Candidate endpoint | Behavior |
 | --- | --- | --- |
-| Health & build info | `GET /health`, `GET /api/v1/build` | Dataset revision, license profile (`publishable`/`full`), structure & shard counts |
+| Health & build info | `GET /health`, `GET /api/v1/build` | Dataset revision, license profile (`publishable`/`full`), structure and shard counts, optional `source_commit` from `AV_SOURCE_COMMIT` or local Git HEAD at startup |
 | Full manifest / systems | `GET /api/v1/manifest`, `GET /api/v1/systems` | System catalog, shard URLs, LOD metadata, region presets |
 | Structure search | `GET /api/v1/structures/search?q=&lang=&system=&limit=` | Diacritic-insensitive prefix/substring/TA2-code search across LA/PL/EN |
 | Structure detail | `GET /api/v1/structures/{id}` | Full metadata, hierarchy ancestors/descendants, reference description, attribution |

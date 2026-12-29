@@ -32,28 +32,14 @@ type Result<T> = std::result::Result<T, ApiError>;
 
 pub struct Store {
     dir: PathBuf,
-    commit: Option<String>,
     uploads: Arc<Semaphore>,
     publish: Mutex<()>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
-        let commit = std::env::var("AV_SOURCE_COMMIT")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .or_else(|| {
-                let out = std::process::Command::new("git")
-                    .args(["rev-parse", "HEAD"])
-                    .output()
-                    .ok()?;
-                out.status
-                    .success()
-                    .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-            });
         Self {
             dir,
-            commit,
             uploads: Arc::new(Semaphore::new(2)),
             publish: Mutex::new(()),
         }
@@ -252,7 +238,7 @@ async fn create(
             finished_at: None,
             order,
             missing: vec![],
-            source_commit: store.commit.clone(),
+            source_commit: state.source_commit.clone(),
             provenance: json!(manifest.provenance),
             shard_hashes,
             requested_quality: "maximum".into(),

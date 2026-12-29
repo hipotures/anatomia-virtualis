@@ -219,6 +219,8 @@ export function createTissueBatchedMaterial(
   });
 
   const variantKey = `${batched ? "b" : "s"}${forceSelected ? "h" : ""}`;
+  // Opt-in comparison for the same cut, indices, tissue palette and side policy.
+  if (sharedUniforms.simpleCuts) mat.defines.AV_SIMPLE_CUT = 1;
   mat.userData.systemColor = sysLinear;
   if (forceSelected) {
     mat.userData.avSingleAxis = new THREE.Vector3(0, 1, 0);
@@ -444,6 +446,17 @@ ${selectInit}
   float avAo = mix(1.0, clamp(vAvTissue.g, 0.35, 1.0), uAvAoStrength);
   float avCurv = (vAvTissue.b - 0.5) * 0.24 * uAvCurvStrength;
   vec3 shadedRgb = baseTissueRgb * clamp(avAo + avCurv, 0.32, 1.18);
+
+#if NUM_CLIPPING_PLANES > 0 && defined(AV_SIMPLE_CUT)
+  vec3 avLightDir = normalize(vec3(0.35, 0.6, 0.9));
+  float avDiffuse = max(0.0, dot(normalize(vNormal), avLightDir));
+  if (avSelectFlag > 0.75) shadedRgb = mix(shadedRgb, vec3(0.06, 0.75, 0.92), 0.48);
+  else if (avSelectFlag > 0.25) shadedRgb = mix(shadedRgb, vec3(0.32, 0.88, 0.82), 0.28);
+  gl_FragColor = vec4(shadedRgb * (0.44 + 0.86 * avDiffuse), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  return;
+#endif
 
   // Screen-space mip-faded procedural micro-detail (completely skipped when uAvShaderQuality < 0.5).
   if (uAvShaderQuality > 0.5) {

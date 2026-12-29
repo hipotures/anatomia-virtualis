@@ -17,6 +17,20 @@ Measured metrics recorded from real upstream Z-Anatomy source inputs (no estimat
 | `License.txt` SHA-256 | `5f69a4cd7087f9f254eea2ba65240f21b2d99d1abf46939608f16980ef1a1fe` (`463` bytes) |
 | `Startup.blend` (unpacked) | `293 MB` (Blender `3.05` 64-bit) |
 
+## Cut rendering controls (2026-12-29)
+
+Chromium 161.0.8219.4 with ANGLE SwiftShader on the Ryzen 9 7950X3D above. The review probe used the corrected Blender 3.6.23 atlas with raw hash prefix `21c8a73cf1ac`, Studio LOD1, 1.75 m standing height and fascia hidden. Run `scripts/verify_review.mjs` as described in [study tools](study-tools.md#developer-checks). Repeat with each query parameter appended to `AV_TEST_URL`. Each pass samples the same 864 Freehand poses without a live headset.
+
+| Configuration | Steps changing indices | Logical dirty bytes | Peak bytes per step | Sum of triangle counts over 864 poses |
+| --- | ---: | ---: | ---: | ---: |
+| `?cutIndex=full` | 56 | 297,551,700 | 6,711,048 | 510,573,728 |
+| Default incremental updates | 56 | 247,159,668 | 6,606,186 | 510,573,728 |
+| `?cutShader=simple` | 56 | 247,159,668 | 6,606,186 | 510,573,728 |
+
+Incremental packing reduced logical update bytes by 16.9% relative to full rewrites on the same atlas with the same conservative box culling. The projected boxes reduced cumulative triangle counts from 523,488,204 with swept spheres to 510,573,728. Tighter bounds also caused two more steps to update indices. The probe checks packed index order against the original batches and tests hidden bounds during rotation.
+
+At 1366 × 768 the Z Split test used 15 draw calls. Refinement reduced 1,033,517 coarse anatomy triangles to 757,646. Pixels before and after refinement agreed within each shader variant. The shader comparison still needs physical timing and visual review. These measurements establish CPU buffer changes and submission counts only. See the [Quest checklist](quest3-acceptance-checklist.md).
+
 ## Stage 1 — Headless Blender Extraction (`scripts/extract_z_anatomy.py`)
 
 Opening `Startup.blend` directly in headless Blender evaluates `1,241` `SUBSURF` modifiers simultaneously and exceeds `7.4 GiB` RSS (triggering OOM on `8 GiB` VMs). Using `bpy.data.libraries.load()` under `--factory-startup`, stripping `SUBSURF`, and evaluating `946` beveled `CURVE` objects (vascular arteries/veins, peripheral nerves, bronchi) one at a time cuts peak RSS by ~10x:

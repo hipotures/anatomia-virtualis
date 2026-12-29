@@ -69,6 +69,8 @@ export class TelemetryLogger {
     this.handsTiming = new TimingAccumulator();
     this.ctrlTiming = new TimingAccumulator();
     this.renderTiming = new TimingAccumulator();
+    this.indexTime = new TimingAccumulator();
+    this.indexBytes = new TimingAccumulator();
     this.failures = 0;
     this.failedPosts = 0;
     this._timer = null;
@@ -76,11 +78,18 @@ export class TelemetryLogger {
   }
 
   /** Wrap `renderer.render` to measure CPU-side render submission time per frame. */
-  instrumentRenderer(renderer) {
+  instrumentRenderer(renderer, counters) {
     if (!renderer || renderer.__avTelemetryWrapped) return;
     const orig = renderer.render.bind(renderer);
     const acc = this.renderTiming;
+    let ms = 0, bytes = 0;
     renderer.render = (...args) => {
+      if (counters) {
+        this.indexTime.add(counters.indexCpuMs - ms);
+        this.indexBytes.add(counters.indexBytes - bytes);
+        ms = counters.indexCpuMs;
+        bytes = counters.indexBytes;
+      }
       const t0 = performance.now();
       try {
         return orig(...args);
@@ -109,6 +118,8 @@ export class TelemetryLogger {
       this.handsTiming.reset();
       this.ctrlTiming.reset();
       this.renderTiming.reset();
+      this.indexTime.reset();
+      this.indexBytes.reset();
       return;
     }
     if (this.failures > 20) return; // server without endpoint: stop trying
@@ -123,6 +134,8 @@ export class TelemetryLogger {
     const hands = this.handsTiming.take();
     const ctrl = this.ctrlTiming.take();
     const render = this.renderTiming.take();
+    const indexTime = this.indexTime.take();
+    const indexBytes = this.indexBytes.take();
     const body = {
       sid: this.sid,
       seq: this.seq++,
@@ -138,6 +151,10 @@ export class TelemetryLogger {
       ctrlMax: ctrl.max,
       renderCpuAvg: render.avg,
       renderCpuMax: render.max,
+      indexCpuAvg: indexTime.avg,
+      indexCpuMax: indexTime.max,
+      indexBytesAvg: indexBytes.avg,
+      indexBytesMax: indexBytes.max,
       ...payload,
       ...extra,
     };

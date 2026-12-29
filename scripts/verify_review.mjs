@@ -47,7 +47,7 @@ try {
     const sweep = x => s.updateFreehandClipPose(world(x, 1, 0),
       new T.Quaternion().setFromUnitVectors(new V(0, 1, 0), new V(1, 0, 0)));
     sweep(0);
-    s._applyClipSphereCulling({ force: true });
+    s._applyClipBoundsCulling({ force: true });
     sweep(-0.02);
     for (const hidden of s._clipCulledIds) {
       const part = s.structuresById.get(hidden);
@@ -170,6 +170,80 @@ try {
         s.state.selectedId === null && s.pinnedStructureId === null, "Reset replay divergence");
     }
     console.log("PASS instructor reset and replay");
+
+    // Repeat the report's 12 s trajectory without relying on RAF or a headset.
+    s.setShowFascia(false);
+    s.setWorldPose([0, 0, -1.65], 1, { yaw: 0 });
+    s.setImmersiveRendering(true);
+    s.setClipping("freehand", 0.5, false);
+    const forward = new V(0, 0, -1), up = new V(0, 1, 0);
+    const move = t => {
+      const wave = Math.sin(t * Math.PI * 2);
+      const n = forward.clone().applyAxisAngle(up, wave * 0.65);
+      const point = s.rootGroup.position.clone().addScaledVector(forward, 0.075 * wave);
+      point.y += s.getStandingHeightMeters() * 0.72;
+      s.updateFreehandClipPose(point, new T.Quaternion().setFromUnitVectors(up, n));
+    };
+    const checkPacked = () => {
+      for (const rec of s.systems.values()) {
+        const src = rec.batchedMesh.geometry.index.array;
+        let dest = 0;
+        for (const [inst, part] of rec.partsByBatchIndex) {
+          if (!rec.batchedMesh.getVisibleAt(inst) || part === rec.fastSkipId) continue;
+          const range = rec.partIndexRanges.get(part);
+          for (let j = 0; j < range.indexCount; j++) {
+            if (src[range.indexStart + j] !== rec.fastIndexArray[dest++]) throw Error("Stale packed indices");
+          }
+        }
+        check(dest === rec.fastMesh.geometry.drawRange.count, "Incorrect packed range");
+      }
+    };
+    move(0);
+    const update = s._updateIndexRange;
+    let full = 0, peak = 0, steps = 0, triangles = 0;
+    s._updateIndexRange = function(geo, n, ...rest) {
+      full += n * geo.index.array.BYTES_PER_ELEMENT;
+      update.call(this, geo, n, ...rest);
+    };
+    const initial = s.telemetry.indexBytes;
+    for (let i = 1; i <= 864; i++) {
+      const before = s.telemetry.indexBytes;
+      move(i / 864);
+      const bytes = s.telemetry.indexBytes - before;
+      if (bytes > 0) steps++;
+      peak = Math.max(peak, bytes);
+      for (const rec of s.systems.values()) triangles += rec.fastMesh.geometry.drawRange.count / 3;
+      if (i % 108 === 0) checkPacked();
+      if (i % 9 === 0) {
+        const plane = s.clipPlane.clone().applyMatrix4(s.pivotGroup.matrixWorld.clone().invert());
+        for (const hidden of s._clipCulledIds) {
+          const part = s.structuresById.get(hidden);
+          const box = s.systems.get(part.system_id).partGeometries.get(hidden).boundingBox;
+          const n = plane.normal;
+          const far = new V(n.x < 0 ? box.min.x : box.max.x, n.y < 0 ? box.min.y : box.max.y,
+            n.z < 0 ? box.min.z : box.max.z);
+          check(plane.distanceToPoint(far) <= 0, "Swept plane hid " + part.za_name);
+        }
+      }
+    }
+    s._updateIndexRange = update;
+    const dirty = s.telemetry.indexBytes - initial;
+    const forceFull = new URLSearchParams(location.search).get("cutIndex") === "full";
+    check(dirty > 0 && (forceFull ? dirty === full : dirty < full), "Unexpected index traffic");
+    const sampleLog = __AV__.vr.benchmark.log.collect();
+    const simple = new URLSearchParams(location.search).get("cutShader") === "simple";
+    check(sampleLog.cutShader === (simple ? "simple" : "pbr") &&
+      Boolean(visceral.fastSolidMaterial.defines.AV_SIMPLE_CUT) === simple, "Incorrect cut shader");
+    const build = await (await fetch("/api/v1/build")).json();
+    check(sampleLog.buildCommit === build.source_commit && sampleLog.cutIndex === (forceFull ? "full" : "incremental") &&
+      sampleLog.indexBytes === s.telemetry.indexBytes && sampleLog.indexCpuMs >= 0 &&
+      sampleLog.atlasSource === manifest.provenance.source_sha256 &&
+      manifest.systems.every(sys => sampleLog.shardHashes[sys.id] === sys.shards.lod1.sha256),
+      "Missing build or geometry telemetry");
+    s.setClipping("off", 0.5, false);
+    checkPacked();
+    s.setImmersiveRendering(false);
+    console.log("PASS Freehand sweep " + JSON.stringify({ steps, dirty, full, peak, triangles }));
 
     const mr = __AV__.vr.mrOcclusion, renderer = s.sceneEl.renderer, xr = renderer.xr;
     const spy = new T.Mesh(new T.PlaneGeometry(0.1, 0.1), new T.MeshBasicMaterial({ colorWrite: false }));

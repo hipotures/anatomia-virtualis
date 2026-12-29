@@ -1789,6 +1789,7 @@ async function boot() {
   const telQuat = new window.AFRAME.THREE.Quaternion();
   const telModel = new window.AFRAME.THREE.Vector3();
   const r2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  let atlasIdentity = null;
   telemetryLog = new TelemetryLogger({
     isActive: () => Boolean(vrControls?.inVr) || debugLogDesktop,
     collect: () => {
@@ -1826,6 +1827,14 @@ async function boot() {
         pendingLods: [...lodQueue.systems].filter(([, rec]) => rec.loading).map(([id]) => id),
         shaderQuality: tel.shaderQuality,
         clipCulled: tel.clipCulledCount,
+        cutShader: tel.cutShader,
+        cutIndex: tel.cutIndex,
+        ...atlasIdentity,
+        shardHashes: Object.fromEntries([...scene.systems].map(([id, rec]) =>
+          [id, rec.def.shards[rec.loadedLod]?.sha256 ?? null])),
+        indexRebuilds: tel.indexRebuilds,
+        indexBytes: tel.indexBytes,
+        indexCpuMs: r2(tel.indexCpuMs),
         occl: mrOcclusion?.getMode?.() ?? null,
         depthUsage: caps.depthUsage ?? null,
         depthFormat: caps.depthFormat ?? null,
@@ -1867,7 +1876,7 @@ async function boot() {
       }
     },
   });
-  telemetryLog.instrumentRenderer(sceneEl.renderer);
+  telemetryLog.instrumentRenderer(sceneEl.renderer, scene.telemetry);
   telemetryLog.start();
   sceneEl.addEventListener("enter-vr", () => setTimeout(() => telemetryLog.flush("enter-xr"), 1500));
   sceneEl.addEventListener("exit-vr", () => telemetryLog.flush("exit-xr"));
@@ -1906,6 +1915,10 @@ async function boot() {
     fetchManifest(),
   ]);
 
+  atlasIdentity = {
+    buildCommit: build.source_commit ?? null,
+    atlasSource: manifest.provenance.source_sha256,
+  };
   ui.setBuildHeader(build);
   workerLoader.schemaVersion=manifest.schema_version;
   scene.setManifest(manifest);
