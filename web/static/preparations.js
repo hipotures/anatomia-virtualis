@@ -54,8 +54,10 @@ export function capture(scene, manifest, notes) {
   };
   for (const field of flags) state[field] = Boolean(s[field]);
   for (const field of Object.keys(choices)) state[field] = s[field] ?? choices[field][0];
-  if (state.clipAxis === "freehand")
-    throw new Error("Freeze the view with an anatomical plane before saving");
+  if (scene.splitState || state.clipAxis === "split")
+    throw new Error("Rejoin the body before saving a preparation");
+  if (!choices.clipAxis.includes(state.clipAxis))
+    throw new Error("Switch to an anatomical plane before saving");
   for (const [field, [min]] of Object.entries(limits)) state[field] = s[field] ?? min;
   for (const field of sets) state[field] = s[field] ? [...s[field]].map(name) : null;
   for (const field of singles) state[field] = name(s[field]);

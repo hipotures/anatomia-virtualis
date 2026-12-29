@@ -4,7 +4,7 @@ In Lab and Theatrum, Spread temporarily clears the central furniture and dims th
 
 The standard atlas supports search, side comparison, measurements, a hidden-structure list and two clipping planes. The section worker draws closed outlines with an even-odd fill and marks open contours in amber. Fill colours approximate the dominant tissue. Measurements describe the displayed model and may change with manipulation. Neither the sections nor the measurements are suitable for clinical use.
 
-Named preparations use browser local storage. Export a JSON copy to transfer a scene. Version 1 resolves structures by original Blender name and includes notes, camera, selected structures, visibility and dissection settings. Switch from freehand clipping to an anatomical plane before saving. Keep the matching dataset available.
+Named preparations use browser local storage. Export a JSON copy to transfer a scene. Version 1 resolves structures by original Blender name and includes notes, camera, selected structures, visibility and dissection settings. Rejoin a split body and switch from freehand clipping to an anatomical plane before saving or exporting. Keep the matching dataset available.
 
 Study mode provides hints. In exam mode, search and instructor commands are suppressed and only direct picks count for structure searches. The client restores the pre-quiz scene on exit. English and Polish descriptions and relationship tracing initially cover the rotator cuff and popliteus. Each card links its sources. Polish terminology and regional layer assignments are incomplete.
 

@@ -144,6 +144,19 @@ try {
     slice.checked = false;
     slice.oninput();
     console.log("PASS section disable and worker cancellation");
+
+    const { capture, decodePreparation } = await import("/static/preparations.js");
+    split();
+    let message = "";
+    try { capture(s, manifest, ""); } catch (error) { message = error.message; }
+    check(message.includes("Rejoin"), "Split capture should require a rejoin");
+    s.clearSplitCut({ animate: false });
+    for (const axis of ["x", "y", "z", "off"]) {
+      s.setClipping(axis, 0.5, false);
+      const doc = capture(s, manifest, "");
+      check(decodePreparation(doc, s, manifest).state.clipAxis === axis, "Clip round trip " + axis);
+    }
+    console.log("PASS preparation clip round trips");
   });
 } finally {
   await browser.close();
