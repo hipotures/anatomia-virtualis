@@ -577,6 +577,29 @@ export class VrHandManager {
     return outMat;
   }
 
+  armBenchmarkStop() {
+    // Ignore the pinch that activated Start until the user lets go.
+    this._stopPinchArmed = false;
+    this._stopPinchSide = null;
+  }
+
+  updateBenchmarkStop(now = performance.now()) {
+    const side = this.activeHands.left && this.hands.left.combinedPinchActive ? "left"
+      : this.activeHands.right && this.hands.right.combinedPinchActive ? "right" : null;
+    if (!side) {
+      this._stopPinchArmed = true;
+      this._stopPinchSide = null;
+    } else if (this._stopPinchArmed) {
+      if (side !== this._stopPinchSide) {
+        this._stopPinchSide = side;
+        this._stopPinchSince = now;
+      } else if (now - this._stopPinchSince >= 1000) {
+        this.armBenchmarkStop();
+        this.panelRig.model.stopBenchmark();
+      }
+    }
+  }
+
   update(dtSec, xrFrame = null) {
     if (!this.inVr) return;
 

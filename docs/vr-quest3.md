@@ -47,6 +47,8 @@ Successive shard mounts yield to the active XR session's animation frame. A sess
 
 Procedural tissue micro-detail stays disabled in XR, including High. X-Ray, Ghost Skeleton and Ghost Others use single-pass Lambert shading for transparent layers in XR and restore the desktop PBR materials on exit. Both paths use the same Fresnel opacity. Opaque Lab and Theatrum meshes draw after opaque anatomy and panels to allow depth rejection of covered room surfaces.
 
+To cancel a benchmark with hand tracking, release the Start pinch and hold a new index pinch with either hand for one second. This works during countdown, loading and movement. Disconnecting the right controller also stops the benchmark.
+
 XR Auto starts at Balanced (LOD1, foveation 0.9). Its lower step is Perf (LOD1, 1.0) and its upper probe is High (LOD0, 0.85). Active XR sessions do not change desktop pixel ratio.
 
 ### On-device performance test

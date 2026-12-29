@@ -97,6 +97,27 @@ try {
     test.tick(test.since + 4100);
     session.dispatchEvent(new Event("end"));
     checkRestore();
+    const hands = vr.vrHands;
+    for (const advance of [0, 4100, 8200]) {
+      click("info:test:start");
+      const begin = test.since;
+      if (advance) test.tick(begin + 4100);
+      if (advance > 4100) test.tick(begin + advance);
+      hands.activeHands.left = hands.hands.left.combinedPinchActive = true;
+      hands.updateBenchmarkStop(0);
+      hands.updateBenchmarkStop(1100);
+      check(test.running, "Initial Start pinch stopped the test");
+      hands.hands.left.combinedPinchActive = false;
+      hands.updateBenchmarkStop(1200);
+      hands.hands.left.combinedPinchActive = true;
+      hands.updateBenchmarkStop(1300);
+      hands.updateBenchmarkStop(2300);
+      hands.activeHands.left = hands.hands.left.combinedPinchActive = false;
+      checkRestore();
+    }
+    click("info:test:start");
+    vrControls.rcEl.emit("controllerdisconnected");
+    checkRestore();
     click("info:test:start");
     test.tick(test.since + 4100);
     session.visibilityState = "hidden";

@@ -1054,7 +1054,7 @@ export class VrPanelRig {
     const mr = m.getSceneState().passthroughActive;
     const mono = { size: 16, font: MONO, color: "#94a3b8" };
     const accent = { ...mono, weight: 700, color: "#38bdf8" };
-    drawText(c, `${mr ? "MR" : "VR"} PERFORMANCE TEST`, 20, 354, accent);
+    drawText(c, `${mr ? "MR" : "VR"} TEST · Hold pinch 1 s to stop`, 20, 354, accent);
     const time = Math.floor(test.seconds / 60) + ":" + String(test.seconds % 60).padStart(2, "0");
     const length = `${test.count} stages / ~${time} + loading`;
     drawText(c, length, 740, 354, { ...mono, align: "right" });

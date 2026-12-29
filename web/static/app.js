@@ -1134,6 +1134,7 @@ async function boot() {
       mrOcclusion?.update(xrFrame);
       const tHands = performance.now();
       vrHands?.update(dtSec, xrFrame);
+      if (benchmark?.running) vrHands.updateBenchmarkStop();
       const tCtrl = performance.now();
       vrControls?.update(dtSec, vrHands?.activeHands || null);
       const tEnd = performance.now();
@@ -1560,7 +1561,9 @@ async function boot() {
           vrHands.organGrab || vrHands.bodyGrab || vrHands.twoPinchScale || vrHands.twoPinchExplode ||
           vrHands.draggingSlider || vrHands.draggingPanel) return warn("Wait for motion to finish");
       quizRequest++;
+      vrHands.armBenchmarkStop();
       benchmark.start(session);
+      vrControls.showToast("Stop with B or hold a pinch for 1 s");
     },
     setInfoTab: (tab) => {
       vrInfoTab = tab;

@@ -336,6 +336,9 @@ export class VrControllerManager {
       el.addEventListener("controllerconnected", () => this._suppressBuiltinLine(el));
       el.addEventListener("controllermodelready", () => this._suppressBuiltinLine(el));
       el.addEventListener("controllerdisconnected", () => {
+        if (hand === "right" && this.panelRig.model.isBenchmarkRunning?.() && !this.panelRig.model.isWatching?.()) {
+          this.panelRig.model.stopBenchmark();
+        }
         this._suppressBuiltinLine(el);
         this.pendingPick=null;
         if (this.peelStroke?.hand === hand) {
