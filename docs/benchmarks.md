@@ -21,15 +21,19 @@ Measured metrics recorded from real upstream Z-Anatomy source inputs (no estimat
 
 Rust release bake on Linux x86-64, AMD Ryzen 9 7950X3D, four available
 logical CPUs, Z-Anatomy raw v4 from Blender 3.6.23. Source revision
-`united-female/v1.10+fit.2+za.5`, combined digest
-`a9b6b9492cab0f41d8acb2aa78a08c6dc2c63528c45c3d506624ac8ddda53bfe`.
+`united-female/v1.10+fit.3+za.7`, combined digest
+`20c83e0392e79d3261ec4a36764a15d625fa92d6e5a1a4edc284852b3639a0d6`.
+The 3,874-object donor used GLB SHA-256
+`08b8de92e2b0120d4c5f1ab72a2cddf3755057d693f4cd7a5a19c93b3892c831`
+and metadata SHA-256
+`112094b53c1d229d143d9f7321e89e396dcdb5904c30cb32d8c1286ca812f112`.
 The [registration report](female-reconstruction.md#registration-diagnostics)
 covers source alignment independently of compression.
 
 | Internal systems | Triangles | Compressed bytes |
 |---|---:|---:|
-| LOD1 | 778,323 | 9,778,416 |
-| LOD0 | 3,779,418 | 26,289,368 |
+| LOD1 | 778,397 | 9,779,284 |
+| LOD0 | 3,779,387 | 26,289,448 |
 
 Node 22 Meshopt decode on both levels found zero degenerate triangles,
 zero mixed-tissue triangles and no missing pin anchors across 2,613
@@ -37,7 +41,44 @@ structures. The greatest measured anchor distance was 0.058 mm.
 The separate contour used 119,980 triangles and 509,664 bytes.
 Headless Chromium exercised the catalog switch, source labels, attachment
 overlay and contour at 390 × 844 and 1024 × 750 using SwiftShader.
-Physical phone and Quest GPU timings remain unmeasured.
+In the assembled standing view with fascia off, a 2 mm frontal ray grid
+covered X −108 through +92 mm and Y 870 through 1020 mm. The omentum
+was the first selectable surface on 359 of 7,676 rays at LOD1 and 207 at
+LOD0 in fit.2+za.5. Both counts were zero after refitting the linea alba.
+This only checks the sampled window.
+
+Chromium 161.0.8219.4 with SwiftShader at 390 × 844, touch enabled and DPR 1,
+loaded the same fit.3+za.7 files with the client at `607ecf6` and after
+the buffer changes. After all seven systems reached each level, the probe
+counted each unique CPU ArrayBuffer once across fast and batched geometry
+attributes and indices, local picking indices and face bounds.
+
+| Level | Before (bytes) | After (bytes) |
+|---|---:|---:|
+| LOD1 | 39,640,014 | 36,265,620 |
+| LOD0 | 203,853,678 | 191,048,691 |
+
+These are retained geometry buffers. GPU allocations, textures, JavaScript
+objects and transient loading peaks are excluded. Physical phone and Quest
+GPU timings remain unmeasured for these changes.
+
+## Split and Freehand checks (2026-12-29)
+
+The same browser ran the default 2,885-structure Z-Anatomy study atlas
+(`z-anatomy-master`, Blender 3.6.23, donor GLB digest above) at LOD1.
+In `scripts/verify_browser.mjs` at 1366 × 768 the refined split submitted
+709,136 triangles, down from 761,851 at 15 calls. Each run compared the
+refined view against its own 1,039,060-triangle coarse frame with equal
+pixels. In `scripts/verify_review.mjs` at 720 × 540 the second half of an
+X split allocated 5,054,976 index bytes versus 7,146,804 at full capacity.
+
+During the 864-pose Freehand sweep, steps with index updates fell from
+56 to 44. The sum of dirty index ranges fell from 247,998,846 to
+213,451,056 bytes. Peak dirty bytes per step fell from 6,631,188 to
+6,439,734. The more conservative bounds raised the sum of triangle
+counts across poses from 513,337,556 to 513,778,172 (+0.086%). These
+are logical update ranges and draw counts. Driver uploads and stereo
+frame times require hardware measurements.
 
 ## Atlas surface detail (2026-12-29)
 
