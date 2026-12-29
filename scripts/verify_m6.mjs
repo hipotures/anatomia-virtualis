@@ -163,6 +163,31 @@ console.log("[PASS] XR 72 Hz & 90 Hz vsync-aware hysteresis + backoff");
 }
 console.log("[PASS] Generational LodQueueCoordinator stale rejection & post-drilldown restore");
 
+{
+  const q = new LodQueueCoordinator(["skeletal","muscular"]);
+  const finish = tasks => tasks.forEach(t=>q.commitLoaded(t.systemId,t.lod,t.gen));
+  finish(q.setBaseLod("lod1"));
+  const focus = (id, t, distance=.5) => q.updateFocus(id, distance, t);
+  assert.equal(focus("muscular",0),undefined);
+  assert.equal(focus("muscular",450),undefined);
+  const boost = focus("muscular",501);
+  assert.deepEqual(boost.map(t=>t.lod),["lod0"]);
+  finish(boost);
+  assert.equal(focus("muscular",1300,.9),undefined);
+  focus("skeletal",1400);
+  const change = focus("skeletal",2000);
+  assert.equal(change.length,2);
+  finish(change);
+  assert.equal(q.systems.get("muscular").loadedLod,"lod1");
+  focus("skeletal",2100,1.2);
+  finish(focus("skeletal",2700,1.2));
+  assert.equal(q.systems.get("skeletal").loadedLod,"lod1");
+  q.setBaseLod("lod1",new Map(),true);
+  assert.equal(focus("muscular",3300),undefined);
+  assert.equal(focus("muscular",4100),undefined);
+  assert.equal(q.focusSystem,null);
+}
+
 // 5. Pure ray-AABB slab tests
 {
   // Ray along -Z hitting unit box centered at origin from z = 2

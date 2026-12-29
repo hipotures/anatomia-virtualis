@@ -319,6 +319,7 @@ export class LodQueueCoordinator {
     this.drilldownSystems = new Set();
     this.inspection = new Map();
     this.immersive = false;
+    this.focusSystem = this.focusCandidate = null;
     this.generation = 0;
     this.setSystems(systemIds);
   }
@@ -337,10 +338,29 @@ export class LodQueueCoordinator {
     this.baseLod = lod;
     this.inspection = inspection;
     this.immersive = immersive;
+    if (immersive || inspection.size || lod !== "lod1") this.focusSystem = this.focusCandidate = null;
+    return this._recomputeAllDesired();
+  }
+
+  // Only a stable, nearby mobile selection should initiate a high-detail
+  // download. Keep a wider exit threshold so a slow pinch cannot oscillate.
+  updateFocus(systemId, distance, now) {
+    if (this.immersive || this.inspection.size || this.baseLod !== "lod1" || this.drilldownSystems.size) return;
+    const near = distance < (this.focusSystem === systemId ? 1.05 : .78);
+    const candidate = near && this.systems.has(systemId) ? systemId : null;
+    if (candidate !== this.focusCandidate) {
+      this.focusCandidate = candidate;
+      this.focusSince = now;
+    }
+    if (candidate === this.focusSystem || now - this.focusSince < 500) return;
+    // Avoid stacking a burst of upgrades on top of initial loads or swaps.
+    for (const rec of this.systems.values()) if (rec.loading || !rec.loadedLod) return;
+    this.focusSystem = candidate;
     return this._recomputeAllDesired();
   }
 
   enterDrilldown(systemIds, detail = "lod0") {
+    this.focusSystem = this.focusCandidate = null;
     this.detail = detail;
     this.drilldownSystems = new Set(systemIds);
     return this._recomputeAllDesired();
@@ -354,7 +374,8 @@ export class LodQueueCoordinator {
   _desiredFor(systemId) {
     const inspection = this.inspection.get(systemId);
     if (inspection && (!this.immersive || this.drilldownSystems.has(systemId))) return inspection;
-    return this.drilldownSystems.has(systemId) ? this.detail : this.baseLod;
+    if (this.drilldownSystems.has(systemId)) return this.detail;
+    return systemId === this.focusSystem ? "lod0" : this.baseLod;
   }
 
   _recomputeAllDesired() {

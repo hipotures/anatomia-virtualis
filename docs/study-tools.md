@@ -24,6 +24,12 @@ cargo run --release -p av-server -- --baked-dir assets/experimental
 
 Under Technical settings, Inspection applies immediately to the desktop atlas. Auto follows Geometry Detail and upgrades drill-down targets to High. Clicking a Geometry Detail button restores Auto. In XR, the inspection override applies only to drill-down systems so the rest of the atlas can adapt to frame time.
 
+On the mobile layout in Auto with LOD1, select a visible part and zoom
+within 0.78 m for half a second. Only the selected system switches to
+High. Zoom out past 1.05 m or clear the selection to restore LOD1. The
+viewer skips this boost in XR, data saver mode, cuts, quizzes, tours and
+disassembled views. Manual inspection and drill-down take priority.
+
 High uses LOD0. Ultra uses the unsimplified export where available. Macro adds subdivision to the objects listed in `macro_source.json` (33 selected structures in the pinned source, including the colon, lung lobes, corneas and tendon sheaths). Other systems use Ultra when available, falling back to High. Select an organ and zoom in to compare its triangle count below the menu. The atlas total includes hidden geometry. Subdivision smooths existing geometry without adding measured anatomical detail. Desktop ambient occlusion, tissue shading and room lighting are visual approximations.
 
 ## Local reference packs

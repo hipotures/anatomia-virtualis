@@ -350,6 +350,8 @@ async function boot() {
     renderInspectionStatus();
     if (!tasks || tasks.length === 0) return;
     const ordered = [...tasks].sort((a, b) => {
+      // When changing focus, release the old high-detail system first.
+      if (a.lod !== b.lod && (a.lod === "lod1" || b.lod === "lod1")) return a.lod === "lod1" ? -1 : 1;
       if (a.systemId === "skeletal") return -1;
       if (b.systemId === "skeletal") return 1;
       return a.systemId.localeCompare(b.systemId);
@@ -1141,6 +1143,17 @@ async function boot() {
       if (benchmark?.running) benchmark.tick();
       scene.updateStudyView?.();
       const inVr = Boolean(vrControls?.inVr);
+      if (!inVr && (scene.state.selectedId !== null || lodQueue.focusCandidate || lodQueue.focusSystem)) {
+        const mobile = window.__AV_MOBILE_UI__?.layout === "mobile";
+        const allow = mobile && !navigator.connection?.saveData && !watch?.running &&
+          !benchmark?.running && !quiz.isActive() && !scene.surface?.visible && !scene.clipPlanes.length &&
+          scene.state.mode === "assembled" && !scene.detachedTransforms.size;
+        const selected = allow && scene.structuresById.get(scene.state.selectedId);
+        const rec = selected && scene.systems.get(selected.system_id);
+        const visible = rec?.batchedMesh?.getVisibleAt(rec.batchIndexByStructureId.get(selected.id));
+        const tasks = lodQueue.updateFocus(visible ? selected.system_id : null, scene.orbit.distance, performance.now());
+        if (tasks?.length) runLodTasks(tasks);
+      }
       const step = quality.recordFrame(dtMs, { inVr });
       if (step.changed) {
         applyQualitySettings(step.settings);

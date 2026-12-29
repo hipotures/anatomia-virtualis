@@ -26,6 +26,17 @@ try {
   assert.equal(new Set(downloads).size, 7);
   await page.unroute("**/*.glb*");
   console.log("PASS single-shard lookahead");
+  await page.evaluate(() => {
+    const { scene, manifest } = __AV__;
+    scene.selectStructure(manifest.structures.find(s=>s.za_name === "Liver").id);
+    scene.orbit.distance = scene.orbit.goalDistance = .54;
+  });
+  await page.waitForFunction(()=>__AV__.scene.systems.get("visceral").loadedLod === "lod0");
+  assert.equal(await page.evaluate(()=>[...__AV__.scene.systems.values()]
+    .filter(s=>s.loadedLod === "lod0").length),1);
+  await page.evaluate(()=>{__AV__.scene.orbit.goalDistance = 1.6});
+  await page.waitForFunction(()=>__AV__.scene.systems.get("visceral").loadedLod === "lod1");
+  console.log("PASS mobile focus upgrade and restore");
   for (const mode of ["manifest", "systems", "persistent"]) {
     let calls = 0, downloads = 0;
     const endpoint = "**/api/v1/" + (mode === "systems" ? mode : "manifest");
