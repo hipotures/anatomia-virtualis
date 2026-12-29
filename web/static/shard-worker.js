@@ -2,16 +2,33 @@
 
 import { decodeShardGlb } from "./glb-meshopt.js";
 
+// At most one speculative compressed GLB. Keep decode and mount ordered,
+// and key reuse by the complete versioned URL, including the digest.
+let pending = null;
+async function download(url, signal) {
+  const start = performance.now();
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status} fetching ${url}`);
+  const buf = await response.arrayBuffer();
+  return { buf, fetchMs: performance.now() - start };
+}
+
 self.onmessage = async (event) => {
-  const { id, systemId, lod, url } = event.data;
+  const { id, systemId, lod, url, ahead } = event.data;
   try {
-    const tFetch = performance.now();
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} fetching ${url}`);
+    const current = pending?.url === url ? pending.promise : download(url);
+    if (pending?.url === url) pending = null;
+    if (lod !== "surface" && pending && pending.url !== ahead) {
+      pending.controller.abort();
+      pending = null;
     }
-    const buf = await response.arrayBuffer();
-    const fetchMs = performance.now() - tFetch;
+    if (ahead && !pending) {
+      const controller = new AbortController();
+      const promise = download(ahead, controller.signal).catch(() => null);
+      pending = { url: ahead, controller, promise };
+    }
+    // Retry a failed speculative request through the regular error path.
+    const { buf, fetchMs } = (await current) ?? await download(url);
     const byteLength = buf.byteLength;
 
     const decoded = await decodeShardGlb(buf,event.data.schemaVersion);

@@ -6,6 +6,26 @@ const browser = await chromium.launch({ executablePath: process.env.AV_CHROME,
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const base = process.env.AV_TEST_URL || "http://127.0.0.1:8080";
+  // Hold the first request while its compressed successor arrives. No
+  // third fetch is allowed until the first shard is available to decode.
+  const downloads = [];
+  await page.route("**/*.glb*", async route => {
+    downloads.push(route.request().url());
+    if (downloads.length === 1) {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      firstWindow = downloads.length;
+    }
+    await route.continue();
+  });
+  let firstWindow;
+  await page.goto(base);
+  await page.waitForFunction(() => window.__AV__?.scene.systems.size === 7 &&
+    [...__AV__.scene.systems.values()].every(s => s.batchedMesh), null, { timeout: 90000 });
+  assert.equal(firstWindow, 2);
+  assert.equal(downloads.length, 7);
+  assert.equal(new Set(downloads).size, 7);
+  await page.unroute("**/*.glb*");
+  console.log("PASS single-shard lookahead");
   for (const mode of ["manifest", "systems", "persistent"]) {
     let calls = 0, downloads = 0;
     const endpoint = "**/api/v1/" + (mode === "systems" ? mode : "manifest");

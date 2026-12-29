@@ -361,7 +361,7 @@ async function boot() {
       ui.setLoadingStatus(`Decoding ${ordered[0].lod.toUpperCase()} shards in Web Worker (0/${total})…`);
     }
 
-    for (const task of ordered) {
+    for (const [i, task] of ordered.entries()) {
       const { systemId, lod, gen } = task;
       if (lodQueue.systems.get(systemId)?.gen !== gen) continue;
       const sysMeta = systemsMeta.find((m) => m.id === systemId);
@@ -374,7 +374,11 @@ async function boot() {
       try {
         let res;
         try {
-          res = await workerLoader.loadShard(systemId, lod, shard.url);
+          const next = ordered[i + 1];
+          const ahead = showProgress && lod === "lod1" && next?.lod === "lod1" &&
+            !lodQueue.immersive && lodQueue.systems.get(next.systemId)?.gen === next.gen
+            ? systemsMeta.find(m => m.id === next.systemId)?.shards?.lod1?.url : null;
+          res = await workerLoader.loadShard(systemId, lod, shard.url, ahead);
         } catch (firstErr) {
           // If server re-baked shards while tab stayed open, refresh /api/v1/systems once on 409.
           if (String(firstErr?.message || "").includes("HTTP 409")) {

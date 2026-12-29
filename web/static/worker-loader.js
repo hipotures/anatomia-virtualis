@@ -26,11 +26,11 @@ export class ShardWorkerLoader {
     };
   }
 
-  loadShard(systemId, lod, url) {
+  loadShard(systemId, lod, url, ahead = null) {
     const id = this._nextId++;
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
-      this._worker.postMessage({ id, systemId, lod, url, schemaVersion:this.schemaVersion });
+      this._worker.postMessage({ id, systemId, lod, url, ahead, schemaVersion:this.schemaVersion });
     });
   }
 
