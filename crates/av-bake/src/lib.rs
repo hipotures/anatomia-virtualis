@@ -13,6 +13,7 @@ mod fit;
 mod hra;
 mod occlusion;
 pub mod output;
+mod registration;
 pub mod shard;
 mod study;
 mod subdivision;
@@ -392,7 +393,8 @@ fn source_catalog(
 
     for obj in &raw_meta.objects {
         let mut norm = normalize_za_name(&obj.za_name);
-        if hra {
+        let reference = hra && fit::reference(&obj.za_name);
+        if reference {
             norm.laterality = hra::side(&obj.za_name);
         }
         if norm.is_label_object {
@@ -404,7 +406,7 @@ fn source_catalog(
             continue;
         }
 
-        let license = if hra {
+        let license = if reference {
             fit::license(&obj.za_name)
         } else {
             classify_z_anatomy_license(&obj.za_name, &obj.za_collections)
@@ -708,7 +710,12 @@ pub fn bake_female(
     ta2_sha256: String,
     dir: &Path,
     fit_sources: Option<&Path>,
+    fit_z: Option<&Path>,
 ) -> Result<(AtlasManifest, BakeReport)> {
+    anyhow::ensure!(
+        fit_z.is_none() || fit_sources.is_some(),
+        "Missing fitted reference"
+    );
     let options = BakeOptions {
         dataset_revision: "united-female/v1.10".into(),
         ta2_sha256,
@@ -718,7 +725,7 @@ pub fn bake_female(
     output::publish(dir, |stage| {
         write_geometry(
             bytes,
-            Input::Hra(fit_sources),
+            Input::Hra(fit_sources, fit_z),
             rows,
             &HashMap::new(),
             LicenseProfile::Publishable,
@@ -730,7 +737,7 @@ pub fn bake_female(
 
 enum Input<'a> {
     Blender(&'a RawSceneMeta),
-    Hra(Option<&'a Path>),
+    Hra(Option<&'a Path>, Option<&'a Path>),
 }
 
 fn write_geometry(
@@ -744,16 +751,24 @@ fn write_geometry(
 ) -> Result<(AtlasManifest, BakeReport)> {
     let imported;
     let mut fit_digest = None;
+    let mut donor_digest = None;
+    let mut translated = HashMap::new();
     let (raw_meta, extracted_meshes, omitted) = match source {
         Input::Blender(raw) => (
             raw,
             read_geometry(raw_glb_bytes, raw.schema_version >= 3)?,
             Vec::new(),
         ),
-        Input::Hra(extra) => {
+        Input::Hra(extra, donor) => {
             let mut scene = hra::read(raw_glb_bytes)?;
             if let Some(path) = extra {
                 fit_digest = Some(fit::extend(&mut scene, path)?);
+            }
+            if let Some(path) = donor {
+                donor_digest = Some(registration::add(&mut scene, path)?);
+                translated = av_core::terminology::parse_translations_csv(
+                    fs::read(path.join("translations.csv"))?.as_slice(),
+                )?;
             }
             let (raw, meshes, omitted) = scene;
             imported = raw;
@@ -773,10 +788,14 @@ fn write_geometry(
     let (mut manifest, mut report) = source_catalog(
         raw_meta,
         ta2_rows,
-        translations,
+        if donor_digest.is_some() {
+            &translated
+        } else {
+            translations
+        },
         profile,
         options,
-        matches!(source, Input::Hra(_)),
+        matches!(source, Input::Hra(..)),
     );
     report.input_objects += omitted.len();
     report.omitted = omitted;
@@ -786,6 +805,20 @@ fn write_geometry(
         manifest.provenance.dataset_revision.push_str("+fit.1");
         manifest.provenance.source_sha256 =
             sha256_hex(format!("{}:{hash}:fit.1", report.extraction_sha256).as_bytes());
+        if let Some(donor) = donor_digest {
+            manifest.provenance.dataset_revision.push_str("+za.1");
+            manifest.provenance.source_sha256 = sha256_hex(
+                format!("{}:{donor}:za.1", manifest.provenance.source_sha256).as_bytes(),
+            );
+            for record in &mut manifest.attributions {
+                if matches!(
+                    record.id.as_str(),
+                    "z-anatomy-bodyparts3d" | "dundee-cranial-nerves"
+                ) {
+                    record.notes.push_str(&format!(" Approximate non-linear registration of selected Z-Anatomy meshes to HRA. Source GLB and metadata SHA-256: {donor}."));
+                }
+            }
+        }
     }
     if manifest.provenance.source_sha256.is_empty() {
         manifest

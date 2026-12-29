@@ -1,0 +1,254 @@
+//! Static rest-pose registration for the published Z-Anatomy template.
+//! Station coordinates are in millimetres. The field is shared by all
+//! tissues so coincident source points remain coincident after deformation.
+use crate::{fit, hra, read_geometry};
+use anyhow::{Context, Result, ensure};
+use av_core::{
+    license::classify_z_anatomy_license,
+    schema::{RawObjectMeta, RawSceneMeta, sha256_hex},
+};
+use glam::Vec3;
+use std::{collections::HashMap, fs, path::Path};
+
+fn mix<const N: usize>(y: f32, rows: &[[f32; N]]) -> [f32; N] {
+    let i = rows.partition_point(|r| r[0] < y).clamp(1, rows.len() - 1);
+    let (a, b) = (rows[i - 1], rows[i]);
+    let t = ((y - a[0]) / (b[0] - a[0])).clamp(0., 1.);
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+fn ramp(x: f32, lo: f32, hi: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+// Axial sections constrained by the ilia, vertebral column, sternum,
+// sclerae and outer head. Columns: source height, destination height,
+// X origin, transverse scale, Z origin, sagittal scale.
+fn axial(p: Vec3) -> Vec3 {
+    let [_, y, cx, sx, cz, sz] = mix(
+        p.y,
+        &[
+            [650., 618., -10., 1.05, -58., 1.],
+            [805., 765., -9., 1.06, -53., 1.],
+            [920., 891., -9., 1.08, -79., 1.],
+            [1010., 970., -8., 0.96, -65., 1.],
+            [1105., 1096., -7., 0.93, -68., 1.07],
+            [1230., 1195., -6., 0.94, -84., 0.86],
+            [1300., 1257., -4., 0.94, -85., 0.86],
+            [1375., 1330., -9., 0.94, -72., 0.84],
+            [1430., 1391., -10., 0.94, -60., 0.92],
+            [1505., 1465., -10., 0.96, -43., 0.94],
+            [1591., 1565., -5., 0.96, -42., 0.94],
+            [1720., 1662., -6., 0.91, -52., 0.91],
+        ],
+    );
+    Vec3::new(cx + p.x * sx, y, cz + p.z * sz)
+}
+
+// Forearm and hand rotate outwards. Interpolate source and target
+// centerlines separately, including the wrist and metacarpals.
+fn arm(p: Vec3) -> Vec3 {
+    let [_, x, z, tx, ty, tz, shear] = mix(
+        p.y,
+        &[
+            [680., 286., 92., 447., 720., -4., 0.36],
+            [711., 283., 80., 431., 748., -7., 0.36],
+            [770., 280., 48., 401., 801., -14., 0.36],
+            [830., 272., 29., 371., 858., -27., 0.36],
+            [870., 263., 17., 353., 894., -41., 0.32],
+            [980., 240., -15., 295., 988., -57., 0.34],
+            [1095., 225., -36., 239., 1090., -76., 0.34],
+            [1160., 213., -36., 218., 1150., -82., 0.12],
+            [1310., 181., -31., 185., 1278., -95., 0.05],
+            [1430., 165., -19., 158., 1381., -85., 0.],
+        ],
+    );
+    let dx = p.x.abs() - x;
+    let dz = p.z - z;
+    let hand = 1. - ramp(p.y, 790., 905.);
+    Vec3::new(
+        (tx + dx * 0.83) * p.x.signum() - 6.,
+        ty + shear * dx,
+        tz + dz * (0.94 - hand * 0.23) + hand * (dx * 0.23),
+    )
+}
+
+// The donor toes splay laterally. The reference feet point more nearly
+// forwards. Apply the same adjustment to all tarsals and distal tissues.
+fn leg(p: Vec3) -> Vec3 {
+    let [_, y, x, tx, z, tz] = mix(
+        p.y,
+        &[
+            [0., 9., 80., 135., -44., -86.],
+            [85., 90., 80., 135., -44., -89.],
+            [260., 257., 90., 130., -52., -98.],
+            [443., 445., 82., 117., -23., -61.],
+            [640., 614., 88., 118., -20., -66.],
+            [800., 766., 105., 122., -16., -75.],
+            [950., 906., 100., 110., -16., -81.],
+        ],
+    );
+    let foot = (1. - ramp(p.y, 60., 160.)) * ramp(p.z, -54., 110.);
+    let side = p.x.signum();
+    let xoff = (p.x.abs() - x) * (0.98 - 0.18 * foot);
+    let spread = tx + (xoff - foot * 20.) - p.x.abs();
+    Vec3::new(
+        side * (p.x.abs() + spread * ramp(p.x.abs(), 0., 60.)) - 9.,
+        y,
+        tz + (p.z - z) * 1.01 + 5. - 9. * ramp(p.x, -45., 45.),
+    )
+}
+
+fn map(point: Vec3) -> Vec3 {
+    let p = point * 1000.;
+    let arm_start = mix(
+        p.y,
+        &[
+            [675., 187.],
+            [920., 177.],
+            [1100., 148.],
+            [1160., 148.],
+            [1320., 144.],
+            [1420., 153.],
+        ],
+    )[1];
+    let arm_weight = ramp(p.x.abs(), arm_start, arm_start + 33.)
+        * (1. - ramp(p.y, 1350., 1420.))
+        * ramp(p.y, 660., 697.);
+    let torso = if p.y > 665. { axial(p) } else { Vec3::ZERO };
+    let core = if p.y < 899. {
+        leg(p).lerp(torso, ramp(p.y, 665., 899.))
+    } else {
+        torso
+    };
+    core.lerp(arm(p), arm_weight) * 0.001
+}
+
+fn missing(obj: &RawObjectMeta) -> bool {
+    let name = obj.za_name.trim_end_matches(".l").trim_end_matches(".r");
+    match obj.root_system_collection.as_deref() {
+        Some("1: Skeletal system") => {
+            !name.starts_with("Vertebra ")
+                && !matches!(
+                    name,
+                    "Atlas (C1)"
+                        | "Axis (C2)"
+                        | "Body of sternum"
+                        | "Manubrium of sternum"
+                        | "Xiphoid process"
+                        | "Hip bone"
+                        | "Sacrum"
+                        | "Coccyx"
+                        | "Femur"
+                        | "Tibia"
+                        | "Fibula"
+                        | "Patella"
+                        | "Thyroid cartilage"
+                        | "Arytenoid cartilage"
+                        | "Cricoid cartilage"
+                        | "Corniculate cartilage"
+                )
+        }
+        _ => false,
+    }
+}
+
+fn verify_pose(meta: &RawSceneMeta) -> Result<()> {
+    ensure!(
+        meta.schema_version == 4,
+        "Registration expects raw Z-Anatomy v4"
+    );
+    for (name, expected) in [
+        ("Sclera.l", [31., 1591., 63.]),
+        ("Body of sternum", [0., 1299., 100.]),
+        ("Humerus.l", [197., 1246., -27.]),
+        ("Third metacarpal bone.l", [271., 802., 27.]),
+        ("Sacrum", [0., 923., -49.]),
+        ("Femur.l", [90., 657., -20.]),
+        ("Patella.r", [-84., 444., 7.]),
+        ("Calcaneus.l", [78., 37., -54.]),
+    ] {
+        let o = meta
+            .objects
+            .iter()
+            .find(|r| r.za_name == name)
+            .with_context(|| format!("Missing donor anchor {name}"))?;
+        let center = (Vec3::from(o.bbox_min) + Vec3::from(o.bbox_max)) * 500.;
+        ensure!(
+            center.distance(expected.into()) < 1.,
+            "Unexpected donor pose at {name}"
+        );
+    }
+    Ok(())
+}
+
+pub fn add(scene: &mut hra::Scene, dir: &Path) -> Result<String> {
+    let metadata = fs::read(dir.join("raw_scene_meta.json"))?;
+    let raw: RawSceneMeta = serde_json::from_slice(&metadata)?;
+    verify_pose(&raw)?;
+    let glb = fs::read(dir.join("raw_geometry.glb"))?;
+    let mut meshes = HashMap::new();
+    for ext in read_geometry(&glb, true)? {
+        meshes.insert(
+            ext.za_name.clone().unwrap_or_else(|| ext.node_name.clone()),
+            ext,
+        );
+    }
+    scene.0.blender_version = raw.blender_version;
+    for mut obj in raw.objects {
+        let name = &obj.za_name;
+        ensure!(
+            !fit::reference(name) && obj.root_system_collection.as_deref() != Some(hra::EXTERIOR),
+            "Donor uses reserved HRA identity {name}"
+        );
+        let license = classify_z_anatomy_license(name, &obj.za_collections);
+        // Keep restricted records for the standard exclusion report. They
+        // supply no vertices to the fit, attribution set or output shards.
+        if !license.publishable {
+            scene.0.objects.push(obj);
+            continue;
+        }
+        if !missing(&obj) || obj.polygon_count <= 1 {
+            scene.2.push(name.clone());
+            continue;
+        }
+        let mut ext = meshes
+            .remove(name)
+            .with_context(|| format!("Missing donor geometry {name}"))?;
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for pos in &mut ext.mesh.positions {
+            let q = map(Vec3::from(*pos));
+            ensure!(q.is_finite(), "Invalid donor point on {name}");
+            min = min.min(q);
+            max = max.max(q);
+            *pos = q.into();
+        }
+        obj.bbox_min = min.into();
+        obj.bbox_max = max.into();
+        fit::normals(&mut ext.mesh)?;
+        scene.0.objects.push(obj);
+        scene.1.push(ext);
+    }
+    scene.2.sort();
+    Ok(format!("{}:{}", sha256_hex(&glb), sha256_hex(&metadata)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shoulder_fingers_and_ankles_stay_on_their_own_side() {
+        for x in [-1., 1.] {
+            for (p, t) in [
+                ([0.197, 1.246, -0.027], [0.20, 1.215, -0.085]),
+                ([0.271, 0.802, 0.027], [0.383, 0.831, -0.029]),
+                ([0.078, 0.037, -0.054], [0.134, 0.045, -0.098]),
+            ] {
+                let side = Vec3::new(x, 1., 1.);
+                assert!(map(Vec3::from(p) * side).distance(Vec3::from(t) * side) < 0.025);
+            }
+        }
+    }
+}

@@ -32,6 +32,10 @@ pub fn pelvis(name: &str) -> bool {
     name.starts_with("VH_F_ischium_") || name.starts_with("VH_F_pubis_")
 }
 
+pub fn reference(name: &str) -> bool {
+    name.starts_with("VH_F_") || name.starts_with("VHF:")
+}
+
 pub fn license(name: &str) -> LicenseClassification {
     let mut tag = hra::license();
     if pelvis(name) {

@@ -29,6 +29,10 @@ struct Cli {
     #[arg(long, requires = "hra_female")]
     fit_sources: Option<PathBuf>,
 
+    /// Also fit missing structures from an extracted Z-Anatomy v4 directory.
+    #[arg(long, requires = "fit_sources")]
+    fit_z: Option<PathBuf>,
+
     /// Path to raw geometry `.glb` emitted by `scripts/extract_z_anatomy.py`.
     /// If omitted, only catalog metadata (`manifest.json` + `build_report.json`) is generated.
     #[arg(long)]
@@ -99,6 +103,7 @@ fn main() -> Result<()> {
             av_core::schema::sha256_hex(&ta2_file),
             &cli.out_dir,
             cli.fit_sources.as_deref(),
+            cli.fit_z.as_deref(),
         )?;
         info!(
             structures = manifest.structures.len(),

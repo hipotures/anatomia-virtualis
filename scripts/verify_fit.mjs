@@ -7,7 +7,7 @@ const m = read("manifest.json"), b = read("build_report.json");
 assert.equal(m.provenance.dataset_name, "Female reconstruction");
 const byName = new Map(m.structures.map(s => [s.za_name, s]));
 assert.equal(m.structures.length, byName.size);
-assert.equal(m.structures.length + b.omitted.length + Object.keys(b.surface_inputs).length, b.input_objects);
+assert.equal(m.structures.length + b.omitted.length + b.excluded.length + Object.keys(b.surface_inputs).length, b.input_objects);
 const donor = m.structures.filter(s=>s.attribution_id === "denver-vhf-human-atlas");
 assert.equal(donor.length, 74);
 assert.equal(new Set(donor.map(s=>s.ta2_code)).size, 37);
@@ -28,3 +28,13 @@ assert.equal(b.total_lod1_triangles <= 800000, true);
 assert.ok(m.structures.every(s=>s.pin_anchors.lod0.length && s.pin_anchors.lod1.length &&
   m.attributions.some(a=>a.id===s.attribution_id && a.license_tag===s.license_tag)));
 console.log("Verified fitted reference layers and provenance",m.structures.length,b.total_lod1_triangles);
+if (m.provenance.dataset_revision.includes("+za.")) {
+  assert.ok(b.excluded.length >= 25);
+  for (const x of b.excluded) assert.ok(!byName.has(x.za_name));
+  for (const name of ["Femur.l","Tibia.r","Sacrum","Vertebra T1","Body of sternum"]) {
+    assert.ok(!byName.has(name),name);
+  }
+  for (const name of ["Frontal bone","Clavicle.l","Third rib.r","Scapula.l","Humerus.r","Calcaneus.l"]) {
+    assert.equal(byName.get(name)?.attribution_id,"z-anatomy-bodyparts3d",name);
+  }
+}

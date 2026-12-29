@@ -29,3 +29,20 @@ The adaptation reports **17.4–36.1 mm** disagreement in bone alignment across
 groups. We undo its stage translation using eight matching HRA bone bounds.
 A residual under 0.1 mm checks the coordinate conversion only. Retained
 concept IDs, including spelling variants, identify the source meshes.
+
+## Donor registration
+
+Append `--fit-z assets/raw` to the fitted bake after the standard raw v4
+extraction. The baker checks the donor rest pose before using the field in
+`registration.rs`. Its stations were fitted to cross sections of these two
+specific models. They interpolate centerlines, transverse and sagittal
+scales and limb orientation in millimetres. They do not predict variation
+across a population. Vertex positions, normals, bounding boxes and pin
+anchors are recomputed offline.
+
+The skull, ribs, upper limbs and feet use adapted Z-Anatomy geometry.
+Vertebrae, sternum, pelvis, native leg bones and overlapping laryngeal
+cartilage are retained from HRA. Donor names keep their source attribution
+and share-alike terms. `omitted` lists unused donor objects and `excluded`
+records license exclusions. The composite has a distinct source identity
+derived from the pinned files, donor digests and registration revision.
