@@ -37,7 +37,7 @@ export function envOcclusionModeLabel(mode) {
  * `hand-tracking`, `depth-sensing`, `mesh-detection`, `plane-detection`, and `hit-test`,
  * falling back cleanly if a browser rejects any optional feature.
  */
-export function buildMrSessionInitTiers() {
+export function buildMrSessionInitTiers({ depth = true } = {}) {
   const fullOptional = [
     "local-floor",
     "unbounded",
@@ -47,7 +47,7 @@ export function buildMrSessionInitTiers() {
     "plane-detection",
     "hit-test",
   ];
-  return [
+  const tiers = [
     {
       label: "full-gpu-depth",
       init: {
@@ -85,6 +85,7 @@ export function buildMrSessionInitTiers() {
       },
     },
   ];
+  return depth ? tiers : tiers.filter(tier => !tier.init.depthSensing);
 }
 
 /**
@@ -119,6 +120,7 @@ function makeDepthFragGlsl3(isArray) {
 precision highp float;
 ${samplerDecl}
 uniform mat4 uNormDepthFromView;
+uniform bool uEyeValid;
 uniform float uRawToMeters;
 uniform float uDepthNear;
 uniform float uDepthFar;
@@ -130,6 +132,7 @@ in vec2 vUv;
 out vec4 fragColor;
 
 void main() {
+  if (!uEyeValid) discard;
   vec2 duv = (uNormDepthFromView * vec4(vUv, 0.0, 1.0)).xy;
   if (duv.x < 0.0 || duv.x > 1.0 || duv.y < 0.0 || duv.y > 1.0) {
     gl_FragDepth = 1.0;
@@ -191,6 +194,7 @@ export class MrOcclusionManager {
       depthUsage: null, // "gpu-optimized" | "cpu-optimized" | null
       depthFormat: null, // "luminance-alpha" | "float32" | "unsigned-short" | null
       depthLive: false,
+      depthDraws: [0, 0],
       hasMeshDetection: false,
       hasPlaneDetection: false,
       roomMeshCount: 0,
@@ -199,6 +203,7 @@ export class MrOcclusionManager {
 
     // Per-eye depth state for hardware pre-pass quad
     this._eyeDepth = [null, null]; // [{ texture, isArray, layerIndex, normMat, rawToMeters, formatMode }]
+    this._depthTransforms = [new THREE.Matrix4(), new THREE.Matrix4()];
     this._cpuTextures = [null, null];
     this._cpuTexMeta = [null, null];
     this._gpuExtTextures = new WeakMap(); // WebGLTexture -> THREE.ExternalTexture
@@ -228,6 +233,7 @@ export class MrOcclusionManager {
         vertexShader: DEPTH_VERT_GLSL3,
         fragmentShader: makeDepthFragGlsl3(isArray),
         uniforms: {
+          uEyeValid: { value: false },
           uDepthTex: { value: null },
           uLayerIndex: { value: 0 },
           uNormDepthFromView: { value: new THREE.Matrix4() },
@@ -256,18 +262,13 @@ export class MrOcclusionManager {
 
     this._depthQuad.onBeforeRender = (renderer, _scene, camera) => {
       const xrCam = renderer.xr?.getCamera?.();
-      let eyeIdx = 0;
-      if (xrCam?.cameras?.length > 1) {
-        const idx = xrCam.cameras.indexOf(camera);
-        if (idx >= 0) eyeIdx = idx;
-      }
-      const info = this._eyeDepth[eyeIdx] || this._eyeDepth[0];
-      if (!info || !info.texture) return;
-
-      const mat = info.isArray ? this._depthMatArray : this._depthMat2D;
-      if (this._depthQuad.material !== mat) {
-        this._depthQuad.material = mat;
-      }
+      const eyeIdx = xrCam?.cameras?.length ? xrCam.cameras.indexOf(camera) : 0;
+      const info = this._eyeDepth[eyeIdx];
+      const mat = this._depthQuad.material;
+      mat.uniforms.uEyeValid.value = Boolean(info?.texture);
+      mat.uniformsNeedUpdate = true;
+      if (!info?.texture) return;
+      this.capabilities.depthDraws[eyeIdx]++;
       mat.uniforms.uDepthTex.value = info.texture;
       if (info.isArray) mat.uniforms.uLayerIndex.value = info.layerIndex || 0;
       mat.uniforms.uNormDepthFromView.value.copy(info.normMat);
@@ -309,6 +310,7 @@ export class MrOcclusionManager {
     if (ENV_OCCLUSION_MODES.includes(mode)) {
       this.mode = mode;
     }
+    if (this.mode !== "depth") this._clearDepth();
     this._syncVisibility();
     return this.mode;
   }
@@ -330,7 +332,33 @@ export class MrOcclusionManager {
     return true;
   }
 
+  _clearDepth() {
+    this.capabilities.depthLive = false;
+    this._eyeDepth.fill(null);
+    this._depthQuad.visible = false;
+  }
+
+  _restoreRendererDepth() {
+    const saved = this._rendererDepth;
+    if (!saved) return;
+    if (saved.xr.getDepthSensingMesh === saved.disabled) saved.xr.getDepthSensingMesh = saved.mesh;
+    if (saved.xr.hasDepthSensing === saved.inactive) saved.xr.hasDepthSensing = saved.has;
+    this._rendererDepth = null;
+  }
+
   onEnterXr(isMr, session, refSpaceType = "local-floor") {
+    this._restoreRendererDepth();
+    // r184 submits its own depth mesh outside the scene graph. During MR the
+    // application quad is the sole owner of depth writes in all four modes.
+    const xr = this.sceneEl.renderer?.xr;
+    if (isMr && typeof xr?.getDepthSensingMesh === "function" && typeof xr.hasDepthSensing === "function") {
+      const saved = { xr, mesh: xr.getDepthSensingMesh, has: xr.hasDepthSensing,
+        disabled: () => null, inactive: () => false };
+      this._rendererDepth = saved;
+      xr.getDepthSensingMesh = saved.disabled;
+      xr.hasDepthSensing = saved.inactive;
+    }
+    this.capabilities.depthDraws.fill(0);
     this.inMr = Boolean(isMr);
     this.refSpaceType = refSpaceType || "local-floor";
     this._eyeDepth[0] = null;
@@ -361,6 +389,7 @@ export class MrOcclusionManager {
   }
 
   onExitXr() {
+    this._restoreRendererDepth();
     this.inMr = false;
     this.capabilities.depthLive = false;
     this.capabilities.roomMeshCount = 0;
@@ -410,12 +439,16 @@ export class MrOcclusionManager {
     const session = renderer?.xr?.getSession?.();
     const frame = xrFrame || this.sceneEl.frame || renderer?.xr?.getFrame?.();
     const refSpace = renderer?.xr?.getReferenceSpace?.();
-    if (!session || !frame || !refSpace) return;
+    if (!session || !frame || !refSpace) {
+      this._clearDepth();
+      this._syncVisibility();
+      return;
+    }
 
     if (this.mode === "depth" && this.capabilities.hasDepthSensing) {
       this._updateDepthSensing(renderer, session, frame, refSpace);
     } else {
-      this.capabilities.depthLive = false;
+      this._clearDepth();
     }
 
     if (this.capabilities.hasMeshDetection || this.capabilities.hasPlaneDetection) {
@@ -427,29 +460,26 @@ export class MrOcclusionManager {
 
   _updateDepthSensing(renderer, session, frame, refSpace) {
     const THREE = this.THREE;
+    this._clearDepth();
     const pose = frame.getViewerPose?.(refSpace);
-    if (!pose || !pose.views || pose.views.length === 0) {
-      this.capabilities.depthLive = false;
-      return;
-    }
+    if (!pose?.views?.length || pose.views.length > 2) return;
 
     const usage = session.depthUsage || this.capabilities.depthUsage;
     const format = session.depthDataFormat || this.capabilities.depthFormat || "luminance-alpha";
-    let gotValid = false;
 
     if (usage === "gpu-optimized") {
       const binding = renderer.xr?.getBinding?.();
       if (binding && typeof binding.getDepthInformation === "function") {
         for (let i = 0; i < Math.min(2, pose.views.length); i++) {
           const dInfo = binding.getDepthInformation(pose.views[i]);
-          if (!dInfo || !dInfo.texture) continue;
+          if (!dInfo?.texture || dInfo.isValid === false) continue;
           let extTex = this._gpuExtTextures.get(dInfo.texture);
           if (!extTex && typeof THREE.ExternalTexture === "function") {
             extTex = new THREE.ExternalTexture(dInfo.texture);
             this._gpuExtTextures.set(dInfo.texture, extTex);
           }
           if (!extTex) continue;
-          const normMat = this._eyeDepth[i]?.normMat || new THREE.Matrix4();
+          const normMat = this._depthTransforms[i];
           if (dInfo.normDepthBufferFromNormView?.matrix) {
             normMat.fromArray(dInfo.normDepthBufferFromNormView.matrix);
           } else {
@@ -478,7 +508,6 @@ export class MrOcclusionManager {
             depthFar: Number.isFinite(dInfo.depthFar) ? dInfo.depthFar : 0,
             formatMode,
           };
-          gotValid = true;
         }
       }
     } else if (typeof frame.getDepthInformation === "function") {
@@ -489,11 +518,12 @@ export class MrOcclusionManager {
         if (!dInfo || !dInfo.data || !dInfo.width || !dInfo.height) continue;
         const w = dInfo.width;
         const h = dInfo.height;
+        if (dInfo.isValid === false || dInfo.data.byteLength !== w * h * (isFloat ? 4 : 2)) continue;
         const meta = this._cpuTexMeta[i];
         let tex = this._cpuTextures[i];
         if (!tex || !meta || meta.w !== w || meta.h !== h || meta.isFloat !== isFloat) {
           tex?.dispose();
-          const buf = isFloat ? new Float32Array(dInfo.data) : new Uint8Array(dInfo.data);
+          const buf = isFloat ? new Float32Array(dInfo.data.slice(0)) : new Uint8Array(dInfo.data.slice(0));
           tex = new THREE.DataTexture(
             buf,
             w,
@@ -513,7 +543,7 @@ export class MrOcclusionManager {
           if (dst.length === src.length) dst.set(src);
           tex.needsUpdate = true;
         }
-        const normMat = this._eyeDepth[i]?.normMat || new THREE.Matrix4();
+        const normMat = this._depthTransforms[i];
         if (dInfo.normDepthBufferFromNormView?.matrix) {
           normMat.fromArray(dInfo.normDepthBufferFromNormView.matrix);
         } else {
@@ -527,11 +557,18 @@ export class MrOcclusionManager {
           rawToMeters: dInfo.rawValueToMeters || 0.001,
           formatMode,
         };
-        gotValid = true;
       }
     }
 
-    this.capabilities.depthLive = gotValid;
+    // Never mix frames, texture targets or eyes. Fall back for both eyes
+    // together when a stereo pair is incomplete.
+    const [left, right] = this._eyeDepth;
+    if (!left || (pose.views.length === 2 && (!right || right.isArray !== left.isArray))) {
+      this._clearDepth();
+      return;
+    }
+    this._depthQuad.material = left.isArray ? this._depthMatArray : this._depthMat2D;
+    this.capabilities.depthLive = true;
   }
 
   _updateRoomMeshes(frame, refSpace) {

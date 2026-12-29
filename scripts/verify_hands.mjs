@@ -289,6 +289,7 @@ console.log("[PASS] Canonical central-axis pivot (180 deg < 1 cm drift, minY ===
 {
   const tiers = buildMrSessionInitTiers();
   assert.equal(tiers.length, 3);
+  assert.deepEqual(buildMrSessionInitTiers({ depth: false }), [tiers[2]]);
   const opt = tiers[0].init.optionalFeatures;
   for (const feat of ["local-floor", "unbounded", "hand-tracking", "depth-sensing", "mesh-detection", "plane-detection", "hit-test"]) {
     assert.ok(opt.includes(feat), `Tier 0 optionalFeatures missing '${feat}'`);

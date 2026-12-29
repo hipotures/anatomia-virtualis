@@ -170,6 +170,48 @@ try {
         s.state.selectedId === null && s.pinnedStructureId === null, "Reset replay divergence");
     }
     console.log("PASS instructor reset and replay");
+
+    const mr = __AV__.vr.mrOcclusion, renderer = s.sceneEl.renderer, xr = renderer.xr;
+    const spy = new T.Mesh(new T.PlaneGeometry(0.1, 0.1), new T.MeshBasicMaterial({ colorWrite: false }));
+    let draws = 0;
+    spy.frustumCulled = false;
+    spy.onBeforeRender = () => { draws++; };
+    const camera = s.sceneEl.camera, builtIn = () => spy;
+    const session = { enabledFeatures: ["depth-sensing"], depthUsage: "cpu-optimized", depthDataFormat: "float32" };
+    Object.assign(xr, { getDepthSensingMesh: builtIn, hasDepthSensing: () => true,
+      getCamera: () => camera, cameraAutoUpdate: false, enabled: true, isPresenting: true });
+    const empty = new T.Scene();
+    renderer.render(empty, camera);
+    check(draws === 1, "Missing renderer depth control");
+    mr.onEnterXr(true, session);
+    for (const mode of ["off", "hands", "mesh", "depth"]) {
+      mr.setMode(mode);
+      renderer.render(empty, camera);
+      check(draws === 1, "Automatic depth submitted in " + mode);
+    }
+    const sample = values => {
+      mr._updateDepthSensing(renderer, session, {
+        getViewerPose: () => ({ views: [0, 1] }),
+        getDepthInformation: i => values[i] === null ? null : {
+          width: 1, height: 1, data: new Float32Array([values[i]]).buffer, rawValueToMeters: 1,
+        },
+      }, {});
+      mr._syncVisibility();
+    };
+    sample([1, 2]);
+    check(mr.capabilities.depthLive && mr._depthQuad.visible, "Valid pair rejected");
+    const eyes = [camera, camera.clone()];
+    xr.getCamera = () => ({ cameras: eyes });
+    for (const [i, eye] of eyes.entries()) {
+      mr._depthQuad.onBeforeRender(renderer, empty, eye);
+      check(mr._depthQuad.material.uniforms.uDepthTex.value.image.data[0] === i+1, "Cross-eye lookup");
+    }
+    sample([3, null]);
+    check(!mr.capabilities.depthLive && !mr._depthQuad.visible && mr._eyeDepth.every(x => !x),
+      "Missing depth retained from previous frame");
+    mr.onExitXr();
+    check(xr.getDepthSensingMesh === builtIn && xr.hasDepthSensing(), "Renderer hooks not restored");
+    console.log("PASS exclusive MR depth and per-frame eye validation");
   });
   if (errors.length) throw errors[0];
 } finally {

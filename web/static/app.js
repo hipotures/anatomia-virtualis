@@ -544,7 +544,7 @@ async function boot() {
     };
   }
   const requestArWithTiers = async () => {
-    const tiers = buildMrSessionInitTiers();
+    const tiers = buildMrSessionInitTiers({ depth: new URLSearchParams(location.search).get("mrDepth") !== "off" });
     let lastErr = null;
     for (const tier of tiers) {
       try {
@@ -1830,6 +1830,7 @@ async function boot() {
         depthUsage: caps.depthUsage ?? null,
         depthFormat: caps.depthFormat ?? null,
         depthLive: Boolean(caps.depthLive),
+        depthDraws: caps.depthDraws?.slice(),
         roomMeshes: caps.roomMeshCount ?? 0,
         roomPlanes: caps.roomPlaneCount ?? 0,
         features: caps.enabledFeatures?.join(",") || null,
