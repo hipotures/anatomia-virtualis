@@ -45,10 +45,16 @@ for (const [part, code, side] of [
   ["left_ovary", "3470", "left"], ["right_ovary", "3470", "right"],
   ["body_of_uterus", "3502", "midline"], ["vagina", "3523", "midline"],
   ["mammary_lobes_R", "7101", "right"], ["ampulla_of_uterine_tube_L", "3491", "left"],
+  ["left_optic_nerve", "6183", "left"], ["medial_rectus_extraocular_muscle_R", "2044", "right"],
 ]) {
   const s = m.structures.find(s=>s.za_name === "VH_F_" + part);
   assert.equal(s?.ta2_code, code, part);
   assert.equal(s.laterality, side);
 }
 assert.ok(b.laterality_mismatches.includes("VH_F_left_round_ligament_of_uterus"));
+assert.ok(b.laterality_mismatches.includes("VH_F_right_round_ligament_of_uterus"));
+const fallback = m.structures.filter(s => s.name_en.toLowerCase() === s.name_pl.toLowerCase());
+assert.ok(fallback.every(s=>s.za_name.includes("_perichondular_surface_")));
+assert.equal(m.structures.find(s=>s.za_name==="VH_F_omentum").name_pl, "Sieć");
+assert.equal(m.structures.find(s=>s.za_name==="VH_F_omentum").ta2_code, null);
 console.log("Verified HRA provenance, coverage, LOD budget and anatomy links");

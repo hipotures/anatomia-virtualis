@@ -11,6 +11,32 @@ pub const URL: &str = "https://lod.humanatlas.io/ref-organ/united-female/v1.10/"
 pub const SKIN: &str = "VH_F_skin";
 pub const EXTERIOR: &str = "VH_F_integumentary_system";
 
+/// Display-only translations scoped to the pinned reference. Never use these
+/// to infer TA2 identity, registration, material, laterality or license.
+pub fn polish(label: &str) -> Option<&'static str> {
+    use std::{collections::HashMap, sync::OnceLock};
+    static LABELS: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+    LABELS
+        .get_or_init(|| {
+            include_str!("../data/hra_pl.tsv")
+                .lines()
+                .map(|line| line.split_once('\t').expect("HRA label pair"))
+                .collect()
+        })
+        .get(label.to_ascii_lowercase().as_str())
+        .copied()
+}
+
+#[test]
+fn check_polish_glossary() {
+    let mut keys = std::collections::BTreeSet::new();
+    for row in include_str!("../data/hra_pl.tsv").lines() {
+        let (key, value) = row.split_once('\t').unwrap();
+        assert!(keys.insert(key) && !value.is_empty() && !value.contains('\t'));
+        assert_eq!(polish(&key.to_ascii_uppercase()), Some(value));
+    }
+}
+
 pub fn license() -> LicenseClassification {
     LicenseClassification {
         license_tag: "CC-BY-4.0",
@@ -174,6 +200,16 @@ fn visit(
         }
     }
     let label = match label.to_ascii_lowercase().as_str() {
+        "optic chiasma" => "Optic chiasm".into(),
+        "optic nerve" => "Optic nerve (II)".into(),
+        "superior rectus" | "inferior rectus" | "medial rectus" | "lateral rectus"
+        | "superior oblique" | "inferior oblique" => format!("{label} muscle"),
+        "arch of aorta" => "Aortic arch".into(),
+        "celiac trunk" => "Coeliac trunk".into(),
+        "brachiocephalic artery" => "Brachiocephalic trunk".into(),
+        "lung hilus" => "Hilum of lung".into(),
+        "manubrium" => "Manubrium of sternum".into(),
+        "uterovesical pouch" => "Vesico-uterine pouch".into(),
         "uterine cervix" => "Cervix of uterus".into(),
         "rectus femoris" => "Rectus femoris muscle".into(),
         "tendon of quadriceps femoris" => "Tendon of quadriceps femoris muscle".into(),

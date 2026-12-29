@@ -136,7 +136,12 @@ The paired interlobar mammary fat meshes are on layer 6. Lower the layer
 slider to 5 to expose the lobes and ducts. The report lists the placenta, mouth,
 abdominal adipose samples and separate Allen and Yao specimens in `omitted`.
 Unmatched structures
-remain visible with a null TA2 code. Translation coverage varies. Check
+remain visible with a null TA2 code. The pinned HRA importer normalizes
+selected source synonyms before TA2 lookup. The separate display glossary
+in `crates/av-bake/data/hra_pl.tsv` supplies Polish labels when only English
+or Latin is available. It preserves the reference numbering, including L6.
+These translations are editorial and do not assign terminology codes.
+Four ambiguous `perichondular` labels retain their source spelling. Check
 `laterality_mismatches` before teaching side-specific anatomy. Source names
 and positions are retained even where they disagree. The inspector flags
 these cases, including the two round ligaments of the uterus.

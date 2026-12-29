@@ -514,6 +514,14 @@ fn source_catalog(
             };
             (None, clean_en, la, pl, "")
         };
+        let name_pl = if hra
+            && obj.za_name.starts_with("VH_F_")
+            && (name_pl == name_la || name_pl.eq_ignore_ascii_case(&name_en))
+        {
+            hra::polish(&name_en).map(String::from).unwrap_or(name_pl)
+        } else {
+            name_pl
+        };
 
         let system_id = resolve_system_id(
             obj.root_system_collection.as_deref(),
