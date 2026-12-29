@@ -21,3 +21,13 @@ paired patches, computes area-weighted triangle gradients, smooths them and
 projects onto the local tangent plane before splitting material seams. Without
 a pair the field starts from the longitudinal PCA coordinate. This is a visual
 approximation, unsuitable for inferring individual fascicles or force vectors.
+
+## Fiber shading
+
+The realistic palette follows the interpolated local direction in a repeating
+procedural volume. Three filtered samples on coarse pointers or compact screens
+and five on desktop drive both pigment and a transverse normal perturbation.
+The effect fades with pixel footprint and is disabled in immersive rendering
+and reduced shader quality. The existing longitudinal fibers switch disables
+it. A shared normalized four-byte attribute replaces the old twelve-byte axis
+and per-batch axis texture. Legacy shards use the manifest axis.

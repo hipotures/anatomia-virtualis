@@ -31,6 +31,7 @@ import {
   createGhostMaterial,
   createTissueBatchedMaterial,
   createTissuePaletteTexture,
+  createGrainTexture,
   defaultTissueSide,
   paletteModeIndex,
 } from "./materials.js";
@@ -231,6 +232,8 @@ export class AnatomyScene {
     this._shaderQualityUniform = { value: 1.0 };
     this._tissueUniforms = {
       simpleCuts: this.telemetry.cutShader === "simple",
+      grain: { value: createGrainTexture(this.THREE) },
+      detail: { value: screenDetail() },
       paletteTex: { value: createTissuePaletteTexture(this.THREE) },
       paletteMode: { value: paletteModeIndex("realistic") },
       shaderQuality: this._shaderQualityUniform,
@@ -1192,6 +1195,7 @@ export class AnatomyScene {
   setImmersiveRendering(enabled) {
     if (this._immersiveRendering === enabled) return;
     this._immersiveRendering = enabled;
+    this._tissueUniforms.detail.value = enabled ? 0 : screenDetail();
     for (const [systemId, rec] of this.systems) {
       if (!rec.batchedMesh) continue;
       rec.ghostMaterial.dispose();
@@ -1528,18 +1532,12 @@ export class AnatomyScene {
     const activeClips = this.clipPlanes;
     const solidSide =
       activeClips.length > 0 ? clipTissueSide(THREE, systemId) : defaultTissueSide(THREE, systemId);
-    rec.axes??={value:null};
-    rec.axes.value?.dispose();
-    const axisData=new Float32Array(decoded.parts.length*4);
-    rec.axes.value=new THREE.DataTexture(axisData,decoded.parts.length,1,THREE.RGBAFormat,THREE.FloatType);
-    rec.axes.value.needsUpdate=true;
-
     if (!rec.solidMaterial) {
       rec.solidMaterial = createTissueBatchedMaterial(
         THREE,
         systemId,
         rec.def.default_color || "#cccccc",
-        {...this._tissueUniforms,axes:rec.axes},
+        this._tissueUniforms,
         activeClips,
         { batched: true }
       );
@@ -1586,13 +1584,22 @@ export class AnatomyScene {
     const white = new THREE.Color(COLOR_WHITE);
     const identity = new THREE.Matrix4();
     const explodeData = new Float32Array(maxVertices * 3);
-    const axisAttrData = new Float32Array(maxVertices * 3);
 
     for (const part of decoded.parts) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(part.positions, 3));
       geo.setAttribute("normal", new THREE.BufferAttribute(part.normals, 3));
       geo.setAttribute("avTissue", new THREE.BufferAttribute(part.tissue, 4, true));
+      const flow = part.flow || new Int8Array(part.tissue.length);
+      if (!part.flow) {
+        const axis = this.structuresById.get(part.structureId)?.fiber_axis || [0, 1, 0];
+        const packed = axis.map((c) => Math.round(c * 127));
+        for (let i = 0; i < flow.length; i += 4) {
+          flow.set(packed, i);
+          flow[i + 3] = part.tissue[i] === 2 ? 127 : 0;
+        }
+      }
+      geo.setAttribute("avAxis", new THREE.BufferAttribute(flow, 4, true));
       geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
       geo.userData.faceBounds=part.faceBounds;
       geo.computeBoundingBox();
@@ -1601,14 +1608,13 @@ export class AnatomyScene {
       const geomId = batched.addGeometry(geo);
       // Share the CPU vertex storage with the batch. Keep local indices for picking.
       const range=batched.getGeometryRangeAt(geomId);
-      for(const name of ["position","normal","avTissue"]){
+      for(const name of ["position","normal","avTissue","avAxis"]){
         const src=batched.geometry.getAttribute(name);
         const first=range.vertexStart*src.itemSize;
         const end=first+range.vertexCount*src.itemSize;
         geo.setAttribute(name,new THREE.BufferAttribute(src.array.subarray(first,end),src.itemSize,src.normalized));
       }
       const eg = this.structuresById.get(part.structureId)?.explode_global || [0, 0, 0];
-      const fAxis = this.structuresById.get(part.structureId)?.fiber_axis || [0, 1, 0];
       const vStart = range.vertexStart;
       const vEnd = vStart + range.vertexCount;
       for (let vi = vStart; vi < vEnd; vi++) {
@@ -1616,13 +1622,9 @@ export class AnatomyScene {
         explodeData[o3] = eg[0];
         explodeData[o3 + 1] = eg[1];
         explodeData[o3 + 2] = eg[2];
-        axisAttrData[o3] = fAxis[0];
-        axisAttrData[o3 + 1] = fAxis[1];
-        axisAttrData[o3 + 2] = fAxis[2];
       }
       const instanceId = batched.addInstance(geomId);
       batched.setMatrixAt(instanceId, identity);
-      axisData.set(fAxis, instanceId * 4);
       // Pre-initialize every instance color immediately to avoid lazy `_colorsTexture` recompile hitch.
       batched.setColorAt(instanceId, white);
 
@@ -1648,7 +1650,7 @@ export class AnatomyScene {
     fastGeo.setAttribute("normal", batched.geometry.getAttribute("normal"));
     fastGeo.setAttribute("avTissue", batched.geometry.getAttribute("avTissue"));
     fastGeo.setAttribute("avExplode", new THREE.BufferAttribute(explodeData, 3));
-    fastGeo.setAttribute("avAxis", new THREE.BufferAttribute(axisAttrData, 3));
+    fastGeo.setAttribute("avAxis", batched.geometry.getAttribute("avAxis"));
     const srcIndex = batched.geometry.getIndex();
     const fastIndexArray = new srcIndex.array.constructor(srcIndex.array.length);
     fastGeo.setIndex(new THREE.BufferAttribute(fastIndexArray, 1).setUsage(THREE.DynamicDrawUsage));
@@ -4231,8 +4233,6 @@ float avNoise3(vec3 x) {
             ? clipTissueSide(this.THREE, s.system_id)
             : defaultTissueSide(this.THREE, s.system_id);
       }
-      const fAxis = s.fiber_axis || [0, 1, 0];
-      this.selectedHighlightMat.userData.avSingleAxis?.set(fAxis[0], fAxis[1], fAxis[2]);
       const mesh = new this.THREE.Mesh(geo, this.selectedHighlightMat);
       mesh.matrixAutoUpdate = false;
       rec.batchedMesh.getMatrixAt(instId, mesh.matrix);
@@ -4452,4 +4452,8 @@ float avNoise3(vec3 x) {
     }
     return hit ? hit.structureId : null;
   }
+}
+
+function screenDetail() {
+  return globalThis.matchMedia?.("(pointer: coarse), (max-width: 900px)")?.matches ? 1 : 2;
 }

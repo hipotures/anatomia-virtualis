@@ -10,6 +10,21 @@
 // via a single shared `32x2` RGBA DataTexture and `uPaletteMode` uniform without rebuilding
 // geometry or recompiling WebGL shader programs.
 
+// One deterministic, repeating 128 KiB volume shared by all material variants.
+export function createGrainTexture(THREE) {
+  const data = new Uint8Array(32 ** 3 * 4);
+  let seed = 81421;
+  for (let i = 0; i < data.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    data[i] = seed >>> 24;
+  }
+  const texture = new THREE.Data3DTexture(data, 32, 32, 32);
+  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export const PALETTE_MODES = Object.freeze(["realistic", "atlas", "system"]);
 
 export function paletteModeIndex(mode) {
@@ -222,22 +237,14 @@ export function createTissueBatchedMaterial(
   // Opt-in comparison for the same cut, indices, tissue palette and side policy.
   if (sharedUniforms.simpleCuts) mat.defines.AV_SIMPLE_CUT = 1;
   mat.userData.systemColor = sysLinear;
-  if (forceSelected) {
-    mat.userData.avSingleAxis = new THREE.Vector3(0, 1, 0);
-  }
   // All 7 systems share identical GLSL (per-system color/axes are uniforms), so sharing
   // one cache key per variant collapses 15 PBR shader compilations down to 3 and avoids
   // gl.useProgram() pipeline flushes between systems.
-  mat.customProgramCacheKey = () => `av-tissue-pbr-v6-${variantKey}`;
+  mat.customProgramCacheKey = () => `av-tissue-pbr-v7-${variantKey}`;
   mat.onBeforeCompile = (shader) => {
     useCentroidClipping(THREE, shader);
-    if (batched && sharedUniforms.axes) {
-      shader.uniforms.uAvAxes = sharedUniforms.axes;
-    }
-    if (forceSelected) {
-      mat.userData.avSingleAxis = mat.userData.avSingleAxis || new THREE.Vector3(0, 1, 0);
-      shader.uniforms.uAvSingleAxis = { value: mat.userData.avSingleAxis };
-    }
+    shader.uniforms.uAvGrain = sharedUniforms.grain;
+    shader.uniforms.uAvDetail = sharedUniforms.detail;
     shader.uniforms.uAvPca = sharedUniforms.pca;
     shader.uniforms.uAvTransmission = sharedUniforms.transmission;
     shader.uniforms.uAvDepth = sharedUniforms.depth;
@@ -254,74 +261,27 @@ export function createTissueBatchedMaterial(
       shader.uniforms.uAvRadialLiftY = sharedUniforms.radialLiftY || { value: 0 };
     }
 
-    const vertCommon = batched
-      ? `#include <common>
+    const vertCommon = `#include <common>
 attribute vec4 avTissue;
-uniform sampler2D uAvAxes;
-uniform float uAvPca;
-uniform float uAvShaderQuality;
+attribute vec4 avAxis;
 varying vec3 vAvLocalPos;
-varying vec4 vAvTissue;`
-      : useExplodeAttr
-        ? `#include <common>
-attribute vec4 avTissue;
-attribute vec3 avExplode;
-attribute vec3 avAxis;
-uniform float uAvPca;
-uniform float uAvShaderQuality;
-uniform float uAvExplodeFactor;
-uniform float uAvRadialLiftY;
-varying vec3 vAvLocalPos;
-varying vec4 vAvTissue;`
-        : `#include <common>
-attribute vec4 avTissue;
-uniform vec3 uAvSingleAxis;
-uniform float uAvPca;
-uniform float uAvShaderQuality;
-varying vec3 vAvLocalPos;
-varying vec4 vAvTissue;`;
-
-    const vertBegin = batched
-      ? `#include <begin_vertex>
+varying vec4 vAvTissue;
+varying vec4 vAvFlow;
+varying vec3 vAvViewAxis;
+${useExplodeAttr ? "attribute vec3 avExplode; uniform float uAvExplodeFactor; uniform float uAvRadialLiftY;" : ""}`;
+    const vertBegin = `#include <begin_vertex>
 vAvLocalPos = transformed;
+vAvTissue = avTissue;
+vAvFlow = avAxis;
+vec3 avDirection = avAxis.xyz;
 #ifdef USE_BATCHING
-if (uAvShaderQuality > 0.5 && uAvPca > 0.5 && avTissue.r > 0. && avTissue.r < 2.5/255.) {
-  vec3 axis=texelFetch(uAvAxes,ivec2(int(getIndirectIndex(gl_DrawID)),0),0).xyz;
-  if(length(axis)>.5){
-    axis=normalize(axis);
-    vec3 side=normalize(cross(axis,abs(axis.z)<.9?vec3(0,0,1):vec3(1,0,0)));
-    vAvLocalPos=vec3(dot(transformed,side),dot(transformed,axis),dot(transformed,cross(axis,side)));
-  }
-}
+  avDirection = mat3(batchingMatrix) * avDirection;
 #endif
-vAvTissue = avTissue;`
-      : useExplodeAttr
-        ? `#include <begin_vertex>
-vAvLocalPos = transformed;
-if (uAvShaderQuality > 0.5 && uAvPca > 0.5 && avTissue.r > 0. && avTissue.r < 2.5/255.) {
-  vec3 axis = avAxis;
-  if (length(axis) > 0.5) {
-    axis = normalize(axis);
-    vec3 side = normalize(cross(axis, abs(axis.z) < 0.9 ? vec3(0, 0, 1) : vec3(1, 0, 0)));
-    vAvLocalPos = vec3(dot(transformed, side), dot(transformed, axis), dot(transformed, cross(axis, side)));
-  }
-}
-if (uAvExplodeFactor > 0.0) {
+vAvViewAxis = mat3(modelViewMatrix) * avDirection;
+${useExplodeAttr ? `if (uAvExplodeFactor > 0.0) {
   transformed += avExplode * uAvExplodeFactor;
   transformed.y += uAvRadialLiftY;
-}
-vAvTissue = avTissue;`
-        : `#include <begin_vertex>
-vAvLocalPos = transformed;
-if (uAvShaderQuality > 0.5 && uAvPca > 0.5 && avTissue.r > 0. && avTissue.r < 2.5/255.) {
-  vec3 axis = uAvSingleAxis;
-  if (length(axis) > 0.5) {
-    axis = normalize(axis);
-    vec3 side = normalize(cross(axis, abs(axis.z) < 0.9 ? vec3(0, 0, 1) : vec3(1, 0, 0)));
-    vAvLocalPos = vec3(dot(transformed, side), dot(transformed, axis), dot(transformed, cross(axis, side)));
-  }
-}
-vAvTissue = avTissue;`;
+}` : ""}`;
 
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", vertCommon)
@@ -384,22 +344,13 @@ uniform float uAvCurvStrength;
 uniform vec3 uAvSystemColor;
 varying vec3 vAvLocalPos;
 varying vec4 vAvTissue;
-float avHash3(vec3 p) {
-  p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
-  p *= 17.0;
-  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
+varying vec4 vAvFlow;
+varying vec3 vAvViewAxis;
+uniform highp sampler3D uAvGrain;
+uniform float uAvDetail;
+uniform float uAvPca;
 float avNoise3(vec3 x) {
-  vec3 i = floor(x);
-  vec3 f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(avHash3(i + vec3(0,0,0)), avHash3(i + vec3(1,0,0)), f.x),
-        mix(avHash3(i + vec3(0,1,0)), avHash3(i + vec3(1,1,0)), f.x), f.y),
-    mix(mix(avHash3(i + vec3(0,0,1)), avHash3(i + vec3(1,0,1)), f.x),
-        mix(avHash3(i + vec3(0,1,1)), avHash3(i + vec3(1,1,1)), f.x), f.y),
-    f.z
-  );
+  return textureLod(uAvGrain,x/32.,0.).r;
 }`
       )
       .replace(
@@ -430,6 +381,7 @@ float avTissueRough = 0.48;
 float avTissueId = floor(vAvTissue.r * 255.0 + 0.5);
 float avDetailFade = 0.0;
 float avDetailNoise = 0.0;
+vec3 avBump = vec3(0.);
 float avGradN = 0.0;
 ${selectInit}
 {
@@ -459,17 +411,31 @@ ${selectInit}
 #endif
 
   // Screen-space mip-faded procedural micro-detail (completely skipped when uAvShaderQuality < 0.5).
-  if (uAvShaderQuality > 0.5) {
+  if (uAvShaderQuality > 0.5 && uAvDetail > .5) {
     vec3 avP = vAvLocalPos;
     float avPxSize = length(fwidth(avP));
     avDetailFade = 1.0 - smoothstep(0.0014, 0.0065, avPxSize);
     if (avDetailFade > 0.01) {
       vec3 avTint = vec3(1.0);
-      if (abs(avTissueId - 1.0) < 0.5) {
-        float fibA = avNoise3(vec3(avP.x * 160.0, avP.y * 34.0, avP.z * 160.0));
-        float fibB = avNoise3(vec3(avP.x * 58.0, avP.y * 18.0, avP.z * 58.0));
-        avDetailNoise = (fibA * 0.6 + fibB * 0.4) - 0.5;
-        avTint = mix(vec3(0.86, 0.77, 0.76), vec3(1.11, 1.01, 0.98), avDetailNoise + 0.5);
+      if (avTissueId >= 0.5 && avTissueId < 2.5 && uAvPca > .5 && uAvPaletteMode < .5) {
+        // Short symmetric line convolution follows changing tangents without UV seams.
+        float tendon = mix(avTissueId == 2. ? 1. : 0., vAvFlow.w, .45);
+        vec3 p = avP * (320./32.);
+        vec3 stepDir = vAvFlow.xyz * (.96/32.);
+        vec2 grain = textureLod(uAvGrain, p, 0.).rg;
+        grain += textureLod(uAvGrain, p + stepDir, 0.).rg + textureLod(uAvGrain, p - stepDir, 0.).rg;
+        if (uAvDetail > 1.5) {
+          grain += textureLod(uAvGrain, p + 2.*stepDir, 0.).rg + textureLod(uAvGrain, p - 2.*stepDir, 0.).rg;
+          grain *= .2;
+        } else grain *= 1./3.;
+        float fine = 1. - smoothstep(.00065, .0034, avPxSize);
+        avDetailNoise = (grain.r - .5) * 2.5 * fine;
+        avTint = vec3(1.) + avDetailNoise * mix(vec3(.78,.96,.93),vec3(.43),tendon);
+        vec3 across = cross(normalize(vNormal), vAvViewAxis);
+        across *= inversesqrt(max(dot(across,across),1.e-8));
+        avBump = across * (grain.g - .5) * mix(1.05,.60,tendon) * fine;
+        avTissueRough = mix(.42,.34,tendon);
+        if(avTissueId == 1.) shadedRgb = mix(shadedRgb,vec3(.64,.50,.35)*avAo,tendon*tendon);
       } else if (avTissueId >= 1.5 && avTissueId <= 6.5) {
         avDetailNoise = avNoise3(vec3(avP.x * 130.0, avP.y * 42.0, avP.z * 130.0)) - 0.5;
         avTint = mix(vec3(0.93, 0.92, 0.89), vec3(1.06, 1.05, 1.03), avDetailNoise + 0.5);
@@ -506,6 +472,11 @@ ${selectInit}
   }
   diffuseColor.rgb *= shadedRgb;
 }`
+      )
+      .replace(
+        "#include <normal_fragment_begin>",
+        `#include <normal_fragment_begin>
+if (dot(avBump, avBump) > 0.) normal = normalize(normal + avBump * avDetailFade);`
       )
       .replace(
         "#include <roughnessmap_fragment>",
