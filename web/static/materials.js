@@ -327,17 +327,11 @@ ${cutVertex}
     const selectInit = forceSelected
       ? `float avSelectFlag = 1.0;`
       : `float avSelectFlag = 0.0;
-  // Detect BatchedMesh selection / hover sentinel instance colors cleanly before tissue tinting:
-  // Normal instances have white (1,1,1); selected uses high-blue/cyan sentinel; hover uses mint.
-  #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR ) || defined( USE_BATCHING_COLOR )
-    vec3 instTint = diffuseColor.rgb;
-    if (instTint.r < 0.35 && instTint.g > 0.72 && instTint.b > 0.88) {
-      avSelectFlag = 1.0; // Selected structure -> crisp cyan Fresnel highlight
-      diffuseColor.rgb = vec3(1.0);
-    } else if (instTint.r < 0.52 && instTint.g > 0.78 && instTint.b > 0.65) {
-      avSelectFlag = 0.5; // Hover structure -> gentle teal lift
-      diffuseColor.rgb = vec3(1.0);
-    }
+  // Three passes the instance color in linear RGB. Distinguish the cyan
+  // selection sentinel from mint hover before shading either face.
+  #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
+    if (vColor.r < .22 && vColor.g > .58 && vColor.b > .78) avSelectFlag = 1.;
+    else if (vColor.r < .52 && vColor.g > .75 && vColor.b > .62) avSelectFlag = .5;
   #endif`;
 
     shader.fragmentShader = shader.fragmentShader
@@ -375,9 +369,10 @@ float avNoise3(vec3 x) {
       .replace(
         "#include <clipping_planes_fragment>",
         `#include <clipping_planes_fragment>
+${selectInit}
 #if NUM_CLIPPING_PLANES > 0 && defined(DOUBLE_SIDED)
 if (!gl_FrontFacing) {
-  // Bypass surface PBR and selection glow on cut interiors.
+  // Bypass the glossy surface response on cut interiors.
   float avBfTid = floor(vAvTissue.r * 255.0 + 0.5);
   vec3 avBfRgb = uAvSystemColor;
   if (uAvPaletteMode < 1.5 && avBfTid >= 0.5 && avBfTid <= 24.5) {
@@ -385,7 +380,9 @@ if (!gl_FrontFacing) {
     float avBfV = uAvPaletteMode < 0.5 ? 0.25 : 0.75;
     avBfRgb = texture2D(uAvPaletteTex, vec2(avBfU, avBfV)).rgb;
   }
-  gl_FragColor = vec4(avCut(avBfRgb, avBfTid), 1.0);
+  vec3 avInterior = avCut(avBfRgb, avBfTid);
+  if (avSelectFlag > .75) avInterior = mix(avInterior, vec3(.06,.68,.85), .29);
+  gl_FragColor = vec4(avInterior, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   return;
@@ -402,7 +399,7 @@ float avDetailNoise = 0.0;
 vec3 avBump = vec3(0.);
 float avGradN = 0.0;
 float avHeight = 0.0;
-${selectInit}
+if (avSelectFlag > 0.) diffuseColor.rgb = vec3(1.);
 {
   vec3 baseTissueRgb = uAvSystemColor;
   if (uAvPaletteMode < 1.5 && avTissueId >= 0.5 && avTissueId <= 24.5) {

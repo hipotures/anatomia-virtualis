@@ -112,7 +112,9 @@ optional **Slice** overlay still shows measured intersections separately.
 Its amber open contours remain unfilled.
 
 While a plane or split is active, hover shows a name without recoloring
-any surface or restarting idle accumulation. Click to select a part.
+any surface or restarting idle accumulation. Click a part to tint both
+its outer surface and its visible cut interior cyan. Clear the selection
+to restore the tissue colors.
 The ordinary rollover tint returns when clipping is turned off. Run
 `node scripts/verify_cut_surface.mjs` to compare a fixed LOD1 femur view
 before, during and after hover on desktop and a touch viewport.

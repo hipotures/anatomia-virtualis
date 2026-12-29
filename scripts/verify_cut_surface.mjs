@@ -62,6 +62,18 @@ try {
       check(s.state.hoveredId === femur && s.systems.get("skeletal").fastMesh.visible, "Cut hover switched meshes");
       s.setHovered(null, null);
       const restored = diff(pixels());
+      s.selectStructure(femur);
+      const selectedPixels = pixels(), selected = diff(selectedPixels, 12);
+      check(selected > 500, "Explicit selection missing on cut");
+      // The same pose on the per-instance path must keep the selection.
+      s.setDetachedOrganMatrix(femur, new T.Matrix4(), { space: "body" });
+      check(s.systems.get("skeletal").batchedMesh.visible, "Missing per-instance path");
+      const detached = pixels();
+      check(!detached.some((value, i) => Math.abs(value - selectedPixels[i]) > 2),
+        "Cut tint changed on the per-instance path");
+      s.returnAllOrgans({ animate: false });
+      s.selectStructure(null);
+      check(diff(pixels()) === 0, "Selection left a tint on the cut");
       s.setImmersiveRendering(true);
       check(vessels.fastSolidMaterial.side === T.FrontSide, "XR vessel culling");
       const simplified = diff(pixels(), 12);
@@ -76,7 +88,7 @@ try {
       check(s.systems.get("skeletal").batchedMesh.visible, "Exterior hover not restored");
       check(vessels.fastSolidMaterial.side === T.FrontSide, "Intact vessel backfaces");
       check(gl.getError() === gl.NO_ERROR, "WebGL error");
-      return { hovered, restored, simplified, returned, bright, calls };
+      return { hovered, restored, selected, simplified, returned, bright, calls };
     });
     console.log({ mobile, ...result });
     assert.deepEqual(errors, []);
