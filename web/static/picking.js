@@ -126,6 +126,11 @@ export class AnatomyPicker {
     this.version += 1;
   }
 
+  // Invalidate cached rays and depth stacks without rebuilding unchanged bounds.
+  clipChanged() {
+    this.version++;
+  }
+
   markDirty(systemId = null) {
     this.version += 1;
     if (systemId) {

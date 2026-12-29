@@ -42,6 +42,8 @@ The slider displays pre-registered frames. Registration, deformation modelling a
 
 Set `AV_INSTRUCTOR_TOKEN` on the server to a random secret of at least 24 visible ASCII characters without spaces. Enter the secret in the instructor panel over HTTPS. The client sends it as a bearer token. Without a valid server secret, command writes return HTTP 403. Anyone with the room code can subscribe through `?session=MED1`. Keep private information out of rooms. Rooms are held in memory with a 30-minute expiry and replay the latest state on reconnect.
 
+Freehand culling includes a margin for hand motion between updates. Flip also reverses a frozen plane. Run `node scripts/verify_review.mjs` with the browser configuration below to check exact picking and clipping transitions.
+
 ## Developer checks
 
 Run `node scripts/verify_m9.mjs` for the deterministic checks. For the browser script use a running full atlas, set `AV_TEST_URL` and `AV_CHROME`, and install playwright-core or point `AV_PLAYWRIGHT` to its index.mjs. Run `node scripts/verify_browser.mjs`. Physical checks remain separate.

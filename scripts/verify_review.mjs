@@ -40,6 +40,32 @@ try {
     s.resetVisibility();
     s.selectStructure(null);
     console.log("PASS scaled part reach limits");
+
+    s.setClipping("freehand", 0.5, false);
+    const sweep = x => s.updateFreehandClipPose(world(x, 1, 0),
+      new T.Quaternion().setFromUnitVectors(new V(0, 1, 0), new V(1, 0, 0)));
+    sweep(0);
+    s._applyClipSphereCulling({ force: true });
+    sweep(-0.02);
+    for (const hidden of s._clipCulledIds) {
+      const part = s.structuresById.get(hidden);
+      const geo = s.systems.get(part.system_id).partGeometries.get(hidden);
+      check(geo.boundingBox.max.x <= -0.01999, "Overculled " + part.za_name);
+    }
+    s.selectStructure(id);
+    s.isolateSelected();
+    sweep(0.4);
+    check(!s.pickWithRay(ray), "Clipped liver was selectable");
+    sweep(-0.4);
+    check(s.pickWithRay(ray)?.structureId === id, "Exposed liver was unselectable");
+    s.setFreehandClipFrozen(true);
+    const flipped = s.clipPlane.clone().negate();
+    __AV__.vr.panelRig.model.setClipAxis("freehand");
+    check(s.clipPlane.equals(flipped), "Frozen flip left the plane unchanged");
+    s.setClipping("off", 0.5, false);
+    s.resetVisibility();
+    s.selectStructure(null);
+    console.log("PASS conservative culling, visibility invalidation and frozen flip");
   });
 } finally {
   await browser.close();

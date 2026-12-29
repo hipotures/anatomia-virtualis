@@ -2675,7 +2675,7 @@ float avNoise3(vec3 x) {
     }
 
     // Fast path: persistent plane array already bound to materials -> zero material mutations,
-    // zero shader recompiles, and zero picker cache invalidation while sweeping the clip plane.
+    // zero shader recompiles. Plane motion invalidates rays separately from part bounds.
     if (
       !force &&
       this._materialsClipMode === nextMode &&
@@ -2747,12 +2747,16 @@ float avNoise3(vec3 x) {
     this._cullTmpMat.copy(this.pivotGroup.matrixWorld).invert();
     this._cullTmpLocalPlane.copy(this.clipPlane).applyMatrix4(this._cullTmpMat);
 
-    // Debounce minor hand tremor (< 2.5 cm shift and < 2.5 deg rotation) so zero index rebuilds run at rest.
+    // Bound the entire swept plane at each sphere, including rotation about the
+    // middle of the body. The GPU and picker still use the exact current plane.
+    const moving = this.state.clipAxis === "freehand";
+    const pivotY = 0.9, travel = 0.025, minDot = 0.999;
+    const chord = Math.sqrt(2 * (1 - minDot));
     if (
-      !force &&
-      this._cullPlaneValid &&
-      Math.abs(this._cullTmpLocalPlane.constant - this._lastCullPlane.constant) < 0.025 &&
-      this._cullTmpLocalPlane.normal.dot(this._lastCullPlane.normal) > 0.999
+      !force && moving && this._cullPlaneValid &&
+      Math.abs(this._cullTmpLocalPlane.constant - this._lastCullPlane.constant +
+        pivotY * (this._cullTmpLocalPlane.normal.y - this._lastCullPlane.normal.y)) < travel &&
+      this._cullTmpLocalPlane.normal.dot(this._lastCullPlane.normal) > minDot
     ) {
       return;
     }
@@ -2785,7 +2789,8 @@ float avNoise3(vec3 x) {
             const cx = sysOff ? sp.cx + sysOff[0] : sp.cx;
             const cy = sysOff ? sp.cy + sysOff[1] : sp.cy;
             const cz = sysOff ? sp.cz + sysOff[2] : sp.cz;
-            culled = nx * cx + ny * cy + nz * cz + d < -sp.r;
+            const margin = moving ? travel + chord * Math.sqrt(cx*cx + (cy-pivotY)**2 + cz*cz) : 0;
+            culled = nx * cx + ny * cy + nz * cz + d < -sp.r - margin - 0.008;
           }
         }
         const wasCulled = this._clipCulledIds.has(structId);
@@ -2801,6 +2806,7 @@ float avNoise3(vec3 x) {
       }
 
       if (changed) {
+        this.picker.markDirty(systemId);
         rec.fastIndexDirty = true;
         this._syncSystemRenderMode(systemId);
       }
@@ -2815,6 +2821,10 @@ float avNoise3(vec3 x) {
     if (this.splitState && axis !== "split") {
       this._finalizeClearSplit({ skipMaterialReset: axis !== "off" });
     }
+    if (axis === "freehand" && this.state.clipAxis === axis && this.state.clipFlip !== flip) {
+      this.clipPlane.negate();
+    }
+    this.picker.clipChanged();
     this.state.clipAxis = axis;
     this.state.clipPos = pos;
     this.state.clipFlip = flip;
@@ -2889,6 +2899,11 @@ float avNoise3(vec3 x) {
       [normalVec.x, normalVec.y, normalVec.z],
       this.state.clipFlip
     );
+    const previous = this.clipPlane.normal;
+    if (this.clipPlane.constant !== cfg.constant || previous.x !== cfg.normal[0] ||
+        previous.y !== cfg.normal[1] || previous.z !== cfg.normal[2]) {
+      this.picker.clipChanged();
+    }
     this.clipPlane.setComponents(cfg.normal[0], cfg.normal[1], cfg.normal[2], cfg.constant);
     // Persistent plane reference is already bound; only updates if transitioning from off.
     if (this._materialsClipMode !== "single") {
