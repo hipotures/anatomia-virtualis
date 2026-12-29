@@ -7,7 +7,7 @@ All TA2 linking, license filtering, LOD simplification, Meshopt compression, and
 explosion math live in Rust (`av-core` / `av-bake`).
 
 Usage:
-    blender --background --factory-startup --python scripts/extract_z_anatomy.py -- \
+    blender --background --factory-startup --threads 1 --python scripts/extract_z_anatomy.py -- \
       --blend data/z-anatomy/unpacked/Z-Anatomy/Startup.blend --out-dir ./assets/raw
 """
 
@@ -193,7 +193,10 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
             slot_names = [(m.name if m is not None else "") for m in mesh.materials]
             raw_tri_mats = [0] * tri_count
             if len(slot_names) > 0:
-                mesh.loop_triangles.foreach_get("material_index", raw_tri_mats)
+                faces = [0] * len(mesh.polygons)
+                mesh.polygons.foreach_get("material_index", faces)
+                mesh.loop_triangles.foreach_get("polygon_index", raw_tri_mats)
+                raw_tri_mats = [faces[i] for i in raw_tri_mats]
                 slot_len = len(slot_names)
                 tri_mats = [
                     m if (0 <= m < slot_len and slot_names[m] != "") else UNASSIGNED_MATERIAL_SLOT

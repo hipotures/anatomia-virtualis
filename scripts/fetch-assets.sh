@@ -132,6 +132,14 @@ fetch_z_anatomy() {
   download_file "${base_url}/License.txt" "${DATA_DIR}/License.txt"
   download_file "${base_url}/Readme.md" "${DATA_DIR}/Readme.md"
 
+  if [[ "$Z_ANATOMY_REF" == master ]]; then
+    # Pin the reviewed content, including cached downloads, before unpacking.
+    (
+      cd "$DATA_DIR"
+      compute_sha256 Z-Anatomy.zip TA2.csv License.txt | diff -u "$REPO_ROOT/scripts/z-anatomy.sha256" -
+    ) || { echo "Z-Anatomy input changed. Review sources and update the checksum lock." >&2; exit 1; }
+  fi
+
   local unpacked="${DATA_DIR}/unpacked"
   if [[ ! -d "$unpacked" || "$FORCE" -eq 1 ]]; then
     echo "  [unpack] ${DATA_DIR}/Z-Anatomy.zip -> ${unpacked}"
@@ -230,7 +238,7 @@ echo "  TA2.csv:       ${DATA_DIR}/TA2.csv"
 echo "  Blender:       ${BLENDER_BIN}"
 echo ""
 echo "Next steps (M0 extraction & bake):"
-echo "  ${BLENDER_BIN} --background --factory-startup --python scripts/extract_z_anatomy.py -- \\"
+echo "  ${BLENDER_BIN} --background --factory-startup --threads 1 --python scripts/extract_z_anatomy.py -- \\"
 echo "    --blend \"${STARTUP_BLEND:-${DATA_DIR}/unpacked/Z-Anatomy/Startup.blend}\" --out-dir ./assets/raw"
 echo "  cargo run --release -p av-bake -- \\"
 echo "    --raw-glb ./assets/raw/raw_geometry.glb \\"

@@ -91,9 +91,9 @@ fn main() -> Result<()> {
         "Unsupported raw schema {}",
         raw_meta.schema_version
     );
-    let ta2_file = fs::File::open(&cli.ta2_csv)
+    let ta2_file = fs::read(&cli.ta2_csv)
         .with_context(|| format!("failed to open {}", cli.ta2_csv.display()))?;
-    let ta2_rows = parse_ta2_csv(ta2_file)?;
+    let ta2_rows = parse_ta2_csv(ta2_file.as_slice())?;
 
     let translations = if let Some(tr_path) = &cli.translations_csv {
         let f = fs::File::open(tr_path)
@@ -104,6 +104,7 @@ fn main() -> Result<()> {
     };
 
     let opts = BakeOptions {
+        ta2_sha256: av_core::schema::sha256_hex(&ta2_file),
         emit_ultra: cli.emit_ultra,
         macro_glb: cli.macro_glb,
         dataset_revision: cli.dataset_revision,

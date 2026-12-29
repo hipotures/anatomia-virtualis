@@ -285,6 +285,10 @@ pub struct TissueBakeReport {
 pub struct BakeReport {
     pub schema_version: u32,
     pub license_profile: LicenseProfile,
+    #[serde(default)]
+    pub extraction_sha256: String,
+    #[serde(default)]
+    pub ta2_sha256: String,
     pub input_objects: usize,
     pub matched_structures: usize,
     pub unmatched_retained: usize,

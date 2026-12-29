@@ -580,7 +580,7 @@ pub fn build_system_shard_glb(
         fallback_byte_len = 4;
     }
 
-    let root = json!({
+    let mut root = json!({
         "asset": {
             "version": "2.0",
             "generator": format!("anatomia-virtualis av-bake {}", env!("CARGO_PKG_VERSION"))
@@ -604,6 +604,8 @@ pub fn build_system_shard_glb(
         ]
     });
 
+    // Workspace feature unification can enable serde_json/preserve_order.
+    root.sort_all_objects();
     let mut json_bytes = serde_json::to_vec(&root)?;
     pad_vec4(&mut json_bytes, b' ');
 

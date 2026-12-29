@@ -13,7 +13,7 @@ Study mode provides hints. In exam mode, search and instructor commands are supp
 First create the standard raw export as described in the [quick start](../README.md). Use a separate export to evaluate subdivision on selected source objects.
 
 ```bash
-~/.local/bin/blender --background --factory-startup --python-exit-code 1 --python scripts/extract_z_anatomy.py -- \
+~/.local/bin/blender --background --factory-startup --threads 1 --python-exit-code 1 --python scripts/extract_z_anatomy.py -- \
   --blend data/z-anatomy/unpacked/Z-Anatomy/Startup.blend --out-dir assets/raw/macro \
   --subsurf-object Liver --subsurf-object Stomach
 cargo run --release -p av-bake -- \

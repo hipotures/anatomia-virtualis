@@ -295,6 +295,7 @@ pub fn write_minimal_glb(node_name: &str, za_name: &str, mesh: &IndexedMesh) -> 
 /// Optional provenance inputs supplied from CLI (`--source-sha256`, `--dataset-revision`).
 #[derive(Debug, Clone, Default)]
 pub struct BakeOptions {
+    pub ta2_sha256: String,
     pub emit_ultra: bool,
     pub macro_glb: Option<std::path::PathBuf>,
     pub dataset_revision: String,
@@ -525,6 +526,8 @@ pub fn build_catalog(
     let report = BakeReport {
         schema_version: SCHEMA_VERSION,
         license_profile: profile,
+        extraction_sha256: String::new(),
+        ta2_sha256: options.ta2_sha256.clone(),
         input_objects: raw_meta.objects.len(),
         matched_structures,
         unmatched_retained,
@@ -603,8 +606,12 @@ fn write_geometry(
 
     let (mut manifest, mut report) =
         build_catalog(raw_meta, ta2_rows, translations, profile, options);
+    report.extraction_sha256 = sha256_hex(raw_glb_bytes);
     if manifest.provenance.source_sha256.is_empty() {
-        manifest.provenance.source_sha256 = sha256_hex(raw_glb_bytes);
+        manifest
+            .provenance
+            .source_sha256
+            .clone_from(&report.extraction_sha256);
     }
 
     // Classify raw per-triangle Blender materials into TissueKind (after license filtering!),
@@ -723,7 +730,7 @@ fn write_geometry(
         fs::write(
             out_dir.join("macro_source.json"),
             serde_json::to_string_pretty(
-                &serde_json::json!({"source_sha256":sha256_hex(&bytes),"objects":changed}),
+                &serde_json::json!({"objects":changed,"source_sha256":sha256_hex(&bytes)}),
             )?,
         )?;
     }

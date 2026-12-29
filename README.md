@@ -53,10 +53,12 @@ External anatomical assets and headless Blender are kept outside Git. A single h
 cargo test --workspace             # runs unit & API integration tests on synthetic fixtures
 ```
 
+The default download checks the archive, terminology and license against `scripts/z-anatomy.sha256`. For another revision use a separate data directory and an explicit `AV_Z_ANATOMY_REF`. Record it with `--dataset-revision` when baking. Use one Blender thread for repeatable normal accumulation. The build report records exact raw GLB and TA2 digests independently of the optional upstream `--source-sha256`.
+
 Extract raw geometry from `Startup.blend` and bake publishable Meshopt-compressed `.glb` shards (`LOD0` + `LOD1`):
 
 ```bash
-~/.local/bin/blender --background --factory-startup --python-exit-code 1 --python scripts/extract_z_anatomy.py -- \
+~/.local/bin/blender --background --factory-startup --threads 1 --python-exit-code 1 --python scripts/extract_z_anatomy.py -- \
   --blend ./data/z-anatomy/unpacked/Z-Anatomy/Startup.blend --out-dir ./assets/raw
 cargo run --release -p av-bake -- \
   --raw-meta ./assets/raw/raw_scene_meta.json \
