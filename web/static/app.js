@@ -1498,6 +1498,14 @@ async function boot() {
     getWorldScale: () => scene.getWorldScale(),
     getSelectedDetail: () => currentDetail,
     get studyOverlay() { return scene.studyOverlay; },
+    nextLandmark: delta => {
+      const count = currentDetail?.study?.landmarks?.length;
+      if (!count || quiz.isActive()) return;
+      const index = (scene.studyOverlay.landmark + delta + 1 + count + 1) % (count + 1) - 1;
+      scene.studyOverlay.mark(currentDetail.structure, currentDetail.study, index, ui.lang);
+      panelRig?.markDirty("info");
+      renderCurrentInspector();
+    },
     toggleStudy: mode => {
       if (currentDetail && !quiz.isActive())
         scene.studyOverlay?.toggle(currentDetail.structure, currentDetail.study, mode);

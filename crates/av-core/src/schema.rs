@@ -62,11 +62,22 @@ pub struct RawObjectMeta {
 /// Root metadata JSON emitted by `scripts/extract_z_anatomy.py`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RawSceneMeta {
+    #[serde(default)]
+    pub leaders: Vec<RawLeader>,
     pub schema_version: u32,
     pub blender_version: String,
     pub source_blend: String,
     pub filtered_counts: FilteredCounts,
     pub objects: Vec<RawObjectMeta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RawLeader {
+    pub line: String,
+    pub label: String,
+    pub owner: String,
+    pub origin: [f32; 3],
+    pub points: Vec<[f32; 3]>,
 }
 
 /// Licensing profile used to bake an atlas distribution.
@@ -211,11 +222,22 @@ pub struct StructureRecord {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StudyInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landmarks: Vec<Landmark>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nerves: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Landmark {
+    pub label: String,
+    pub line: String,
+    pub name_en: String,
+    pub name_pl: Option<String>,
+    pub point: [f32; 3],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

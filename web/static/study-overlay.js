@@ -64,6 +64,15 @@ function nerveOverlay(scene, ids) {
 
 export function installOverlay(scene) {
   let active;
+  let marker;
+  const T = scene.THREE;
+  function removeMarker() {
+    if (!marker) return;
+    marker.sprite.removeFromParent();
+    marker.sprite.material.map.dispose();
+    marker.sprite.material.dispose();
+    marker = null;
+  }
   function clear() {
     if (!active) return;
     active.visual?.dispose();
@@ -75,7 +84,42 @@ export function installOverlay(scene) {
   }
   scene.studyOverlay = {
     get mode() { return active?.mode; },
-    clear,
+    get landmark() { return marker?.index ?? -1; },
+    clear() { clear(); removeMarker(); },
+    mark(part, study, index, lang) {
+      removeMarker();
+      const location = study?.landmarks?.[index];
+      if (!location || scene.state.examMode || part.id !== scene.state.selectedId) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = 1024;
+      canvas.height = 256;
+      const ctx = canvas.getContext("2d");
+      const title = lang === "pl" && location.name_pl || location.name_en;
+      ctx.font = "600 48px sans-serif";
+      ctx.textAlign = "center";
+      const width = Math.min(1016, ctx.measureText(title).width + 54);
+      ctx.fillStyle = "#07151bf5";
+      ctx.fillRect(512 - width / 2, 4, width, 87);
+      ctx.fillStyle = "#f4fcff";
+      ctx.fillText(title, 512, 64, 970);
+      ctx.fillStyle = "#48ecd9";
+      ctx.fillRect(508, 91, 8, 118);
+      ctx.beginPath();
+      ctx.arc(512, 215, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#07151b";
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      const map = new T.CanvasTexture(canvas);
+      map.colorSpace = T.SRGBColorSpace;
+      const sprite = new T.Sprite(new T.SpriteMaterial({ map, depthTest: false, depthWrite: false, toneMapped: false }));
+      sprite.name = "study-landmark";
+      sprite.center.set(.5, 1 - 215 / 256);
+      sprite.renderOrder = 9;
+      scene.sceneEl.object3D.add(sprite);
+      marker = { sprite, id: part.id, index, point: location.point, matrix: new T.Matrix4(), eye: new T.Vector3() };
+      this.update();
+    },
     toggle(part, study, mode) {
       if (scene.state.selectedId !== part.id || scene.state.examMode || !study) return;
       const closing = active?.mode === mode;
@@ -98,8 +142,20 @@ export function installOverlay(scene) {
       scene.callbacks.onSelect(part.id);
     },
     update() {
-      if (!active) return;
       const s = scene.state;
+      if (marker && (s.examMode || s.selectedId !== marker.id)) removeMarker();
+      if (marker) {
+        const { sprite, id, point, matrix, eye } = marker;
+        sprite.position.fromArray(point).applyMatrix4(scene.getStructureWorldMatrix(id, matrix));
+        sprite.visible = !scene.splitState && !scene.surface?.visible &&
+          !scene.clipPlanes.some(plane => plane.distanceToPoint(sprite.position) < 0);
+        const cam = scene.sceneEl.camera;
+        cam.getWorldPosition(eye);
+        const xr = scene.sceneEl.renderer.xr.isPresenting;
+        const width = eye.distanceTo(sprite.position) * (xr ? .37 : Math.min(.38, cam.aspect * .59));
+        sprite.scale.set(width, width / 4, 1);
+      }
+      if (!active) return;
       if (s.examMode || active.ids !== s.compareIds || s.selectedId !== active.part.id) return clear();
       active.visual?.update();
     },

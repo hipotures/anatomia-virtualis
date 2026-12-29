@@ -37,3 +37,8 @@ for (const part of parts.values()) {
     assert.equal(linked.laterality, part.laterality);
   }
 }
+for (const side of ["l", "r"]) {
+  const part = parts.get("Femur." + side);
+  const mark = manifest.study[part.id].landmarks.find(l => l.name_en === "Greater trochanter");
+  assert.ok(mark.point.every((p,i) => part.bbox_min[i] <= p && p <= part.bbox_max[i]));
+}

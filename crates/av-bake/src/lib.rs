@@ -775,8 +775,9 @@ fn write_geometry(
         };
     }
 
-    // Only structures present in the filtered base catalog can supply macro geometry.
     study::muscles(&mut manifest, raw_meta);
+    study::landmarks(&mut manifest, raw_meta, &mesh_by_za, ta2_rows);
+    // Only structures present in the filtered base catalog can supply macro geometry.
     let mut macro_meshes = HashMap::new();
     if let Some(path) = &options.macro_glb {
         let bytes = fs::read(path)?;

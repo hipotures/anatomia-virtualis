@@ -80,6 +80,18 @@ export function renderStudyCard(scene, ui, part, body, study) {
     b.onclick = fn;
   }
   const all = [...scene.structuresById.values()];
+  if (study?.landmarks?.length) {
+    const select = add("select", "");
+    select.className = "tm-select";
+    select.style.maxWidth = "100%";
+    select.style.width = "100%";
+    const title = text("Landmarks", "Punkty anatomiczne");
+    select.setAttribute("aria-label", title);
+    select.add(new Option(title + " · " + study.landmarks.length, "-1"));
+    study.landmarks.forEach((mark, i) => select.add(new Option((pl && mark.name_pl) || mark.name_en, i)));
+    select.value = String(scene.studyOverlay.landmark);
+    select.onchange = () => scene.studyOverlay.mark(part, study, Number(select.value), ui.lang);
+  }
   if (study?.action) {
     const actions = { Abductor: "odwodzenie", Adductor: "przywodzenie", Extension: "prostowanie",
       Flexion: "zginanie", "External rotation": "rotacja zewnętrzna", "Flexion fingers": "zginanie palców",

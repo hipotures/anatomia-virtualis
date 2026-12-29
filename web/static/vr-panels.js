@@ -1056,7 +1056,13 @@ export class VrPanelRig {
         onClick: () => m.toggleStudy("nerves"),
       });
     }
-    if (detail.study?.attachments?.length) {
+    if (detail.study?.landmarks?.length) {
+      const n = m.studyOverlay?.landmark ?? -1;
+      p.addButton("info:previous-mark", 20, 635, 150, 42, "Previous", { onClick: () => m.nextLandmark(-1) });
+      p.addButton("info:next-mark", 180, 635, 385, 42,
+        `Landmark ${n + 1}/${detail.study.landmarks.length} ›`, { onClick: () => m.nextLandmark(1) });
+      p.addButton("info:clear-mark", 575, 635, 160, 42, "Clear", { onClick: () => m.nextLandmark(-n - 1) });
+    } else if (detail.study?.attachments?.length) {
       p.addButton("info:attachments", 20, 635, 354, 42, "Attachments", {
         active: m.studyOverlay?.mode === "attachments",
         onClick: () => m.toggleStudy("attachments"),

@@ -66,3 +66,16 @@ a named nervous structure on the same side and stores its ID under
 `study.nerves`. These groups can include upstream trunks as well as direct
 branches. The `action` field records the source material's functional group.
 The gold nerve overlay follows the current LOD in desktop, phone and XR views.
+
+## Landmarks
+
+Use the **Landmarks** menu in the inspector to show one point on a selected
+structure. In XR step through the labels using Previous and Landmark.
+The pointer is visible through the structure. Rotate the model to inspect
+the point from another angle. Clear it by returning to the first option.
+
+The optional raw v4 `leaders` array retains the label, line, parent name,
+text origin and vertex positions. The Rust baker projects the endpoint
+farthest from the text origin onto the parent mesh within 6 mm. It omits
+unresolved owners and duplicate captions. Positions refer to the source
+mesh and may differ slightly on reduced levels. No landmark is a quiz target.
