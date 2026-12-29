@@ -165,11 +165,14 @@ export class WatchScene {
     const bottom = this.caption && !right ? Math.min(0.4, (card.offsetHeight + 32) / innerHeight) : 0;
     const task = this.run.edition === "practice" && this.pack.lesson.checkpoints.includes(this.current.id);
     const top = task ? Math.min(0.35, (innerWidth < 600 ? 166 : 112) / innerHeight) : this.controlInset * (this.current.action === "close" ? 1 : this.carouselZoom);
-    const fit = width => Math.max(width / (cam.aspect * (0.88 - right)), h / (0.90 - bottom - top)) / (2 * tangent);
+    // The full-screen viewport can rotate before A-Frame updates the camera.
+    // Use the same dimensions for the fit and the caption insets.
+    const aspect = innerWidth / Math.max(1, innerHeight);
+    const fit = width => Math.max(width / (aspect * (0.88 - right)), h / (0.90 - bottom - top)) / (2 * tangent);
     const wide = fit(w);
     // Interpolate magnification smoothly even on very tall screens.
     const distance = this.carouselZoom ? wide * Math.pow(fit(0.94) / wide, this.carouselZoom) : wide;
-    target.add(new T.Vector3(right * cam.aspect, top - bottom, 0).multiplyScalar(tangent * distance).applyQuaternion(rotation));
+    target.add(new T.Vector3(right * aspect, top - bottom, 0).multiplyScalar(tangent * distance).applyQuaternion(rotation));
     const orbit = s.orbit;
     orbit.target.copy(target);
     orbit.goalTarget.copy(target);

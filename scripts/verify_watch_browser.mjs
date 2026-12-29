@@ -110,6 +110,9 @@ async function checkInputs() {
   await page.evaluate(() => {
     const { watch, scene } = __AV__;
     const p = watch.player;
+    const camera = scene.sceneEl.camera;
+    const originalAspect = camera.aspect;
+    camera.aspect = 844 / 390; // Even when the previous landscape frame is still in flight.
     watch.start("quick");
     const gallery = p.plan.findIndex(s => s.action === "spread");
     p.enter(gallery, performance.now());
@@ -131,6 +134,7 @@ async function checkInputs() {
     if (JSON.stringify([...scene._liveSpreadOffsets]) !== initial || scene.orbit.distance !== wide) {
       throw Error("Gallery framing changed after tour");
     }
+    camera.aspect = originalAspect;
     p.enter(gallery + 1, performance.now());
     p.host.move(1);
     p.host.presentMotion(0.5);

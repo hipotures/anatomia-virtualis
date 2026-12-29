@@ -218,7 +218,7 @@ Match the two orbits to a paired study of the eyes. Dissolve the skull, keep bot
 
 Dip to the full standing atlas in Studio. Switch to the system palette and ease System Spread from zero to the complete gallery. Use the actual system widths. Align the feet and fit the transformed union. Keep the vascular and nervous silhouettes easy to distinguish.
 
-With `carousel: true`, start on the full row. Zoom toward the leftmost system, pass each specimen through the foreground at a continuous pace, then recover the wide composition for capture. The pass occupies 66% of the hold. On flat screens skip systems entirely outside the camera frustum. In VR move the systems toward a fixed viewer and keep tracking live. Check both outer figures at capture and the clearance below the controls during the pass.
+With `carousel: true`, start on the full row. Zoom toward the leftmost system, pass each specimen through the foreground at a continuous pace, then recover the wide composition for capture. The pass occupies 66% of the hold. On flat screens skip systems entirely outside the camera frustum. Use the current viewport for both framing and caption offsets during rotation, even when the camera still reports the previous aspect ratio. In VR move the systems toward a fixed viewer and keep tracking live. Check both outer figures at capture and the clearance below the controls during the pass.
 
 ### 15 · radial — Inside the assembly
 
