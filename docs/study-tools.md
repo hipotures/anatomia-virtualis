@@ -13,9 +13,7 @@ Study mode provides hints. In exam mode, search and instructor commands are supp
 First create the standard raw export as described in the [quick start](../README.md). Use a separate export to evaluate subdivision on selected source objects.
 
 ```bash
-~/.local/bin/blender --background --factory-startup --threads 1 --python-exit-code 1 --python scripts/extract_z_anatomy.py -- \
-  --blend data/z-anatomy/unpacked/Z-Anatomy/Startup.blend --out-dir assets/raw/macro \
-  --subsurf-object Liver --subsurf-object Stomach
+./scripts/extract-macro.sh assets/raw/macro
 cargo run --release -p av-bake -- \
   --raw-meta assets/raw/raw_scene_meta.json --raw-glb assets/raw/raw_geometry.glb \
   --ta2-csv data/z-anatomy/TA2.csv --translations-csv assets/raw/translations.csv \
@@ -26,7 +24,7 @@ cargo run --release -p av-server -- --baked-dir assets/experimental
 
 Under Technical settings, Inspection applies immediately to the desktop atlas. Auto follows Geometry Detail and upgrades drill-down targets to High. Clicking a Geometry Detail button restores Auto. In XR, the inspection override applies only to drill-down systems so the rest of the atlas can adapt to frame time.
 
-High uses LOD0. Ultra uses the unsimplified export where available. Macro adds subdivision to the objects listed in `macro_source.json` (Liver and Stomach in the example above). Other systems use Ultra when available, falling back to High. Select an organ and zoom in to compare its triangle count below the menu. The atlas total includes hidden geometry. Subdivision smooths existing geometry without adding measured anatomical detail. Desktop ambient occlusion, tissue shading and room lighting are visual approximations.
+High uses LOD0. Ultra uses the unsimplified export where available. Macro adds subdivision to the objects listed in `macro_source.json` (33 selected structures in the pinned source, including the colon, lung lobes, corneas and tendon sheaths). Other systems use Ultra when available, falling back to High. Select an organ and zoom in to compare its triangle count below the menu. The atlas total includes hidden geometry. Subdivision smooths existing geometry without adding measured anatomical detail. Desktop ambient occlusion, tissue shading and room lighting are visual approximations.
 
 ## Local reference packs
 
