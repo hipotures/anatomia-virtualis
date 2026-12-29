@@ -420,7 +420,7 @@ fn source_catalog(
             continue;
         }
 
-        if let Some(collection @ (attachments::PATCHES | attachments::REGIONS)) =
+        if let Some(collection @ (attachments::PATCHES | attachments::REGIONS | hra::EXTERIOR)) =
             obj.root_system_collection.as_deref()
         {
             used_attributions.insert(license.attribution_id.to_owned());

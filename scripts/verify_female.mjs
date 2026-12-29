@@ -7,7 +7,10 @@ const m = read("manifest.json"), b = read("build_report.json");
 assert.equal(m.provenance.dataset_name, "HRA United Female");
 assert.equal(m.provenance.dataset_revision, "united-female/v1.10");
 assert.equal(b.input_objects, 956);
-assert.equal(m.structures.length + b.omitted.length, b.input_objects);
+assert.equal(m.structures.length + b.omitted.length + Object.keys(b.surface_inputs).length, b.input_objects);
+assert.equal(b.surface_inputs.VH_F_skin.surface_channel, 9);
+assert.ok(m.surface.triangle_count > 0 && m.surface.triangle_count < 150000);
+assert.ok(!m.structures.some(s=>s.za_name === "VH_F_skin"));
 assert.equal(m.structures.length, new Set(m.structures.map(s=>s.za_name)).size);
 assert.ok(m.structures.every(s => s.license_tag === "CC-BY-4.0" &&
   s.attribution_id === "hra-united-female-v1.10" && s.primary_tissue !== 0 &&

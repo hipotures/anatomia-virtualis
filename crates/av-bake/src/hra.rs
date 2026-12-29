@@ -8,6 +8,8 @@ use glam::{Mat3, Mat4, Vec3};
 
 const DIGEST: &str = "95f0c3d2f918582608692ca1139e8bdb18c147a16470e9ee9af8b276bd77c422";
 pub const URL: &str = "https://lod.humanatlas.io/ref-organ/united-female/v1.10/";
+pub const SKIN: &str = "VH_F_skin";
+pub const EXTERIOR: &str = "VH_F_integumentary_system";
 
 pub fn license() -> LicenseClassification {
     LicenseClassification {
@@ -21,7 +23,7 @@ pub fn license() -> LicenseClassification {
 pub fn attribution() -> AttributionRecord {
     AttributionRecord { id:license().attribution_id.into(), license_tag:license().license_tag.into(),
         title:"HRA United Female v1.10 · Kristen Browne and Heidi Schlehlein (2026)".into(),
-        source_url:URL.into(), notes:"HuBMAP Human Reference Atlas, based on the NLM Visible Human Dataset. https://doi.org/10.48539/HBM637.DWBM.744 · https://creativecommons.org/licenses/by/4.0/ · Selected internal structures, translated, regrouped, shaded and simplified for this viewer.".into() }
+        source_url:URL.into(), notes:"HuBMAP Human Reference Atlas, based on the NLM Visible Human Dataset. https://doi.org/10.48539/HBM637.DWBM.744 · https://creativecommons.org/licenses/by/4.0/ · Contour exterior and selected internal structures, translated, regrouped, shaded and simplified for this viewer.".into() }
 }
 
 pub fn side(name: &str) -> Laterality {
@@ -130,13 +132,10 @@ fn visit(
     let group = extras["anatomical_structure_of"]
         .as_str()
         .unwrap_or_default();
-    // Exclude separate specimens, the external envelope and high-resolution
+    // Exclude separate specimens and high-resolution
     // sub-atlases. Retain their exact IDs in the coverage report.
     if !name.starts_with("VH_F_")
-        || matches!(
-            group,
-            "#VHFPlacenta" | "#VHFMouth" | "#VHFSkinV1.2" | "#VHFAdipose"
-        )
+        || matches!(group, "#VHFPlacenta" | "#VHFMouth" | "#VHFAdipose")
         || matches!(name, "VH_F_fat_L" | "VH_F_fat_R")
     {
         out.2.push(name.into());
@@ -165,7 +164,11 @@ fn visit(
         "areolar tubercle" => "Areolar tubercles".into(),
         _ => label,
     };
-    let (root, material) = classify(system, name);
+    let (root, material) = if name == SKIN {
+        (EXTERIOR, "Skin")
+    } else {
+        classify(system, name)
+    };
     let prim = mesh.primitives().next().context("Missing primitive")?;
     ensure!(
         mesh.primitives().len() == 1 && prim.mode() == gltf::mesh::Mode::Triangles,

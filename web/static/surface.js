@@ -1,4 +1,5 @@
 import { eyeShader } from "./eyes.js";
+import { atlasPrefix } from "./api.js";
 
 // The exterior is a single, optional reference view outside the study catalog.
 function exteriorMesh(scene, part) {
@@ -53,6 +54,17 @@ if (channel == 0. && vSurfacePos.z > .05 && vSurfacePos.y > 1.49) {
   pigment = avEye(vSurfacePos, channel == 4., uAvDetail > .5);
   vec3 eye = vSurfacePos.x > 0. ? uAvEyeLeft : uAvEyeRight;
   pigment *= .88 - .46 * smoothstep(.001,.007,vSurfacePos.y-eye.y);
+} else if (channel == 9.) {
+  // HRA contour mannequin. Keep the opaque suit and its section lines in
+  // atlas coordinates, including when the user turns the model in XR.
+  float height = vSurfacePos.y;
+  float suit = step(.63,height) * step(height,1.392) *
+    step(abs(vSurfacePos.x + .006),.243 + .04 * smoothstep(1.05,1.2,height));
+  float slice = height * 40.;
+  float width = max(.001, fwidth(slice));
+  float rule = 1. - smoothstep(.008,.008 + width,abs(fract(slice + .5) - .5));
+  pigment = mix(vec3(.12,.35,.42),vec3(.014,.074,.112),suit);
+  pigment += vec3(.065,.24,.255) * rule * (1.-smoothstep(.15,.55,width));
 } else if (channel >= 5.) {
   pigment = channel == 7. ? vec3(.009,.005,.004) : vec3(.043,.020,.011);
   if (uAvDetail > .5 && channel < 7.) {
@@ -96,7 +108,7 @@ export function installSurface(scene, meta, loader, { busy, changed, error }) {
       if (show && !mesh) {
         button.setAttribute("aria-busy","true");
         try {
-          const url = "/assets/baked/" + meta.file + "?v=" + meta.sha256.slice(0,12);
+          const url = atlasPrefix + "/assets/baked/" + meta.file + "?v=" + meta.sha256.slice(0,12);
           pending ??= loader.loadShard("surface", "surface", url);
           const data = await pending;
           if (!view.requested) return;

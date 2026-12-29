@@ -1,7 +1,7 @@
 //! Optional exterior for the standing Z-Anatomy template. Region boundaries
 //! are welded in atlas coordinates before fairing and normal reconstruction.
 use crate::{
-    ExtractedGlbMesh, attachments,
+    ExtractedGlbMesh, attachments, hra,
     shard::{IndexedMesh, ShardMeshEntry, build_system_shard_glb},
 };
 use av_core::schema::{LodLevel, ShardMeta, StructureRecord, SurfaceInput};
@@ -19,6 +19,7 @@ const CORNEA: u8 = 4;
 const HAIR: u8 = 5;
 const BROW: u8 = 6;
 const LASH: u8 = 7;
+const CONTOUR: u8 = 9;
 
 #[derive(Default)]
 struct Shell {
@@ -185,6 +186,16 @@ pub fn bake(
     structures: &[StructureRecord],
     dir: &Path,
 ) -> anyhow::Result<Option<ShardMeta>> {
+    if let Some(input) = inputs.get_mut(hra::SKIN)
+        && input.collection == hra::EXTERIOR
+    {
+        // The HRA envelope is already welded. Preserve the same coordinates
+        // as the internal structures and keep this layer outside the quiz.
+        let mut mesh = geometry[hra::SKIN].mesh.clone();
+        mesh.tri_tissue_ids = vec![CONTOUR; mesh.indices.len() / 3];
+        input.surface_channel = Some(CONTOUR);
+        return write(&mesh, hra::SKIN, LodLevel::Lod0, dir);
+    }
     let mut shell = Shell::default();
     for (name, input) in inputs.iter_mut() {
         if input.collection != attachments::REGIONS {
@@ -240,14 +251,22 @@ pub fn bake(
             },
         );
     }
-    let mesh = shell.finish();
+    write(&shell.finish(), "Z-Anatomy exterior", LodLevel::Ultra, dir)
+}
+
+fn write(
+    mesh: &IndexedMesh,
+    name: &str,
+    lod: LodLevel,
+    dir: &Path,
+) -> anyhow::Result<Option<ShardMeta>> {
     let entry = ShardMeshEntry {
         structure_id: 0,
         batch_index: 0,
-        za_name: "Z-Anatomy exterior",
-        mesh: &mesh,
+        za_name: name,
+        mesh,
     };
-    let shard = build_system_shard_glb("shards/surface.glb", &[entry], LodLevel::Ultra)?;
+    let shard = build_system_shard_glb("shards/surface.glb", &[entry], lod)?;
     std::fs::write(dir.join(&shard.meta.file), shard.glb_bytes)?;
     Ok(Some(shard.meta))
 }

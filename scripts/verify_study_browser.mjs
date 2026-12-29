@@ -45,6 +45,11 @@ try {
       await Promise.all([page.waitForURL(/atlas=female/), link.evaluate(a=>a.click())]);
       await ready();
       await pick("VH_F_left_ovary");
+      await page.evaluate(()=>__AV__.scene.surface.set(true));
+      await page.waitForFunction(()=>__AV__.scene.surface.visible);
+      assert.equal(await page.evaluate(()=>__AV__.scene.pivotGroup.visible),false);
+      await page.evaluate(()=>__AV__.scene.surface.set(false));
+      assert.equal(await page.evaluate(()=>__AV__.scene.pivotGroup.visible),true);
       assert.equal(await page.evaluate(()=>__AV__.manifest.provenance.dataset_name),"HRA United Female");
       assert.ok(await page.locator("#watch-menu").isHidden());
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);

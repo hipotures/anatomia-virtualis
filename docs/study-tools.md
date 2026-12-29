@@ -104,15 +104,18 @@ cargo run --release -p av-server -- --baked-dir assets/baked --female-dir assets
 
 Choose **Female · HRA** in Systems before entering XR or open `/?atlas=female`.
 Switching reloads the scene. The catalogs have separate URLs, sessions, quizzes,
-IDs and preparation stores. The Z-Anatomy tour and exterior are unavailable in
-the HRA catalog. No female assets are fetched by the default client.
+IDs and preparation stores. The Z-Anatomy tour is unavailable in the HRA catalog.
+**Skin view** loads the HRA surface on demand as a teal contour mannequin
+with an opaque suit. Channel 9 identifies this exterior. It shares the
+internal coordinate system and stays outside search and quizzes.
+No female assets are fetched by the default client.
 
 The importer checks the exact GLB digest before applying HRA attribution.
 It preserves each original glTF node name in `za_name`, applies node
 transforms, raises the set by 0.8 m, welds coincident positions within each
 part and uses the existing tissue, Meshopt, LOD and anchor pipelines.
 The source hierarchy and labels guide illustrative tissue assignments.
-The report's `omitted` list names the skin and fat envelope, placenta, mouth,
+The report's `omitted` list names the fat envelope, placenta, mouth,
 adipose samples and separate Allen and Yao specimens. Unmatched structures
 remain visible with a null TA2 code. Translation coverage varies. Check
 `laterality_mismatches` before teaching side-specific anatomy. Source names
