@@ -1002,7 +1002,11 @@ fn write_geometry(
         let lod1_file = format!("shards/{}_lod1.glb", sys.id);
 
         let lod0 = build_system_shard_glb(&lod0_file, &entries, LodLevel::Lod0)?;
-        let lod1 = build_system_shard_glb(&lod1_file, &entries, LodLevel::Lod1)?;
+        let lod1 = if matches!(source, Input::Hra(_, Some(_))) {
+            shard::build_fitted_lod1(&lod1_file, &entries)?
+        } else {
+            build_system_shard_glb(&lod1_file, &entries, LodLevel::Lod1)?
+        };
         let mut extras = Vec::new();
         if options.emit_ultra {
             let path = format!("shards/{}_ultra.glb", sys.id);
@@ -1074,6 +1078,12 @@ fn write_geometry(
         sys.shards.insert(LodLevel::Lod1, lod1.meta);
     }
 
+    if matches!(source, Input::Hra(_, Some(_))) {
+        anyhow::ensure!(
+            total_lod1_tris <= 800_000,
+            "Fitted LOD1 exceeds the mobile budget ({total_lod1_tris} triangles)"
+        );
+    }
     manifest.surface = surface::bake(
         &mut report.surface_inputs,
         &mesh_by_za,

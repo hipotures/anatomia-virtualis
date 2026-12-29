@@ -55,3 +55,12 @@ HRA. The vascular and neural trees are partial and may have gaps near
 the transitions. The donor's retained muscle attachment patches follow
 their parent bones. Only the original source relationships are shown.
 No nerve or attachment relationships are inferred for Denver muscles.
+
+## Rendering budget
+
+Full reconstructions use an 8.7% target for LOD1, preserving the shared
+small-part floor, material boundaries and LOD0 settings. Baking fails above
+800,000 LOD1 triangles across the internal systems. The opaque contour is
+a separate on-demand view. To check both decoded levels, run
+`AV_BAKED_DIR=assets/fitted node scripts/verify_m7.mjs` after the full bake.
+The triangle limit is independent of the physical Quest frame-time test.

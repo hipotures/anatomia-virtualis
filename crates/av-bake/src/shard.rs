@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
+const DEFAULT_LOD1_RATIO: f32 = 0.11;
+
 /// Fixed world-space quantization scale (`0.1 mm` per `i16` unit; covers `±3.2767 m`).
 pub const QUANTIZATION_SCALE: f32 = 1.0e-4;
 
@@ -190,6 +192,10 @@ pub fn analyze_and_populate_surface_attributes(mesh: &mut IndexedMesh) -> MeshAn
 /// multi-tissue material seams (splits into per-tissue buckets simplified with `LockBorder`
 /// so muscle/tendon and bone/cartilage boundaries stay crisp with zero tissue bleed).
 pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
+    reduce(mesh, lod, DEFAULT_LOD1_RATIO)
+}
+
+fn reduce(mesh: &IndexedMesh, lod: LodLevel, lod1_ratio: f32) -> IndexedMesh {
     let raw_tris = mesh.indices.len() / 3;
     if raw_tris == 0 || mesh.positions.is_empty() {
         return mesh.clone();
@@ -200,7 +206,7 @@ pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
         // High detail for desktop & Focus Drill-down
         LodLevel::Lod0 => (48usize, 0.45f32, 0.0012f32, 0.006f32),
         // Quest 3 stereo full-body budget (<= 800k visible tris across all systems)
-        LodLevel::Lod1 => (24usize, 0.11f32, 0.0030f32, 0.018f32),
+        LodLevel::Lod1 => (24usize, lod1_ratio, 0.0030f32, 0.018f32),
     };
 
     // Keep reduction targets tied to the source rather than the denser work mesh.
@@ -333,6 +339,23 @@ pub fn build_system_shard_glb(
     entries: &[ShardMeshEntry<'_>],
     lod: LodLevel,
 ) -> Result<BuiltShard> {
+    build_with_ratio(file_name, entries, lod, DEFAULT_LOD1_RATIO)
+}
+
+// Keep the full-detail target and the small-part floor identical for all catalogs.
+pub(crate) fn build_fitted_lod1(
+    file_name: &str,
+    entries: &[ShardMeshEntry<'_>],
+) -> Result<BuiltShard> {
+    build_with_ratio(file_name, entries, LodLevel::Lod1, 0.087)
+}
+
+fn build_with_ratio(
+    file_name: &str,
+    entries: &[ShardMeshEntry<'_>],
+    lod: LodLevel,
+    lod1_ratio: f32,
+) -> Result<BuiltShard> {
     let mut compressed_bin: Vec<u8> = Vec::new();
     let mut fallback_byte_len: usize = 0;
 
@@ -355,7 +378,7 @@ pub fn build_system_shard_glb(
     let mut pin_anchors_map: HashMap<u32, Vec<PinAnchor>> = HashMap::with_capacity(entries.len());
 
     for entry in entries {
-        let simp = simplify_for_lod(entry.mesh, lod);
+        let simp = reduce(entry.mesh, lod, lod1_ratio);
         let (final_mesh, degen_removed) = filter_post_quantization_degenerates(&simp, entry.mesh)
             .with_context(|| {
             format!(

@@ -111,6 +111,7 @@ if (!fs.existsSync(manifestPath)) {
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 const report = fs.existsSync(reportPath) ? JSON.parse(fs.readFileSync(reportPath, "utf8")) : null;
 assert.equal(manifest.schema_version, 2, "Expected manifest schema_version == 2");
+const fitted = manifest.provenance.dataset_name === "Female reconstruction";
 const byId = new Map(manifest.structures.map((s) => [s.id, s]));
 
 if (manifest.surface) {
@@ -129,7 +130,8 @@ if (manifest.surface) {
     assert.equal(tissue[4 * indices[i+2]], channel);
     channels.add(channel);
   }
-  assert.ok(channels.has(0) && channels.has(1), "Exterior needs skin and clothing");
+  if (fitted) assert.deepEqual([...channels], [9]);
+  else assert.ok(channels.has(0) && channels.has(1), "Exterior needs skin and clothing");
   for (const input of Object.values(report?.surface_inputs ?? {})) {
     if (input.surface_channel != null) assert.ok(channels.has(input.surface_channel));
   }
@@ -292,10 +294,12 @@ const checkTissues = (zaName, expectedIds) => {
   }
 };
 
-checkTissues("Femur.l", [7, 8]); // Bone + Cartilage
+if (fitted) checkTissues("VH_F_femur_L", [7]);
+else checkTissues("Femur.l", [7, 8]); // Bone + Cartilage
 checkTissues("Long head of biceps brachii.l", [1, 2]); // Muscle + Tendon
 checkTissues("Sternocostal head of pectoralis major muscle.l", [1, 2]); // Muscle + Tendon
-checkTissues("Liver", [20, 3]); // OrganParenchyma + Ligament
+if (fitted) checkTissues("VH_F_capsule_of_the_liver", [20]);
+else checkTissues("Liver", [20, 3]); // OrganParenchyma + Ligament
 checkTissues("Superficial transverse metacarpal ligament.l", [3]); // Ligament (NOT Muscle!)
 assert.equal(
   tissuesByZa.get("Superficial transverse metacarpal ligament.l").has(1),
