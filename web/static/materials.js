@@ -67,7 +67,7 @@ export const TISSUE_TABLE = Object.freeze([
   ["#8F4A42", "#B56352", 0.36], // 20: OrganParenchyma
   ["#BA8C89", "#D99E9B", 0.46], // 21: LungBronchi
   ["#C47B6F", "#DF8E7E", 0.36], // 22: MucosaDigestive
-  ["#D4AF69", "#EBC875", 0.38], // 23: Fat
+  ["#D7B38A", "#EBC875", 0.38], // 23: Fat
   ["#8DB4C8", "#72BBE0", 0.18], // 24: EyeCorneaIris
 ]);
 
@@ -409,6 +409,7 @@ if (avSelectFlag > 0.) diffuseColor.rgb = vec3(1.);
     vec4 pal = texture2D(uAvPaletteTex, vec2(uCoord, vCoord));
     baseTissueRgb = pal.rgb;
     avTissueRough = pal.a;
+    if (avTissueId == 23. && uAvPaletteMode < .5) avTissueRough = .58;
   }
 
   // Apply offline local self-cavity AO + discrete 1-ring curvature modulation.
@@ -510,6 +511,13 @@ if (avSelectFlag > 0.) diffuseColor.rgb = vec3(1.);
             avTissueRough = .31 + .075 * crease;
           }
         }
+      } else if (avTissueId == 23. && uAvPaletteMode < .5) {
+        // Rounded lobules and pale septa fade before becoming subpixel.
+        float lobule = avNoise3(avP * 115.) - .5;
+        float grain = avNoise3(avP * 315.) - .5;
+        float septum = 1. - smoothstep(.015,.095,abs(lobule + .18 * grain));
+        avTint += lobule * vec3(.24,.38,.42) + septum * vec3(.045,.072,.10);
+        avHeight = (.00032 * lobule + .00008 * grain - .00012 * septum) * avDetailFade;
       } else {
         avDetailNoise = avNoise3(avP * 55.0) - 0.5;
         avTint = mix(vec3(0.94, 0.93, 0.92), vec3(1.05, 1.05, 1.03), avDetailNoise + 0.5);

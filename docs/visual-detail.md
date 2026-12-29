@@ -119,6 +119,13 @@ The ordinary rollover tint returns when clipping is turned off. Run
 `node scripts/verify_cut_surface.mjs` to compare a fixed LOD1 femur view
 before, during and after hover on desktop and a touch viewport.
 
+## Adipose tissue
+
+Realistic mode uses a softer highlight and a muted beige for class 23,
+including the knee fat pads. At close range the detail shader adds
+procedural lobules and pale septa, including on detailed cut surfaces.
+They illustrate texture only. Atlas and Systems retain their teaching colors.
+
 ## Eyes
 
 The exterior includes the filtered sclera and cornea (channels 3 and 4).

@@ -118,6 +118,10 @@ vec3 avCut(vec3 base, float tid) {
     bundle += strand * vec3(.135,.095,.075);
     float tendon = smoothstep(.48,.98,vAvFlow.w) * (1. - smoothstep(.001,.008,thickness));
     base = mix(bundle, vec3(.69,.56,.42), tendon);
+  } else if (tid == 23.) {
+    float septum = 1. - smoothstep(.012,.085,abs(cloud.r + .18 * grain.g));
+    base *= 1. + cloud.r * vec3(.23,.39,.45) + .21 * grain.g;
+    base = mix(base, vec3(.86,.74,.57), .32 * septum * fine);
   } else if (organ) {
     // Lobular variation on the plane, with finer porous detail in the lung.
     float pore = smoothstep(.14,.35,grain.r + .24 * cloud.b);
