@@ -45,7 +45,13 @@ pub fn calculate(mesh: &mut IndexedMesh, axis: [f32; 3], ends: Option<&Ends>) {
     let mut adjacent = vec![Vec::new(); points.len()];
     let mut tendon = vec![0f32; points.len()];
     let mut counts = vec![0u32; points.len()];
-    for (face, &id) in mesh.indices.chunks_exact(3).zip(&mesh.tri_tissue_ids) {
+    for (face, &id) in mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(&mesh.tri_tissue_ids)
+    {
         for j in 0..3 {
             let i = face[j] as usize;
             adjacent[i].extend([face[(j + 1) % 3] as usize, face[(j + 2) % 3] as usize]);

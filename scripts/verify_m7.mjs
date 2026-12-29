@@ -10,6 +10,7 @@
 //       Biceps Muscle+Tendon, Pectoralis Muscle+Tendon, Liver Organ+Ligament,
 //       Superficial transverse metacarpal ligament -> Ligament, Radial artery vs veins)
 //     - Exact surface `pin_anchors` distance to decoded triangles (`p50 / p95 / max <= 0.5 mm`)
+//     - Optional signed flow, tendon weights and on-demand exterior channel boundaries
 //     - Total LOD1 triangle budget (`<= 800,000`) and shard byte footprint
 
 import assert from "node:assert/strict";
@@ -112,12 +113,37 @@ const report = fs.existsSync(reportPath) ? JSON.parse(fs.readFileSync(reportPath
 assert.equal(manifest.schema_version, 2, "Expected manifest schema_version == 2");
 const byId = new Map(manifest.structures.map((s) => [s.id, s]));
 
+if (manifest.surface) {
+  const meta = manifest.surface;
+  const bytes = fs.readFileSync(path.join(BAKED_DIR, meta.file));
+  const decoded = await decodeShardGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  assert.equal(bytes.length, meta.byte_size);
+  assert.equal(decoded.parts.length, 1);
+  assert.equal(decoded.totalVertices, meta.vertex_count);
+  assert.equal(decoded.totalIndices, 3 * meta.triangle_count);
+  const { indices, tissue } = decoded.parts[0];
+  const channels = new Set();
+  for (let i = 0; i < indices.length; i += 3) {
+    const channel = tissue[4 * indices[i]];
+    assert.equal(tissue[4 * indices[i+1]], channel);
+    assert.equal(tissue[4 * indices[i+2]], channel);
+    channels.add(channel);
+  }
+  assert.ok(channels.has(0) && channels.has(1), "Exterior needs skin and clothing");
+  for (const input of Object.values(report?.surface_inputs ?? {})) {
+    if (input.surface_channel != null) assert.ok(channels.has(input.surface_channel));
+  }
+  console.log(`[PASS] Exterior: ${channels.size} channels, ${meta.triangle_count} triangles, ${bytes.length} bytes`);
+}
+
 const tissuesByZa = new Map(); // za_name -> Set<tissueId> on LOD0
 for (const lod of ["lod1", "lod0"]) {
   let totalTris = 0;
   let totalBytes = 0;
   let degenerateTris = 0;
   let seamBleedTris = 0;
+  let flowParts = 0, flowVertices = 0, blendedVertices = 0;
+  const missingFlow = [];
   let missingAnchors = 0;
   const anchorDistsMm = [];
 
@@ -137,6 +163,23 @@ for (const lod of ["lod1", "lod0"]) {
       const tis = part.tissue;
       const triCount = idx.length / 3;
       totalTris += triCount;
+
+      // Legacy bakes use the manifest PCA axis. Workers must preserve signed
+      // directions and unsigned tendon fractions on every new flow stream.
+      if (part.flow) {
+        const flow = part.flow;
+        assert.ok(flow instanceof Int8Array);
+        assert.equal(flow.length, (pos.length / 3) * 4, `Invalid flow length for ${part.zaName}`);
+        flowParts++;
+        flowVertices += flow.length / 4;
+        for (let i = 0; i < flow.length; i += 4) {
+          const weight = flow[i+3];
+          if (weight < 0 || !(flow[i] || flow[i+1] || flow[i+2])) {
+            assert.fail(`Invalid direction or tendon weight on ${part.zaName} (${lod}, vertex ${i / 4})`);
+          }
+          if (weight > 0 && weight < 127) blendedVertices++;
+        }
+      }
 
       // Check mirrored closed shells independently of the face policy shared by both pickers.
       const checkOrientation = /^Femur\.[lr]$/.test(part.zaName) ||
@@ -179,6 +222,9 @@ for (const lod of ["lod1", "lod0"]) {
       if (checkOrientation) {
         assert.ok(sixVolume > 0 && normalAgreement > 0, `${part.zaName} ${lod} needs outward winding and normals`);
       }
+      if (!part.flow && (partTissues.has(1) || partTissues.has(2))) {
+        missingFlow.push(part.zaName);
+      }
       if (lod === "lod0") {
         tissuesByZa.set(part.zaName, partTissues);
       }
@@ -220,6 +266,11 @@ for (const lod of ["lod1", "lod0"]) {
       `pinDist(mm) p50=${p50.toFixed(3)} p95=${p95.toFixed(3)} max=${maxMm.toFixed(3)}`
   );
 
+  if (flowParts) {
+    console.log(`[METRIC] ${lod.toUpperCase()} flow: parts=${flowParts} vertices=${flowVertices} blended=${blendedVertices}`);
+    assert.deepEqual(missingFlow, [], `Missing _AV_FLOW on muscle or tendon parts (${lod})`);
+    assert.ok(blendedVertices > 0, "Missing smoothed tendon weights");
+  }
   assert.equal(degenerateTris, 0, `${lod} still contains ${degenerateTris} degenerate triangles`);
   assert.equal(seamBleedTris, 0, `${lod} contains ${seamBleedTris} material seam-bleed triangles`);
   assert.equal(missingAnchors, 0, `${lod} has ${missingAnchors} structures without pin_anchors`);
