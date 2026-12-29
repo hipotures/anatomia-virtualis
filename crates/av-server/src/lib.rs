@@ -87,14 +87,12 @@ impl AppState {
         let started = Instant::now();
         let mut versions = HashMap::new();
         let (catalog, manifest_json) = if let Some(m) = manifest {
-            for sys in &m.systems {
-                for meta in sys.shards.values() {
-                    if !meta.sha256.is_empty() {
-                        versions.insert(
-                            meta.file.trim_start_matches('/').to_string(),
-                            short_shard_version(&meta.sha256),
-                        );
-                    }
+            for meta in m.all_shards() {
+                if !meta.sha256.is_empty() {
+                    versions.insert(
+                        meta.file.trim_start_matches('/').to_string(),
+                        short_shard_version(&meta.sha256),
+                    );
                 }
             }
             let bytes = Bytes::from(serde_json::to_vec(&m)?);
@@ -376,7 +374,7 @@ async fn build_info(State(state): State<AppState>) -> Json<Value> {
     match &state.catalog {
         Some(catalog) => {
             let m = catalog.manifest();
-            let shard_count: usize = m.systems.iter().map(|s| s.shards.len()).sum();
+            let shard_count: usize = m.all_shards().count();
             Json(json!({
                 "schema_version": m.schema_version,
                 "loaded": true,
@@ -803,6 +801,7 @@ mod tests {
                     attribution_id: "z-anatomy-bodyparts3d".to_string(),
                 },
             ],
+            surface: None,
             attributions: vec![AttributionRecord {
                 id: "z-anatomy-bodyparts3d".to_string(),
                 title: "Z-Anatomy".to_string(),

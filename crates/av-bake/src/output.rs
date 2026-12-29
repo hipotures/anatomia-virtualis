@@ -41,12 +41,13 @@ pub fn publish<T>(dest: &Path, build: impl FnOnce(&Path) -> Result<T>) -> Result
                             | "build_report.json"
                             | "ATTRIBUTIONS.md"
                             | "macro_source.json"
-                    ) || old
-                        .systems
-                        .iter()
-                        .any(|sys| ["lod0", "lod1", "ultra", "macro"]
+                    ) || (file == "shards/surface.glb" && old.surface.is_some())
+                        || old
+                            .systems
                             .iter()
-                            .any(|level| file == format!("shards/{}_{level}.glb", sys.id))),
+                            .any(|sys| ["lod0", "lod1", "ultra", "macro"]
+                                .iter()
+                                .any(|level| file == format!("shards/{}_{level}.glb", sys.id))),
                     "Refusing to overwrite unrelated file {file}"
                 );
             }

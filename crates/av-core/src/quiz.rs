@@ -384,6 +384,7 @@ mod tests {
                     "Kość strzałkowa",
                 ),
             ],
+            surface: None,
             attributions: vec![],
         })
     }

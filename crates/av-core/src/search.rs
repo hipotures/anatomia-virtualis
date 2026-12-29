@@ -516,6 +516,7 @@ mod tests {
                     "Heart",
                 ),
             ],
+            surface: None,
             attributions: vec![AttributionRecord {
                 id: "z-anatomy-bodyparts3d".to_string(),
                 title: "Z-Anatomy".to_string(),

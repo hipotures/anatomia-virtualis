@@ -74,7 +74,7 @@ pub fn verify(dir: &Path, manifest: &AtlasManifest, release: bool) -> Result<()>
     for name in ["manifest.json", "build_report.json"] {
         ensure!(actual.remove(name), "Missing {name}");
     }
-    let geometry = manifest.systems.iter().any(|sys| !sys.shards.is_empty());
+    let geometry = manifest.all_shards().next().is_some();
     if geometry || release {
         ensure!(
             geometry && actual.remove("ATTRIBUTIONS.md"),
@@ -100,18 +100,18 @@ pub fn verify(dir: &Path, manifest: &AtlasManifest, release: bool) -> Result<()>
                     );
                 }
             }
-            for shard in sys.shards.values() {
-                let name = &shard.file;
-                ensure!(
-                    name.starts_with("shards/") && actual.remove(name),
-                    "Missing or duplicate shard {name}"
-                );
-                let bytes = fs::read(dir.join(name)).with_context(|| name.clone())?;
-                ensure!(
-                    bytes.len() as u64 == shard.byte_size && sha256_hex(&bytes) == shard.sha256,
-                    "Size or digest mismatch for {name}"
-                );
-            }
+        }
+        for shard in manifest.all_shards() {
+            let name = &shard.file;
+            ensure!(
+                name.starts_with("shards/") && actual.remove(name),
+                "Missing or duplicate shard {name}"
+            );
+            let bytes = fs::read(dir.join(name)).with_context(|| name.clone())?;
+            ensure!(
+                bytes.len() as u64 == shard.byte_size && sha256_hex(&bytes) == shard.sha256,
+                "Size or digest mismatch for {name}"
+            );
         }
     }
     ensure!(actual.is_empty(), "Unexpected atlas files {actual:?}");

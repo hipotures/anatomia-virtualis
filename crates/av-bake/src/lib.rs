@@ -13,6 +13,7 @@ mod occlusion;
 pub mod output;
 pub mod shard;
 mod subdivision;
+mod surface;
 
 use anyhow::{Context, Result};
 use av_core::explosion::{ExplosionInput, compute_explosion_vectors};
@@ -412,6 +413,7 @@ pub fn build_catalog(
                         .get(&norm.canonical_key)
                         .map(|row| row.ta2_code.clone()),
                     muscles: Vec::new(),
+                    surface_channel: None,
                 },
             );
             continue;
@@ -578,6 +580,7 @@ pub fn build_catalog(
             license_profile: profile,
         },
         systems,
+        surface: None,
         structures,
         attributions,
     };
@@ -918,6 +921,7 @@ fn write_geometry(
         sys.shards.insert(LodLevel::Lod1, lod1.meta);
     }
 
+    manifest.surface = surface::bake(&mut report.surface_inputs, &mesh_by_za, out_dir)?;
     report.system_stats = stats_list;
     report.total_raw_triangles = total_raw_tris;
     report.total_lod0_triangles = total_lod0_tris;

@@ -572,3 +572,9 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
 @media (max-width: 600px) {
   #practice-actions:not([hidden]) { top: calc(60px + env(safe-area-inset-top)); right: 10px; }
 }
+
+#toggle-surface[hidden] { display: none; }
+#toggle-surface { width: 100%; min-height: 36px; margin: 6px 0; }
+#toggle-surface[aria-pressed="true"] { background: color-mix(in srgb, var(--tm-accent) 25%, transparent); border-color: var(--tm-accent); }
+#toggle-surface[aria-busy="true"] { opacity: .65; }
+@media (pointer: coarse) { #toggle-surface { min-height: 44px; } }

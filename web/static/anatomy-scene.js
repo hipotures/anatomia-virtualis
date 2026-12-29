@@ -1689,6 +1689,7 @@ export class AnatomyScene {
   }
 
   setShowFascia(show, { recordHistory = true } = {}) {
+    this.surface?.set(false);
     const prev = this.state.showFascia;
     const next = Boolean(show);
     if (prev === next) return;
@@ -1706,6 +1707,7 @@ export class AnatomyScene {
   }
 
   setSystemVisible(systemId, visible, { recordHistory = true } = {}) {
+    this.surface?.set(false);
     const prev = Boolean(this.state.systemVisible.get(systemId));
     const next = Boolean(visible);
     this.state.systemVisible.set(systemId, next);
@@ -1725,6 +1727,7 @@ export class AnatomyScene {
   }
 
   setMaxDissectionLayer(layer, { recordHistory = true } = {}) {
+    this.surface?.set(false);
     const clamped = Math.max(0, Math.min(6, Math.round(Number(layer))));
     const prev = this.state.maxDissectionLayer;
     if (clamped === prev) return;
@@ -1745,6 +1748,7 @@ export class AnatomyScene {
   }
 
   setPeelingMode(enabled) {
+    this.surface?.set(false);
     this.state.peelingMode = Boolean(enabled);
     if (!enabled && this._desktopPeel) {
       this._desktopPeel = null;
@@ -1763,6 +1767,7 @@ export class AnatomyScene {
   }
 
   setExamMode(enabled) {
+    this.surface?.set(false);
     this.state.examMode = Boolean(enabled);
     if (this.state.examMode && this.state.hoveredId !== null) {
       this.setHovered(null, null);
@@ -2315,6 +2320,7 @@ export class AnatomyScene {
   }
 
   setDissection(mode, explodeFactor, { frameDesktop = false, fastOnly = false } = {}) {
+    this.surface?.set(false);
     if (this.splitState && (mode !== "assembled" || explodeFactor > 0.01)) {
       this._finalizeClearSplit();
     }
@@ -2332,6 +2338,7 @@ export class AnatomyScene {
    * and gently pull back / return the desktop camera so the full exploded envelope stays framed.
    */
   animateDissection(targetMode, targetFactor, { durationMs = 4000, frameDesktop = true } = {}) {
+    this.surface?.set(false);
     if (this.splitState && (targetMode !== "assembled" || targetFactor > 0.01)) {
       this._finalizeClearSplit();
     }
@@ -2836,6 +2843,7 @@ float avNoise3(vec3 x) {
   sectionPlanes() { return sectionPlanes(this); }
 
   setClipping(axis, pos, flip) {
+    this.surface?.set(false);
     if (this.splitState && axis !== "split") {
       this._finalizeClearSplit({ skipMaterialReset: axis !== "off" });
     }
@@ -3048,6 +3056,7 @@ float avNoise3(vec3 x) {
   }
 
   selectStructure(structureId, { focusCamera = false, fromDepthStack = false } = {}) {
+    if (structureId != null) this.surface?.set(false);
     if (this.state.examMode) return;
     let forceApply = false;
     if (!fromDepthStack && this._depthPickGhosted) {
@@ -3127,6 +3136,7 @@ float avNoise3(vec3 x) {
   }
 
   resetVisibility() {
+    this.surface?.set(false);
     if (this.splitState) this._finalizeClearSplit();
     this.state.isolatedId = null;
     this.state.drilldownRootId = null;
@@ -3389,6 +3399,7 @@ float avNoise3(vec3 x) {
   }
 
   setVisualMode(mode) {
+    this.surface?.set(false);
     this.state.visualMode = mode;
     // Ghost and X-Ray change materials only. Keep the existing split indices.
     for (const id of this.systems.keys()) this._syncSystemRenderMode(id);
@@ -3637,6 +3648,7 @@ float avNoise3(vec3 x) {
   }
 
   setSplitCut(worldNormal, worldPoint, { gapMeters = 0.44, durationMs = 420 } = {}) {
+    this.surface?.set(false);
     if (this.detachedTransforms.size) return false;
     const THREE = this.THREE;
     if (this.state.mode !== "assembled" || this.state.explodeFactor > 0.01) {
@@ -3838,6 +3850,7 @@ float avNoise3(vec3 x) {
   }
 
   pickWithRay(raycaster, { maxDistance = Infinity } = {}) {
+    if (this.surface?.visible) return null;
     if (this.splitState) {
       const sp = this.splitState;
       this.pivotGroup.updateMatrixWorld(true);
@@ -3912,6 +3925,7 @@ float avNoise3(vec3 x) {
    * and speedup verification in `scripts/verify_m6.mjs`.
    */
   pickWithRayReference(raycaster, { maxDistance = Infinity } = {}) {
+    if (this.surface?.visible) return null;
     const targets = [];
     for (const rec of this.systems.values()) {
       if (rec.batchedMesh && (rec.systemShown ?? rec.batchedMesh.visible)) {
@@ -4282,6 +4296,7 @@ float avNoise3(vec3 x) {
   }
 
   pickAllWithRay(raycaster, { maxDistance = Infinity, maxHits = 24 } = {}) {
+    if (this.surface?.visible) return [];
     if (this.splitState) {
       const sp = this.splitState;
       this.pivotGroup.updateMatrixWorld(true);

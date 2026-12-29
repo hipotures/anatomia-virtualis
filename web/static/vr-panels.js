@@ -579,6 +579,14 @@ export class VrPanelRig {
       });
     });
 
+    const surface = m.getSurface?.();
+    if (surface && systems.length === 7) {
+      p.addButton("nav:surface", 32 + colW, y + 3 * 46, colW, 40, "Skin view", {
+        active: surface.requested,
+        onClick: () => surface.set(!surface.requested),
+      });
+    }
+
     // Regional Presets strip at bottom
     const ry = p.ph - 62;
     const presets = [

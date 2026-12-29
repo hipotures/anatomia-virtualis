@@ -11,6 +11,7 @@ import {
   searchStructures,
   sendSessionCommand,
 } from "./api.js";
+import { installSurface } from "./surface.js";
 import { AnatomyScene } from "./anatomy-scene.js";
 import { loadPrefs, nextAnatLang, resetPrefs, savePrefs } from "./i18n.js";
 import { cyclePaletteMode } from "./materials.js";
@@ -1264,6 +1265,7 @@ async function boot() {
         console.error("VR search failed:", err);
       }
     },
+    getSurface: () => scene.surface,
     getSystems: () => systemsMeta,
     isSystemVisible: (id) => Boolean(scene.state.systemVisible.get(id)),
     toggleSystem: (id) => {
@@ -1922,6 +1924,11 @@ async function boot() {
   ui.setBuildHeader(build);
   workerLoader.schemaVersion=manifest.schema_version;
   scene.setManifest(manifest);
+  installSurface(scene, manifest.surface, workerLoader, {
+    busy: () => quiz.isActive() || watch?.running || benchmark?.running,
+    changed: () => panelRig?.markDirty("nav"),
+    error: (msg) => ui.setLoadingStatus(msg),
+  });
   installStudy(scene,manifest,ui,({state,detached,camera})=>{
     scene.clearPin();
     scene.clearReference();

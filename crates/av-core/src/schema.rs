@@ -213,11 +213,21 @@ pub struct AtlasManifest {
     pub schema_version: u32,
     pub provenance: BuildProvenance,
     pub systems: Vec<SystemDef>,
+    /// Optional, non-selectable exterior view. Lazy-loaded independently of LOD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<ShardMeta>,
     pub structures: Vec<StructureRecord>,
     pub attributions: Vec<AttributionRecord>,
 }
 
 impl AtlasManifest {
+    pub fn all_shards(&self) -> impl Iterator<Item = &ShardMeta> {
+        self.systems
+            .iter()
+            .flat_map(|s| s.shards.values())
+            .chain(&self.surface)
+    }
+
     /// Parse a baked manifest from UTF-8 JSON.
     pub fn from_json_str(raw: &str) -> anyhow::Result<Self> {
         let manifest: Self = serde_json::from_str(raw)?;
@@ -288,6 +298,8 @@ pub struct SurfaceInput {
     pub ta2_code: Option<String>,
     /// A shared attachment can supply multiple muscle heads on the same side.
     pub muscles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_channel: Option<u8>,
 }
 
 /// Deterministic build report emitted by `av-bake` alongside `manifest.json`.
@@ -339,6 +351,7 @@ mod tests {
             },
             systems: vec![],
             structures: vec![],
+            surface: None,
             attributions: vec![],
         };
         let raw = manifest.to_json_pretty().expect("serialize manifest");

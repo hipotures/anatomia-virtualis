@@ -48,3 +48,20 @@ a cubic point-normal midpoint, shared across both adjacent triangles, with a
 displacement limited by both face altitudes and 1.2 mm. Meshopt targets remain
 relative to the input triangle count. Flat, sharp, open and non-manifold edges
 stay intact. Ultra and selective macro keep their original topology.
+
+## Skin view
+
+The optional manifest field `surface` uses the existing ShardMeta contract
+and digest validation. This separate aggregate GLB has a private channel in
+the first tissue byte (0 skin, 1 clothing, 2 nails). Source regions are
+listed with `surface_channel` in the build report. The baker welds coincident
+vertices, smooths the skin, rebuilds normals and adds opaque shorts fitted
+to this template. Covered pelvic regions are omitted. This is an illustrative
+exterior, not a closed volume for measurement.
+
+Open **Systems → Skin view** on a phone, use **Skin view** under Anatomical
+Systems on desktop, or use the eighth slot in the XR systems panel. One
+worker request on first use supplies one batch. The view temporarily hides
+the internal atlas and suspends anatomical picking. Toggle it off to resume,
+or select a structure, change a layer or start dissection. The view is local
+and excluded from saved study state. Older atlases omit the switch.
