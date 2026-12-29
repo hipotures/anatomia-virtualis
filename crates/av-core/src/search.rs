@@ -264,6 +264,7 @@ impl AtlasCatalog {
     pub fn search(&self, query: &SearchQuery<'_>) -> Vec<SearchHit> {
         let limit = query.limit.clamp(1, 200);
         let needle = fold_search_text(query.q);
+        let word_prefix = format!(" {needle}");
         let tokens: Vec<&str> = needle.split_whitespace().collect();
 
         let mut scored: Vec<(u16, usize)> = Vec::new();
@@ -285,7 +286,7 @@ impl AtlasCatalog {
             let score = if needle.is_empty() {
                 10
             } else {
-                score_doc(doc, &needle, &tokens, query.lang)
+                score_doc(doc, &needle, &word_prefix, &tokens, query.lang)
             };
 
             if score > 0 {
@@ -325,7 +326,13 @@ impl AtlasCatalog {
     }
 }
 
-fn score_doc(doc: &SearchDoc, needle: &str, tokens: &[&str], lang: SearchLang) -> u16 {
+fn score_doc(
+    doc: &SearchDoc,
+    needle: &str,
+    word_prefix: &str,
+    tokens: &[&str],
+    lang: SearchLang,
+) -> u16 {
     let mut best = 0u16;
 
     if !doc.ta2_lower.is_empty() {
@@ -357,7 +364,7 @@ fn score_doc(doc: &SearchDoc, needle: &str, tokens: &[&str], lang: SearchLang) -
             best = best.max(950);
         } else if field.starts_with(needle) {
             best = best.max(800);
-        } else if field.contains(&format!(" {needle}")) {
+        } else if field.contains(word_prefix) {
             best = best.max(650);
         } else if field.contains(needle) {
             best = best.max(500);
@@ -546,6 +553,18 @@ mod tests {
         });
         assert_eq!(pl_hits.len(), 1);
         assert_eq!(pl_hits[0].id, 1);
+        let word = cat.search(&SearchQuery {
+            q: "udow",
+            lang: SearchLang::Pl,
+            ..Default::default()
+        });
+        assert_eq!(word[0].score, 650);
+        let infix = cat.search(&SearchQuery {
+            q: "dow",
+            lang: SearchLang::Pl,
+            ..Default::default()
+        });
+        assert_eq!(infix[0].score, 500);
 
         // Exact TA2 code lookup
         let code_hits = cat.search(&SearchQuery {
