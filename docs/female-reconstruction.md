@@ -58,7 +58,9 @@ No nerve or attachment relationships are inferred for Denver muscles.
 
 ## Rendering budget
 
-Full reconstructions use an 8.7% target for LOD1, preserving the shared
+Full reconstructions use an 8.7% target for LOD1 except for the narrow
+linea alba, which retains a 45% target to avoid openings at the medial
+edges of the donor aponeuroses. Both levels keep the shared
 small-part floor, material boundaries and LOD0 settings. Baking fails above
 800,000 LOD1 triangles across the internal systems. The opaque contour is
 a separate on-demand view. To check both decoded levels, run
@@ -92,7 +94,8 @@ forearm tissues and calf muscles in particular. The first pass had 13,590
 outside samples out of 241,289. The wrist, fingers, forefoot, medial leg
 and abdominal wall now use additional cross sections. The lumbar fit
 widens and shifts the posterior wall around the fixed HRA vertebrae
-and kidney capsules. M7 checks five anterior and four posterior bands
+and kidney capsules. M7 tests the anterior wall and omentum at 7,676 matched XY positions on
+both levels. It checks four posterior bands
 for gross protrusions at LOD0. The two lateral temporomandibular
 ligaments with conflicting source sides are listed in `omitted`.
 

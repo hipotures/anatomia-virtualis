@@ -1,6 +1,6 @@
 //! Static rest-pose registration for the published Z-Anatomy template.
-//! Station coordinates are in millimetres. The field is shared by all
-//! tissues so coincident source points remain coincident after deformation.
+//! Station coordinates are in millimetres. A shared deformation is
+//! followed by a local seam correction for the linea alba.
 use crate::{
     BakeOptions, LicenseProfile, Ta2Row, attachments, fit, hra, read_geometry, source_catalog,
 };
@@ -237,6 +237,26 @@ fn map(point: Vec3) -> Vec3 {
     core.lerp(arm(p), arm_weight) * 0.001
 }
 
+// The medial edges of the donor aponeuroses leave a narrow gap along
+// the reference omentum. Preserve the organ and fit the linea alba to
+// those edges, allowing for the coarser triangle spacing at LOD1.
+fn register(point: Vec3, name: &str) -> Vec3 {
+    let mut q = map(point);
+    if name == "Linea alba" {
+        let y = q.y * 1000.;
+        let weight = ramp(y, 817., 865.) * (1. - ramp(y, 1018., 1070.));
+        let mid = mix(y, &[[865., -9.], [970., -8.], [1096., -7.]])[1];
+        let dx = q.x * 1000. - mid;
+        q.x += 0.003 * weight * (dx / 3.).clamp(-1., 1.);
+        q.z += weight
+            * mix(
+                y,
+                &[[865., 0.008], [932., 0.007], [975., 0.004], [1018., 0.006]],
+            )[1];
+    }
+    q
+}
+
 fn missing(obj: &RawObjectMeta) -> bool {
     let name = obj.za_name.trim_end_matches(".l").trim_end_matches(".r");
     let has = |col: &str| obj.za_collections.iter().any(|c| c == col);
@@ -420,7 +440,7 @@ pub fn add(
         .filter(|l| selected.contains(&l.owner))
     {
         for p in leader.points.iter_mut().chain([&mut leader.origin]) {
-            *p = map(Vec3::from(*p)).into();
+            *p = register(Vec3::from(*p), &leader.owner).into();
         }
         scene.0.leaders.push(leader);
     }
@@ -452,7 +472,7 @@ pub fn add(
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = -min;
         for pos in &mut ext.mesh.positions {
-            let q = map(Vec3::from(*pos));
+            let q = register(Vec3::from(*pos), name);
             ensure!(q.is_finite(), "Invalid donor point on {name}");
             min = min.min(q);
             max = max.max(q);

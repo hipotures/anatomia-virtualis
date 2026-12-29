@@ -138,7 +138,6 @@ if (manifest.surface) {
   console.log(`[PASS] Exterior: ${channels.size} channels, ${meta.triangle_count} triangles, ${bytes.length} bytes`);
 }
 
-const wall = Array(5).fill(-Infinity), omentum = Array(5).fill(-Infinity);
 const back = Array(4).fill(Infinity), renal = Array(4).fill(Infinity);
 
 // Two posterior bands per side where the renal capsules previously
@@ -154,22 +153,36 @@ function sampleFlanks(part) {
   }
 }
 
-// Compare anterior extents in thin bands on the full-resolution mesh.
-// This catches a draped omentum covering the anterior abdominal wall.
-// Overlapping height ranges alone do not prove local surface clearance.
-function sampleAbdomen(part) {
+// Compare the nearest front-facing triangles on the same 2 mm grid.
+// Independent extrema miss narrow openings at the linea alba.
+function sampleAbdomen(part, wall, omentum) {
   const target = part.zaName === "VH_F_omentum" ? omentum : wall;
-  if (target === wall && !/^Rectus abdominis muscle\.[lr]$/.test(part.zaName)) return;
-  for (let k=0; k<part.positions.length; k+=3) {
-    const x = part.positions[k] * 1000, y = part.positions[k+1] * 1000;
-    if (Math.abs(x + 8) > 46) continue;
-    const i = Math.floor((y-870)/30);
-    if (i>=0 && i<target.length) target[i] = Math.max(target[i], part.positions[k+2]);
+  if (target === wall && !/^(Rectus abdominis|Linea alba|External abdominal oblique|Internal abdominal oblique|Transversus abdominis)/.test(part.zaName)) return;
+  const { positions: p, indices } = part;
+  for (let k=0; k<indices.length; k+=3) {
+    const a=indices[k]*3, b=indices[k+1]*3, c=indices[k+2]*3;
+    const ax=p[a]*1000, bx=p[b]*1000, cx=p[c]*1000;
+    const ay=p[a+1]*1000, by=p[b+1]*1000, cy=p[c+1]*1000;
+    const det=(bx-ax)*(cy-ay)-(cx-ax)*(by-ay);
+    if (det<=0) continue;
+    const xmin=Math.max(-108, 2*Math.ceil(Math.min(ax,bx,cx)/2));
+    const ymin=Math.max(870, 2*Math.ceil(Math.min(ay,by,cy)/2));
+    for (let x=xmin; x<=Math.min(92,Math.max(ax,bx,cx)); x+=2) {
+      for (let y=ymin; y<=Math.min(1020,Math.max(ay,by,cy)); y+=2) {
+        const u=((x-ax)*(cy-ay)-(y-ay)*(cx-ax))/det;
+        const v=((bx-ax)*(y-ay)-(by-ay)*(x-ax))/det;
+        if (u<0 || v<0 || u+v>1) continue;
+        const key=x*2000+y;
+        const z=(1-u-v)*p[a+2]+u*p[b+2]+v*p[c+2];
+        target.set(key, Math.max(target.get(key) ?? -Infinity, z));
+      }
+    }
   }
 }
 
 const tissuesByZa = new Map(); // za_name -> Set<tissueId> on LOD0
 for (const lod of ["lod1", "lod0"]) {
+  const wall = new Map(), omentum = new Map();
   let totalTris = 0;
   let totalBytes = 0;
   let degenerateTris = 0;
@@ -190,9 +203,9 @@ for (const lod of ["lod1", "lod0"]) {
 
     for (const part of decoded.parts) {
       assert.equal(part.hasTissueAttribute, true, `${sys.id} (${lod}) missing _AV_TISSUE`);
-      if (fitted && lod === "lod0") {
-        sampleAbdomen(part);
-        sampleFlanks(part);
+      if (fitted) {
+        sampleAbdomen(part, wall, omentum);
+        if (lod === "lod0") sampleFlanks(part);
       }
       const pos = part.positions;
       const idx = part.indices;
@@ -307,6 +320,11 @@ for (const lod of ["lod1", "lod0"]) {
     assert.deepEqual(missingFlow, [], `Missing _AV_FLOW on muscle or tendon parts (${lod})`);
     assert.ok(blendedVertices > 0, "Missing smoothed tendon weights");
   }
+  if (fitted) {
+    assert.ok(omentum.size > 6500, "Missing omentum coverage");
+    const exposed = [...omentum].filter(([key,z]) => !(wall.get(key) > z));
+    assert.equal(exposed.length, 0, lod + " exposed omentum rays: " + exposed.length);
+  }
   assert.equal(degenerateTris, 0, `${lod} still contains ${degenerateTris} degenerate triangles`);
   assert.equal(seamBleedTris, 0, `${lod} contains ${seamBleedTris} material seam-bleed triangles`);
   assert.equal(missingAnchors, 0, `${lod} has ${missingAnchors} structures without pin_anchors`);
@@ -317,8 +335,6 @@ for (const lod of ["lod1", "lod0"]) {
 }
 
 if (fitted) {
-  assert.ok(wall.every((z,i) => Number.isFinite(omentum[i]) && z > omentum[i]),
-    "Inspect abdominal wall and omentum extents " + JSON.stringify({wall, omentum}));
   assert.ok(back.every((z,i) => Number.isFinite(renal[i]) && z < renal[i]),
     "Inspect posterior wall and kidney extents " + JSON.stringify({back, renal}));
 }

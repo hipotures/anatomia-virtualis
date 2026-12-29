@@ -339,7 +339,7 @@ pub fn build_system_shard_glb(
     entries: &[ShardMeshEntry<'_>],
     lod: LodLevel,
 ) -> Result<BuiltShard> {
-    build_with_ratio(file_name, entries, lod, DEFAULT_LOD1_RATIO)
+    build_with_ratio(file_name, entries, lod, |_| DEFAULT_LOD1_RATIO)
 }
 
 // Keep the full-detail target and the small-part floor identical for all catalogs.
@@ -347,14 +347,18 @@ pub(crate) fn build_fitted_lod1(
     file_name: &str,
     entries: &[ShardMeshEntry<'_>],
 ) -> Result<BuiltShard> {
-    build_with_ratio(file_name, entries, LodLevel::Lod1, 0.087)
+    build_with_ratio(file_name, entries, LodLevel::Lod1, |name| {
+        // The narrow anterior seam loses up to 11 mm of depth at 8.7%.
+        // Keep the detail target for this one strip on the fitted body.
+        if name == "Linea alba" { 0.45 } else { 0.087 }
+    })
 }
 
 fn build_with_ratio(
     file_name: &str,
     entries: &[ShardMeshEntry<'_>],
     lod: LodLevel,
-    lod1_ratio: f32,
+    lod1_ratio: impl Fn(&str) -> f32,
 ) -> Result<BuiltShard> {
     let mut compressed_bin: Vec<u8> = Vec::new();
     let mut fallback_byte_len: usize = 0;
@@ -378,7 +382,7 @@ fn build_with_ratio(
     let mut pin_anchors_map: HashMap<u32, Vec<PinAnchor>> = HashMap::with_capacity(entries.len());
 
     for entry in entries {
-        let simp = reduce(entry.mesh, lod, lod1_ratio);
+        let simp = reduce(entry.mesh, lod, lod1_ratio(entry.za_name));
         let (final_mesh, degen_removed) = filter_post_quantization_degenerates(&simp, entry.mesh)
             .with_context(|| {
             format!(
