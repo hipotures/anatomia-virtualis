@@ -102,6 +102,12 @@ async function boot() {
       renderStudyCard(scene,ui,currentDetail.structure,ui.els.inspectorBody,currentDetail.study);
   }
 
+  function setCutaneousVisible(show) {
+    if (!quiz.isActive()) scene.setCutaneousVisible(show);
+    ui.els.toggleCutaneous.checked = !scene.state.hideCutaneous;
+    panelRig?.markDirty("nav");
+  }
+
   function syncDissectionControls() {
     ui.setSpreadLayoutState(scene.state.mode, scene.state.spreadLayout);
     ui.setLayerState(scene.state.maxDissectionLayer);
@@ -109,6 +115,7 @@ async function boot() {
     ui.setPeelModeState(scene.state.peelMode);
     ui.setPoseState(scene.state.bodyPose);
     ui.setFasciaState(scene.state.showFascia);
+    ui.els.toggleCutaneous.checked = !scene.state.hideCutaneous;
     ui.syncSystemCheckboxes(scene.state.systemVisible);
     ui.setHistoryState(scene.history.summary(), scene.detachedTransforms.size);
     renderCurrentInspector();
@@ -947,6 +954,7 @@ async function boot() {
       persistPrefs({ palette });
       panelRig?.markDirty("ctrl");
     },
+    onToggleCutaneous: setCutaneousVisible,
     onToggleFascia: (explicitVal) => {
       const next = typeof explicitVal === "boolean" ? explicitVal : !scene.state.showFascia;
       scene.setShowFascia(next);
@@ -1278,6 +1286,8 @@ async function boot() {
         console.error("VR search failed:", err);
       }
     },
+    hasCutaneousNerves: () => scene.hasCutaneousNerves,
+    toggleCutaneous: () => setCutaneousVisible(scene.state.hideCutaneous),
     getSurface: () => scene.surface,
     getSystems: () => systemsMeta,
     isSystemVisible: (id) => Boolean(scene.state.systemVisible.get(id)),
@@ -1972,6 +1982,7 @@ async function boot() {
   }
   workerLoader.schemaVersion=manifest.schema_version;
   scene.setManifest(manifest);
+  document.getElementById("cutaneous-row").hidden = !scene.hasCutaneousNerves;
   installTemporal(scene, () => watch?.running || benchmark?.running);
   installSurface(scene, manifest.surface, workerLoader, {
     busy: () => quiz.isActive() || watch?.running || benchmark?.running,

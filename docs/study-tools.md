@@ -67,6 +67,16 @@ a named nervous structure on the same side and stores its ID under
 branches. The `action` field records the source material's functional group.
 The gold nerve overlay follows the current LOD in desktop, phone and XR views.
 
+**Cutaneous nerves** in Anatomical systems and the XR navigation panel
+controls the fine yellow branches that can appear suspended when the
+surrounding tissue is absent. It starts on. Switching it off filters
+nerve tissue with the standalone word `cutaneous` in the original
+Z-Anatomy label. This covers 34 structures in each full donor and fitted
+catalog. The switch is absent on the HRA-only view. Selecting a branch
+from search or locking it overrides this filter. The quiz temporarily
+shows the branches. Saved preparations preserve the switch, and older
+preparations show the branches by default.
+
 ## Landmarks
 
 Use the **Landmarks** menu in the inspector to show one point on a selected

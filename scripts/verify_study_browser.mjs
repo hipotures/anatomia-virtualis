@@ -21,10 +21,52 @@ try {
       },name);
       await page.waitForFunction(name=>document.getElementById("inspector-body").textContent.includes(name),name);
     };
+    const checkCutaneous = async () => {
+      const readVisibility = () => page.evaluate(() => {
+        const { scene, manifest, ui } = __AV__;
+        const rec = scene.systems.get("nervous");
+        const visible = name => {
+          const part = manifest.structures.find(s=>s.za_name===name);
+          return rec.batchedMesh.getVisibleAt(rec.batchIndexByStructureId.get(part.id));
+        };
+        return [ui.els.toggleCutaneous.checked, visible("Lateral femoral cutaneous nerve.l"), visible("Femoral nerve.l")];
+      });
+      assert.equal(await page.locator("#cutaneous-row").evaluate(el=>el.hidden),false);
+      assert.deepEqual(await readVisibility(),[true,true,true]);
+      await page.locator("#toggle-cutaneous").evaluate(el=>el.click());
+      assert.deepEqual(await readVisibility(),[false,false,true]);
+      await page.evaluate(()=>__AV__.ui.handlers.onUndo());
+      assert.deepEqual(await readVisibility(),[true,true,true]);
+      await page.evaluate(()=>__AV__.ui.handlers.onRedo());
+      assert.deepEqual(await readVisibility(),[false,false,true]);
+      await page.evaluate(()=>__AV__.ui.handlers.onSearch("6521"));
+      await page.locator("#search-results button").filter({hasText:"TA2:6521"}).first().evaluate(el=>el.click());
+      assert.equal(await page.evaluate(()=>{
+        const s = __AV__.scene, rec = s.systems.get("nervous");
+        return rec.batchedMesh.getVisibleAt(rec.batchIndexByStructureId.get(s.state.selectedId));
+      }),true);
+      await page.evaluate(()=>__AV__.scene.selectStructure(null));
+      assert.deepEqual(await readVisibility(),[false,false,true]);
+      await page.evaluate(()=>__AV__.ui.handlers.onStartQuiz("find_structure","nervous"));
+      await page.waitForFunction(()=>__AV__.quiz.isActive());
+      assert.deepEqual(await readVisibility(),[true,true,true]);
+      await page.evaluate(()=>__AV__.ui.handlers.onStopQuiz());
+      assert.deepEqual(await readVisibility(),[false,false,true]);
+      await page.evaluate(()=>{
+        const nav = __AV__.vr.panelRig.panels.nav;
+        nav.redraw();
+        const button = nav.widgets.find(w=>w.id==="nav:cutaneous");
+        const hit = nav.hitTestUv({ x:(button.x+button.w/2)/nav.pw, y:1-(button.y+button.h/2)/nav.ph });
+        if (hit?.widget !== button || button.active) throw Error("XR cutaneous switch unavailable");
+        button.onClick();
+      });
+      assert.deepEqual(await readVisibility(),[true,true,true]);
+    };
     try {
       await page.goto(base);
       await ready();
       assert.equal(await page.evaluate(()=>__AV__.manifest.study),undefined);
+      await checkCutaneous();
       await pick("Vastus lateralis muscle.l");
       assert.match(await page.locator(".av-reading-link").getAttribute("href"),/Quadriceps_femoris_muscle/);
       const toggle = pattern => page.locator("#inspector-body button").filter({hasText:pattern}).first().evaluate(b=>b.click());
@@ -44,6 +86,7 @@ try {
       const link = page.locator("#atlas-picker a[data-atlas=female]");
       await Promise.all([page.waitForURL(/atlas=female/), link.evaluate(a=>a.click())]);
       await ready();
+      assert.equal(await page.locator("#cutaneous-row").evaluate(el=>el.hidden),true);
       await pick("VH_F_left_ovary");
       await page.evaluate(()=>__AV__.scene.surface.set(true));
       await page.waitForFunction(()=>__AV__.scene.surface.visible);
@@ -61,6 +104,7 @@ try {
         await ready();
         assert.equal(await page.evaluate(()=>__AV__.manifest.provenance.dataset_name),"Female reconstruction");
         assert.equal(await fitted.getAttribute("aria-current"), "page");
+        await checkCutaneous();
         assert.equal(await page.locator("#fit-notice").evaluate(el=>el.hidden),false);
         const label = page.locator("[data-registration]");
         await pick("VH_F_left_ovary");

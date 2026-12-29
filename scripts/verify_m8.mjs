@@ -107,6 +107,16 @@ console.log("[PASS] DissectionHistory (Undo/Redo, coalesce, branch prune, 100-st
   assert.equal(isStructureVisible(selectedMuscle, baseState), true, "Selected structure must remain visible");
   assert.equal(isStructureVisible(peeledBone, baseState), false, "Peeled structure must hide");
 
+  const nerve = { id: 41, system_id: "nervous", primary_tissue: 16, za_name: "Lateral femoral cutaneous nerve.l" };
+  const nerves = { ...baseState, systemVisible: new Map([["nervous", true]]), maxDissectionLayer: 6 };
+  assert.equal(isStructureVisible(nerve, nerves), true);
+  nerves.hideCutaneous = true;
+  assert.equal(isStructureVisible(nerve, nerves), false);
+  assert.equal(isStructureVisible({ ...nerve, za_name: "Musculocutaneous nerve.l" }, nerves), true);
+  assert.equal(isStructureVisible(nerve, { ...nerves, selectedId: 41 }), true);
+  assert.equal(isStructureVisible(nerve, { ...nerves, lockedIds: new Set([41]) }), true);
+  assert.equal(isStructureVisible(nerve, { ...nerves, selectedId: 41, hiddenIds: new Set([41]) }), false);
+
   const isoState = { ...baseState, isolatedId: 2 };
   assert.equal(isStructureVisible(deepMuscle, isoState), true, "Isolate overrides layer slider");
   assert.equal(isStructureVisible(bone, isoState), false);

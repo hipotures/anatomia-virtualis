@@ -2,6 +2,7 @@ import { collectLocalExplodeSet } from "./dissection.js";
 const flags = [
   "ghostOthers",
   "showFascia",
+  "hideCutaneous",
   "clipFlip",
   "secondFlip",
   "box",
@@ -93,6 +94,10 @@ export function decodePreparation(doc, scene, manifest) {
     state = {};
   check(s && typeof doc.notes === "string" && doc.notes.length <= 8192);
   for (const field of flags) {
+    if (field === "hideCutaneous" && s[field] === undefined) {
+      state[field] = false;
+      continue;
+    }
     check(typeof s[field] === "boolean");
     state[field] = s[field];
   }

@@ -581,8 +581,15 @@ export class VrPanelRig {
     });
 
     const surface = m.getSurface?.();
+    const cutaneous = m.hasCutaneousNerves?.();
+    const lastRow = y + 3 * 46;
+    const skinWidth = cutaneous ? 126 : colW;
+    if (cutaneous && systems.length === 7) {
+      p.addButton("nav:cutaneous", 32 + colW, lastRow, surface ? colW - skinWidth - 8 : colW, 40,
+        m.t("lblCutaneous"), { active: !m.getSceneState().hideCutaneous, onClick: m.toggleCutaneous });
+    }
     if (surface && systems.length === 7) {
-      p.addButton("nav:surface", 32 + colW, y + 3 * 46, colW, 40, "Skin view", {
+      p.addButton("nav:surface", 32 + 2 * colW - skinWidth, lastRow, skinWidth, 40, "Skin view", {
         active: surface.requested,
         onClick: () => surface.set(!surface.requested),
       });

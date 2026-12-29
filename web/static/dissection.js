@@ -522,6 +522,13 @@ export function computeDrilldownFraming(
   return { centroid, diag, scale, rootPos };
 }
 
+// Use the original structure label. A musculocutaneous trunk is not a
+// cutaneous branch, and translated display names can change with language.
+export function isCutaneousNerve(structure) {
+  return structure?.system_id === "nervous" && structure.primary_tissue === 16 &&
+    /\bcutaneous\b/i.test(structure.za_name);
+}
+
 /**
  * Evaluate visibility for a single anatomical structure using explicit filter precedence:
  * 1. Focus Drill-down set
@@ -529,7 +536,7 @@ export function computeDrilldownFraming(
  * 3. System visibility toggle
  * 4. Explicit hidden set (peeled/hidden structures)
  * 5. Anatomical dissection layer slider (`maxDissectionLayer`, protecting locked/selected structures)
- * 6. Deep fascia envelope toggle (`showFascia === false`)
+ * 6. Fascia and cutaneous nerve switches, with selection and lock overrides
  */
 export function isStructureVisible(structure, state) {
   if (state.compareIds) return state.compareIds.has(structure.id);
@@ -567,6 +574,7 @@ export function isStructureVisible(structure, state) {
     }
   }
 
+  if (state.hideCutaneous && !isSelected && !isLocked && isCutaneousNerve(structure)) return false;
   if (state.showFascia === false && structure.primary_tissue === 4 && !isSelected && !isLocked) {
     return false;
   }

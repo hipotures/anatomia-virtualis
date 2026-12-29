@@ -586,6 +586,8 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+#cutaneous-row[hidden] { display: none; }
+#cutaneous-row { margin-bottom: 6px; }
 #atlas-picker:not([hidden]) {
   display: flex;
   flex-wrap: wrap;

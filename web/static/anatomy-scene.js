@@ -16,6 +16,7 @@ import {
   computeFreehandClippingPlane,
   computeStructureOffset,
   computeSystemSpreadOffset,
+  isCutaneousNerve,
   isStructureVisible,
 } from "./dissection.js";
 import {
@@ -118,6 +119,7 @@ export class AnatomyScene {
       passthroughActive: false,
       environment: "studio", // "studio" | "theatrum"
       palette: "realistic", // "realistic" | "atlas" | "system"
+      hideCutaneous: false,
       showFascia: false, // Hide deep fascia envelopes by default to reveal red muscles + cream tendons
       heightPreset: "1.75", // "1.65" | "1.75" | "1.85" | "raw"
     };
@@ -1449,6 +1451,7 @@ export class AnatomyScene {
         loadedLod: null,
       });
     }
+    this.hasCutaneousNerves = manifest.structures.some(isCutaneousNerve);
     this._canonicalPivot = computeCanonicalAnatomyPivot(manifest.structures);
     this._modelFootLocalY = 0; // Normalized to exact y = 0 inside rootGroup via pivotGroup
     this.telemetry.rawBakedHeightM = Number(this._canonicalPivot.rawHeight.toFixed(4));
@@ -1715,6 +1718,20 @@ export class AnatomyScene {
       this.callbacks.onHistoryChange?.(this.history.summary());
     }
     this.applyVisibilityAndHighlights();
+  }
+
+  setCutaneousVisible(show) {
+    const before = this.state.hideCutaneous;
+    const after = !show;
+    if (before === after) return;
+    this.surface?.set(false);
+    this.state.hideCutaneous = after;
+    this.history.push({
+      type: "cutaneous", before, after,
+      label: show ? "Show cutaneous nerves" : "Hide cutaneous nerves",
+    });
+    this.callbacks.onHistoryChange?.(this.history.summary());
+    this.applyVisibilityAndHighlights("nervous");
   }
 
   setSystemVisible(systemId, visible, { recordHistory = true } = {}) {
@@ -2260,6 +2277,10 @@ export class AnatomyScene {
       case "layer":
         this.state.maxDissectionLayer = val;
         this.applyVisibilityAndHighlights();
+        break;
+      case "cutaneous":
+        this.state.hideCutaneous = Boolean(val);
+        this.applyVisibilityAndHighlights("nervous");
         break;
       case "fascia":
         this.state.showFascia = Boolean(val);
@@ -3095,6 +3116,7 @@ float avNoise3(vec3 x) {
     if (
       forceApply ||
       this.state.maxDissectionLayer < 6 ||
+      (this.state.hideCutaneous && (isCutaneousNerve(prevRec) || isCutaneousNerve(nextRec))) ||
       (this.state.showFascia === false &&
         (prevRec?.primary_tissue === 4 || nextRec?.primary_tissue === 4))
     ) {
@@ -3158,6 +3180,7 @@ float avNoise3(vec3 x) {
 
   resetVisibility() {
     this.surface?.set(false);
+    this.state.hideCutaneous = false;
     if (this.splitState) this._finalizeClearSplit();
     this.state.isolatedId = null;
     this.state.drilldownRootId = null;

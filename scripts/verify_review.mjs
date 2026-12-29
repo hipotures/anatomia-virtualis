@@ -159,6 +159,12 @@ try {
       check(decodePreparation(doc, s, manifest).state.clipAxis === axis, "Clip round trip " + axis);
     }
     console.log("PASS preparation clip round trips");
+    s.setCutaneousVisible(false);
+    const saved = capture(s, manifest, "");
+    check(decodePreparation(saved, s, manifest).state.hideCutaneous === true, "Missing nerve filter");
+    delete saved.state.hideCutaneous;
+    check(decodePreparation(saved, s, manifest).state.hideCutaneous === false, "Legacy nerve filter");
+    s.setCutaneousVisible(true);
 
     const command = cmd => __AV__.remoteSse.onCommand(cmd);
     command({ type: "clip", axis: "x", pos: 0.5 });

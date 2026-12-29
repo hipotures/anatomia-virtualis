@@ -48,6 +48,7 @@ export class AtlasUI {
       poseButtons: document.querySelectorAll("[data-pose]"),
       lodButtons: document.querySelectorAll("[data-lod]"),
       paletteButtons: document.querySelectorAll("[data-palette]"),
+      toggleCutaneous: document.getElementById("toggle-cutaneous"),
       toggleFascia: document.getElementById("toggle-fascia"),
       systemsList: document.getElementById("systems-list"),
       regionsList: document.getElementById("regions-list"),
@@ -163,6 +164,9 @@ export class AtlasUI {
         this.handlers.onPaletteChange?.(btn.dataset.palette);
       });
     }
+    this.els.toggleCutaneous?.addEventListener("change", () => {
+      this.handlers.onToggleCutaneous?.(this.els.toggleCutaneous.checked);
+    });
     this.els.toggleFascia?.addEventListener("change", () => {
       this.handlers.onToggleFascia?.(this.els.toggleFascia.checked);
     });
@@ -497,6 +501,7 @@ export class AtlasUI {
   setExamMode(enabled) {
     this.examMode = Boolean(enabled);
     this.els.searchInput.disabled = this.examMode;
+    this.els.toggleCutaneous.disabled = this.examMode;
     if (enabled) this.renderSearchResults([]);
     document.body.classList.toggle("av-quizzing",this.examMode);
     if (this.examMode && this.els.hoverPill) {
