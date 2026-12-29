@@ -87,6 +87,14 @@ try {
     const visceral = s.systems.get(liver.system_id);
     const split = () => s.setSplitCut([1, 0, 0], world(0, 0.85, 0).toArray());
     check(split(), "Split failed");
+    let splitBytes = 0, fullBytes = 0;
+    for (const rec of s.systems.values()) {
+      splitBytes += rec.splitIndexArrayB.byteLength;
+      fullBytes += rec.fastIndexArray.byteLength;
+      check(rec.splitMeshB.geometry.drawRange.count <= rec.splitIndexArrayB.length, "Split index overflow");
+    }
+    check(splitBytes < fullBytes, "Split allocated full B buffers");
+    console.log("PASS split index bytes", splitBytes, "of", fullBytes);
     s.splitState.currentGap = 0.44;
     s._syncSplitHalves();
     s.setHovered(id, { x: 300, y: 200 });
@@ -95,6 +103,8 @@ try {
     s.setHovered(null, null);
     s.pullOutOrgan(id);
     check(!s.splitState && !split(), "Detached split was allowed");
+    check([...s.systems.values()].every(r=>!r.splitMeshB && !r.splitIndexArrayB && !r.splitVertexSides),
+      "Retained secondary cut buffers");
     s.returnAllOrgans({ animate: false });
     check(split(), "Split failed after return");
     s.clearSplitCut({ animate: false });

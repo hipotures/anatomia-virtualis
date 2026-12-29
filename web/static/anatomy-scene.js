@@ -1493,15 +1493,7 @@ export class AnatomyScene {
     }
   }
 
-  /**
-   * Mount a decoded shard payload from `ShardWorkerLoader` into a single `THREE.BatchedMesh`.
-   */
-  mountSystemShard(systemId, lod, decoded) {
-    const THREE = this.THREE;
-    const rec = this.systems.get(systemId);
-    if (!rec) return;
-
-    // Dispose previous LOD BatchedMesh & shared-VBO fastMesh cleanly if upgrading/downgrading LOD.
+  _releaseSplitMesh(rec) {
     if (rec.splitMeshB) {
       this.pivotGroup.remove(rec.splitMeshB);
       const sGeo = rec.splitMeshB.geometry;
@@ -1515,6 +1507,18 @@ export class AnatomyScene {
       rec.splitIndexArrayB = null;
       rec.splitVertexSides = null;
     }
+  }
+
+  /**
+   * Mount a decoded shard payload from `ShardWorkerLoader` into a single `THREE.BatchedMesh`.
+   */
+  mountSystemShard(systemId, lod, decoded) {
+    const THREE = this.THREE;
+    const rec = this.systems.get(systemId);
+    if (!rec) return;
+
+    // Drop the second half before disposing the shared vertex buffers.
+    this._releaseSplitMesh(rec);
     if (rec.fastMesh) {
       this.pivotGroup.remove(rec.fastMesh);
       const fGeo = rec.fastMesh.geometry;
@@ -3621,6 +3625,16 @@ float avNoise3(vec3 x) {
       rec.splitSolidMatB.side = splitSide;
     }
     rec.splitGhostMatB ??= this._createGhost(rec, { splitB: true });
+    // The plane is fixed in atlas space during opening. Include hidden
+    // structures so later reveals never overrun B or require resizing.
+    let capacity = 0, overlap = false;
+    for (const [id, range] of rec.partIndexRanges) {
+      if (this._splitCulledIdsB.has(id)) continue;
+      capacity += range.indexCount;
+      if (!this._splitCulledIdsA.has(id)) overlap = true;
+    }
+    if (!overlap) this.splitState.pendingSystems.delete(systemId);
+    if (rec.splitMeshB && rec.splitIndexArrayB.length < capacity) this._releaseSplitMesh(rec);
     if (!rec.splitMeshB) {
       // Share vertex buffers with half A, but submit a separate range of indices.
       const srcFastGeo = rec.fastMesh.geometry;
@@ -3631,7 +3645,7 @@ float avNoise3(vec3 x) {
       splitGeoB.setAttribute("avExplode", srcFastGeo.getAttribute("avExplode"));
       splitGeoB.setAttribute("avAxis", srcFastGeo.getAttribute("avAxis"));
       const srcIdx = rec.batchedMesh.geometry.getIndex();
-      const splitIndexArrayB = new srcIdx.array.constructor(srcIdx.array.length);
+      const splitIndexArrayB = new srcIdx.array.constructor(Math.max(3, capacity));
       splitGeoB.setIndex(new THREE.BufferAttribute(splitIndexArrayB, 1).setUsage(THREE.DynamicDrawUsage));
       splitGeoB.setDrawRange(0, 0);
 
@@ -3644,9 +3658,9 @@ float avNoise3(vec3 x) {
       meshB.visible = false;
       rec.splitMeshB = meshB;
       rec.splitIndexArrayB = splitIndexArrayB;
-      rec.splitVertexSides = new Uint8Array(srcFastGeo.getAttribute("position").count);
       this.pivotGroup.add(meshB);
     }
+    if (overlap) rec.splitVertexSides ??= new Uint8Array(rec.fastMesh.geometry.attributes.position.count);
   }
 
   _computeSplitCullSets() {
@@ -3746,10 +3760,10 @@ float avNoise3(vec3 x) {
       planeB: this._splitPlaneB,
     };
 
+    this._computeSplitCullSets();
     for (const systemId of this.systems.keys()) {
       this._ensureSplitMeshB(systemId);
     }
-    this._computeSplitCullSets();
     this._materialsClipMode = "off"; // Force one-time material bind to split planes
     this._applySplitMaterialsOnce();
     this._syncSplitHalves();
@@ -3783,10 +3797,7 @@ float avNoise3(vec3 x) {
       this.selectedHighlightMeshB = null;
     }
     for (const rec of this.systems.values()) {
-      if (rec.splitMeshB) {
-        rec.splitMeshB.visible = false;
-        rec.splitMeshB.position.set(0, 0, 0);
-      }
+      this._releaseSplitMesh(rec);
       if (rec.fastMesh) {
         rec.fastMesh.position.set(0, 0, 0);
       }
