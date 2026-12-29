@@ -6,6 +6,7 @@
 //! simplification, `EXT_meshopt_compression` + `KHR_mesh_quantization` shard emission,
 //! and 2-stage explosion vector precomputation.
 
+mod attachments;
 pub mod attributions;
 pub mod output;
 pub mod shard;
@@ -361,6 +362,7 @@ pub fn build_catalog(
         ta2_lookup.insert(fold_search_text(&row.name_la), row);
     }
 
+    let mut surface_inputs = BTreeMap::new();
     let mut filtered_counts = raw_meta.filtered_counts.clone();
     let mut orphans = Vec::new();
     let mut excluded = Vec::new();
@@ -394,6 +396,23 @@ pub fn build_catalog(
             continue;
         }
 
+        if let Some(collection @ (attachments::PATCHES | attachments::REGIONS)) =
+            obj.root_system_collection.as_deref()
+        {
+            used_attributions.insert(license.attribution_id.to_owned());
+            surface_inputs.insert(
+                obj.za_name.clone(),
+                av_core::schema::SurfaceInput {
+                    collection: collection.to_owned(),
+                    license_tag: license.license_tag.to_owned(),
+                    ta2_code: ta2_lookup
+                        .get(&norm.canonical_key)
+                        .map(|row| row.ta2_code.clone()),
+                    muscles: Vec::new(),
+                },
+            );
+            continue;
+        }
         let data_norm = obj.za_data_name.as_deref().map(normalize_za_name);
         let ta2_match = ta2_lookup.get(&norm.canonical_key).copied().or_else(|| {
             data_norm
@@ -560,7 +579,9 @@ pub fn build_catalog(
         attributions,
     };
 
+    attachments::link(&mut surface_inputs, &manifest.structures);
     let report = BakeReport {
+        surface_inputs,
         schema_version: SCHEMA_VERSION,
         license_profile: profile,
         extraction_sha256: String::new(),
@@ -629,7 +650,7 @@ fn write_geometry(
     options: &BakeOptions,
     out_dir: &Path,
 ) -> Result<(AtlasManifest, BakeReport)> {
-    let require_parity = raw_meta.schema_version >= av_core::schema::RAW_SCHEMA_VERSION;
+    let require_parity = raw_meta.schema_version >= 3;
     let extracted_meshes = read_geometry(raw_glb_bytes, require_parity)?;
     let mut mesh_by_za: HashMap<String, ExtractedGlbMesh> =
         HashMap::with_capacity(extracted_meshes.len());

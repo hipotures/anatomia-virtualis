@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 /// backwards-compatible for reading `v1` manifests via `#[serde(default)]`).
 pub const SCHEMA_VERSION: u32 = 2;
 
-/// Raw v3 records the parity of the flattened Blender hierarchy on every GLB node.
-pub const RAW_SCHEMA_VERSION: u32 = 3;
+/// Raw v3 requires transform parity. Raw v4 includes auxiliary surface source meshes.
+pub const RAW_SCHEMA_VERSION: u32 = 4;
 
 /// Minimum supported schema version accepted when reading manifests or raw dumps.
 pub const MIN_SUPPORTED_SCHEMA_VERSION: u32 = 1;
@@ -280,6 +280,16 @@ pub struct TissueBakeReport {
     pub degenerate_removed_lod1: u64,
 }
 
+/// Source metadata for auxiliary geometry kept outside the selectable catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SurfaceInput {
+    pub collection: String,
+    pub license_tag: String,
+    pub ta2_code: Option<String>,
+    /// A shared attachment can supply multiple muscle heads on the same side.
+    pub muscles: Vec<String>,
+}
+
 /// Deterministic build report emitted by `av-bake` alongside `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BakeReport {
@@ -290,6 +300,8 @@ pub struct BakeReport {
     #[serde(default)]
     pub ta2_sha256: String,
     pub input_objects: usize,
+    #[serde(default)]
+    pub surface_inputs: BTreeMap<String, SurfaceInput>,
     pub matched_structures: usize,
     pub unmatched_retained: usize,
     pub filtered_counts: FilteredCounts,

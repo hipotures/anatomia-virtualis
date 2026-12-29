@@ -21,7 +21,7 @@ import struct
 import sys
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 UNASSIGNED_MATERIAL_SLOT = 65535
 
 PRIMARY_SYSTEM_COLLECTIONS = (
@@ -34,11 +34,11 @@ PRIMARY_SYSTEM_COLLECTIONS = (
     "8: Visceral systems",
 )
 
-AUXILIARY_COLLECTIONS = (
+SURFACE_INPUTS = (
     "2: Muscular insertions",
     "9: Regions of human body",
-    "Reference lines, reference planes, movements",
 )
+AUXILIARY_COLLECTIONS = ("Reference lines, reference planes, movements",)
 
 
 def parse_args() -> argparse.Namespace:
@@ -135,7 +135,7 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
     temp_col = bpy.data.collections.new("_av_extract_tmp")
     scene.collection.children.link(temp_col)
 
-    def extract_mesh_data(obj, world_mat: Matrix):
+    def extract_mesh_data(obj, world_mat: Matrix, base_mesh: bool):
         """Return evaluated (positions_f32, normals_f32, indices_u32) in glTF Y-up space."""
         # Strip SUBSURF modifiers to avoid exponential poly/RAM blowup.
         for mod in list(obj.modifiers):
@@ -146,7 +146,7 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
                 else:
                     obj.modifiers.remove(mod)
 
-        needs_eval = obj.type == "CURVE" or len(obj.modifiers) > 0
+        needs_eval = not base_mesh and (obj.type == "CURVE" or len(obj.modifiers) > 0)
         if obj.type == "CURVE" and obj.data:
             obj.data.resolution_u = min(obj.data.resolution_u, 6)
             obj.data.bevel_resolution = min(obj.data.bevel_resolution, 2)
@@ -220,6 +220,8 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
 
         cols = sorted(set(obj_collections.get(obj.name, [])))
         root_sys = next((c for c in PRIMARY_SYSTEM_COLLECTIONS if c in cols), None)
+        if root_sys is None and obj.type == "MESH":
+            root_sys = next((c for c in SURFACE_INPUTS if c in cols), None)
         if root_sys is None:
             if any(c in AUXILIARY_COLLECTIONS for c in cols):
                 filtered["auxiliary_overlays"] += 1
@@ -242,7 +244,7 @@ def run_extract(blend_path: Path, out_dir: Path, subsurf_objects: set[str]) -> N
             continue
 
         world_mat = compute_world_matrix(obj, world_cache)
-        extracted = extract_mesh_data(obj, world_mat)
+        extracted = extract_mesh_data(obj, world_mat, root_sys in SURFACE_INPUTS)
         if extracted is None:
             filtered["degenerate_markers"] += 1
             continue

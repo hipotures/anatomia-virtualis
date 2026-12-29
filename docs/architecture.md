@@ -192,3 +192,5 @@ Runtime pipeline rules:
 - Bind `av-server` to `127.0.0.1:<port>` by default during LAN development.
 - Terminate TLS in front of `av-server` using Caddy with `mkcert` or a local CA (`scripts/run-https-proxy.sh`), providing the trusted HTTPS origin required by Meta Quest Browser for WebXR.
 - Keep all credentials, local TLS keys, raw archives, and baked asset directories outside Git.
+
+See [Atlas surface detail](visual-detail.md) for raw v4 auxiliary geometry and derived rendering data.
