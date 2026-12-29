@@ -65,7 +65,14 @@ async fn main() -> Result<()> {
     let boot_start = Instant::now();
     let settings = Settings::parse();
     let manifest_path = settings.baked_dir.join("manifest.json");
-    let manifest = if manifest_path.exists() {
+    // Serve files and catalog from one generation for the lifetime of the router.
+    #[cfg(target_os = "linux")]
+    let _atlas_lock = if settings.baked_dir.try_exists()? {
+        Some(av_core::output::lock_directory(&settings.baked_dir, false)?)
+    } else {
+        None
+    };
+    let manifest = if manifest_path.try_exists()? {
         let raw = fs::read_to_string(&manifest_path)?;
         let parsed = AtlasManifest::from_json_str(&raw)?;
         Some(parsed)

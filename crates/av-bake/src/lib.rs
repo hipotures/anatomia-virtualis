@@ -1221,6 +1221,13 @@ mod tests {
             )?;
             Ok(())
         };
+        #[cfg(target_os = "linux")]
+        {
+            let _reader = av_core::output::lock_directory(&dir, false).unwrap();
+            let _other = av_core::output::lock_directory(&dir, false).unwrap();
+            assert!(output::publish(&dir, publish_meta).is_err());
+            assert!(stale.exists());
+        }
         output::publish(&dir, publish_meta).unwrap();
         assert!(!stale.exists());
         fs::write(dir.join("notes"), b"keep").unwrap();

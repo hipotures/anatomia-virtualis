@@ -26,6 +26,8 @@ pub fn publish<T>(dest: &Path, build: impl FnOnce(&Path) -> Result<T>) -> Result
             dest.symlink_metadata()?.is_dir(),
             "Output must be a dedicated directory"
         );
+        #[cfg(target_os = "linux")]
+        let _publication_lock = output::lock_directory(dest, true)?;
         let files = output::files(dest)?;
         if !files.is_empty() {
             // Previous releases could leave unlisted optional levels. Only reclaim baker-owned names.

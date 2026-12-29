@@ -3,6 +3,31 @@ use crate::schema::{AtlasManifest, LicenseProfile, LodLevel, sha256_hex};
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeSet, fs, path::Path};
 
+/// Cooperating Linux processes lock the directory inode, including on read-only
+/// image layers. Refuse a raced exchange before reading the catalog by path.
+#[cfg(target_os = "linux")]
+pub fn lock_directory(dir: &Path, exclusive: bool) -> Result<fs::File> {
+    use std::os::unix::fs::MetadataExt;
+
+    let handle = fs::File::open(dir)?;
+    if exclusive {
+        handle.try_lock().context(
+            "Cannot replace an active atlas. Stop av-server or choose another output directory",
+        )?;
+    } else {
+        handle
+            .try_lock_shared()
+            .context("Atlas publication in progress. Retry server startup")?;
+    }
+    let before = handle.metadata()?;
+    let after = fs::metadata(dir)?;
+    ensure!(
+        before.ino() == after.ino() && before.dev() == after.dev(),
+        "Atlas changed during lock acquisition. Retry with the current directory"
+    );
+    Ok(handle)
+}
+
 pub fn files(dir: &Path) -> Result<BTreeSet<String>> {
     let mut files = BTreeSet::new();
     for entry in fs::read_dir(dir)? {
