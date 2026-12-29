@@ -666,11 +666,7 @@ fn source_catalog(
         laterality_mismatches: manifest
             .structures
             .iter()
-            .filter(|s| match s.laterality {
-                av_core::schema::Laterality::Left => s.bbox_max[0] < 0.,
-                av_core::schema::Laterality::Right => s.bbox_min[0] > 0.,
-                _ => false,
-            })
+            .filter(|s| s.side_conflict())
             .map(|s| s.za_name.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()

@@ -101,7 +101,7 @@ pub fn generate_quiz(catalog: &AtlasCatalog, req: &QuizGenerateRequest) -> QuizS
             {
                 return false;
             }
-            s.ta2_code.is_some()
+            s.ta2_code.is_some() && !s.side_conflict()
         })
         .collect();
 
@@ -231,7 +231,8 @@ fn build_choices(
 
     // Backfill from full catalog if filtered system had < 4 distinct structures
     if choices.len() < 4 {
-        let mut fallback: Vec<&StructureRecord> = all.iter().collect();
+        let mut fallback: Vec<&StructureRecord> =
+            all.iter().filter(|s| !s.side_conflict()).collect();
         shuffle(&mut fallback, rng);
         for d in fallback {
             if choices.len() >= 4 {
@@ -388,6 +389,26 @@ mod tests {
             study: Default::default(),
             attributions: vec![],
         })
+    }
+
+    #[test]
+    fn disputed_sides_are_neither_targets_nor_fallback_choices() {
+        let mut manifest = test_catalog().manifest().clone();
+        for s in &mut manifest.structures[2..] {
+            s.laterality = Laterality::Left;
+            s.bbox_min[0] = -0.2;
+            s.bbox_max[0] = -0.1;
+        }
+        let quiz = generate_quiz(
+            &AtlasCatalog::new(manifest),
+            &QuizGenerateRequest::default(),
+        );
+        assert_eq!(quiz.total_candidates, 2);
+        assert!(!quiz.questions.is_empty());
+        for question in quiz.questions {
+            assert!(question.target_id < 2);
+            assert!(question.choices.iter().all(|c| c.structure_id < 2));
+        }
     }
 
     #[test]

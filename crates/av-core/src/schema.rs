@@ -220,6 +220,17 @@ pub struct StructureRecord {
     pub attribution_id: String,
 }
 
+impl StructureRecord {
+    /// Conservative global-axis check. The source side is never rewritten.
+    pub fn side_conflict(&self) -> bool {
+        match self.laterality {
+            Laterality::Left => self.bbox_max[0] < 0.,
+            Laterality::Right => self.bbox_min[0] > 0.,
+            _ => false,
+        }
+    }
+}
+
 /// Study overlays are loaded with a single inspector record, outside the initial API manifest.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StudyInfo {
