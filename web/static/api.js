@@ -2,6 +2,11 @@
 const atlas = new URLSearchParams(globalThis.location?.search).get("atlas");
 export const atlasPrefix = ["female", "fitted"].includes(atlas) ? "/" + atlas : "";
 
+export function sourceSideConflict(part) {
+  return (part.laterality === "left" && part.bbox_max[0] < 0) ||
+    (part.laterality === "right" && part.bbox_min[0] > 0);
+}
+
 export function registrationLabel(s) {
   if (atlasPrefix !== "/fitted") return "";
   if (s.attribution_id === "denver-vhf-human-atlas") return "fitDenver";

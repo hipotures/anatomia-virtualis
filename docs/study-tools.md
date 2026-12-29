@@ -161,6 +161,8 @@ GLB has the opposite side in `extras.label`. The importer uses the node
 token and checks the match against the side-specific TA2 entries. Both
 meshes lie fully on the side indicated by the node. The catalog test
 checks those bounds. The inspector flags source node conflicts with
-position, including the two round ligaments of the uterus.
+position, including the two round ligaments of the uterus. Desktop and
+mobile search show the side of paired structures. A warning marks the
+source side as uncertain when the entire bounding box lies opposite it.
 Across catalogs, the quiz skips flagged targets and distractors, even
 when filling choices from another system. Search and dissection retain them.

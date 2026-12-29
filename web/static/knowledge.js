@@ -1,5 +1,7 @@
 // Original study notes, version 1. References support selected relationships only.
 // These are educational groups, independent of Blender parentage and spatial proximity.
+import { sourceSideConflict } from "./api.js";
+
 const shoulder = "https://www.ncbi.nlm.nih.gov/books/NBK624287/";
 const cuff = "https://www.kenhub.com/en/library/anatomy/the-rotator-cuff";
 const knee = "https://www.kenhub.com/en/library/anatomy/popliteus-muscle";
@@ -80,8 +82,7 @@ export function renderStudyCard(scene, ui, part, body, study) {
     b.onclick = fn;
   }
   const all = [...scene.structuresById.values()];
-  if ((part.laterality === "left" && part.bbox_max[0] < 0) ||
-      (part.laterality === "right" && part.bbox_min[0] > 0)) {
+  if (sourceSideConflict(part)) {
     add("div", text("Check side · source label and position disagree.",
       "Sprawdź stronę · oznaczenie źródłowe i położenie są rozbieżne.")).style.color = "#ffac45";
   }

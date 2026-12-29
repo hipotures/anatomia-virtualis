@@ -853,7 +853,7 @@ async function boot() {
       if (quiz.isActive()) return;
       try {
         const data = await searchStructures({ q, limit: 25 });
-        ui.renderSearchResults(data.results || []);
+        ui.renderSearchResults(data.results || [], scene.structuresById);
       } catch (err) {
         console.error("Search failed:", err);
       }

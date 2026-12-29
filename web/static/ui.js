@@ -1,7 +1,7 @@
 // Desktop UI controller built on The Mechanics design grammar.
 // Keeps UI/menu language (`uiLang`) cleanly separated from anatomical nomenclature (`lang`).
 
-import { registrationLabel } from "./api.js";
+import { registrationLabel, sourceSideConflict } from "./api.js";
 import { DISSECTION_LAYERS } from "./dissection.js";
 import { bodyPresetLabel, tUi } from "./i18n.js";
 
@@ -815,7 +815,7 @@ export class AtlasUI {
     }
   }
 
-  renderSearchResults(results) {
+  renderSearchResults(results, structuresById) {
     if (this.examMode) results = [];
     const box = this.els.searchResults;
     box.innerHTML = "";
@@ -827,6 +827,14 @@ export class AtlasUI {
 
       const title = document.createElement("span");
       title.textContent = this.formatName(hit);
+      // Only annotate hits that still match the active manifest after an update.
+      const part = structuresById?.get(hit.id);
+      if (part && part.za_name === hit.za_name && ["left", "right"].includes(part.laterality)) {
+        const side = this.t(part.laterality === "left" ? "searchLeft" : "searchRight");
+        title.textContent += sourceSideConflict(part)
+          ? ` · ⚠ ${this.t("searchCheckSide")} (${side})`
+          : ` · ${side}`;
+      }
 
       const sub = document.createElement("span");
       sub.className = "av-search-item__sub av-mono";

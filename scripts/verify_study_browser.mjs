@@ -89,6 +89,16 @@ try {
       await page.goto(base);
       await ready();
       assert.equal(await page.evaluate(()=>__AV__.manifest.study),undefined);
+      const searchTitles = async code => page.evaluate(async code => {
+        const { ui } = __AV__;
+        await ui.handlers.onSearch(code);
+        const titles = [...document.querySelectorAll("#search-results button")]
+          .filter(b => b.textContent.includes("TA2:" + code)).map(b => b.firstChild.textContent);
+        ui.renderSearchResults([]);
+        return titles;
+      }, code);
+      const femurs = await searchTitles("1360");
+      assert.ok(femurs.some(t => t.endsWith(" · Left")) && femurs.some(t => t.endsWith(" · Right")));
       await checkCutaneous();
       await pick("Vastus lateralis muscle.l");
       assert.match(await page.locator(".av-reading-link").getAttribute("href"),/Quadriceps_femoris_muscle/);
@@ -110,6 +120,8 @@ try {
       await Promise.all([page.waitForURL(/atlas=female/), link.evaluate(a=>a.click())]);
       await ready();
       assert.equal(await page.locator("#cutaneous-row").evaluate(el=>el.hidden),true);
+      const ligaments = await searchTitles("3835");
+      assert.equal(ligaments.filter(t => t.includes("⚠ Check source side")).length, 2);
       await checkEyes();
       await pick("VH_F_left_ovary");
       await page.evaluate(()=>__AV__.scene.surface.set(true));
