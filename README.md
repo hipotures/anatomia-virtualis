@@ -10,6 +10,7 @@ See [experimental study tools](docs/study-tools.md) for higher-detail baking, pr
 
 The release image includes a [separate female internal anatomy reference](docs/study-tools.md#hra-united-female)
 from HuBMAP HRA. Choose **Systems → Female · HRA** before entering XR.
+An optional [experimental female reconstruction](docs/female-reconstruction.md) combines HRA, Denver lower-limb muscles and fitted Z-Anatomy structures in a separate catalog.
 Select a muscle in Z-Anatomy for attachment sites and related nerve groups.
 Selected bones and organs also provide a landmark menu.
 

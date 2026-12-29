@@ -55,6 +55,30 @@ try {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
       assert.deepEqual(errors,[]);
       console.log("Study inspector and HRA switch passed", mobile ? "phone" : "desktop");
+      if (process.env.AV_FITTED_DIR) {
+        const fitted = page.locator("#atlas-picker a[data-atlas=fitted]");
+        await Promise.all([page.waitForURL(/atlas=fitted/), fitted.evaluate(a=>a.click())]);
+        await ready();
+        assert.equal(await page.evaluate(()=>__AV__.manifest.provenance.dataset_name),"Female reconstruction");
+        assert.equal(await fitted.getAttribute("aria-current"), "page");
+        assert.equal(await page.locator("#fit-notice").evaluate(el=>el.hidden),false);
+        const label = page.locator("[data-registration]");
+        await pick("VH_F_left_ovary");
+        assert.match(await label.textContent(), /HRA/);
+        await pick("VHF:left-AdductorBrevis");
+        assert.match(await label.textContent(), /Denver/);
+        await pick("Acromial part of deltoid muscle.l");
+        assert.match(await label.textContent(), /male atlas|atlasu mężczyzny/);
+        await toggle(/Show attachments|Pokaż przyczepy/);
+        await page.waitForFunction(()=>__AV__.scene.studyOverlay.mode==="attachments");
+        await page.evaluate(()=>__AV__.scene.surface.set(true));
+        await page.waitForFunction(()=>__AV__.scene.surface.visible);
+        await page.evaluate(()=>__AV__.scene.surface.set(false));
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+        assert.equal(new URL(await page.locator("[data-atlas=male]").getAttribute("href")).searchParams.has("atlas"),false);
+        assert.deepEqual(errors,[]);
+        console.log("Reconstruction, provenance, attachment overlay and contour passed", mobile ? "phone" : "desktop");
+      }
     } catch (e) {
       console.error(errors.slice(0,5), page.url(), await page.evaluate(()=>document.body.innerText.slice(0,180)));
       throw e;

@@ -47,6 +47,7 @@ const HEADER_SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing"
 #[derive(Clone)]
 pub struct AppState {
     pub female_available: bool,
+    pub fitted_available: bool,
     pub catalog_prefix: &'static str,
     pub web_dir: PathBuf,
     pub baked_dir: PathBuf,
@@ -108,6 +109,7 @@ impl AppState {
         };
         Ok(Self {
             female_available: false,
+            fitted_available: false,
             catalog_prefix: "",
             web_dir,
             baked_dir,
@@ -396,6 +398,7 @@ async fn build_info(State(state): State<AppState>) -> Json<Value> {
                 "structure_count": m.structures.len(),
                 "shard_count": shard_count,
                 "female_available": state.female_available,
+                "fitted_available": state.fitted_available,
             }))
         }
         None => Json(json!({

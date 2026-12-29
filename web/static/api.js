@@ -1,5 +1,13 @@
 // Lightweight REST API client for av-server.
-export const atlasPrefix = new URLSearchParams(globalThis.location?.search).get("atlas") === "female" ? "/female" : "";
+const atlas = new URLSearchParams(globalThis.location?.search).get("atlas");
+export const atlasPrefix = ["female", "fitted"].includes(atlas) ? "/" + atlas : "";
+
+export function registrationLabel(s) {
+  if (atlasPrefix !== "/fitted") return "";
+  if (s.attribution_id === "denver-vhf-human-atlas") return "fitDenver";
+  if (["z-anatomy-bodyparts3d", "dundee-cranial-nerves"].includes(s.attribution_id)) return "fitDonor";
+  return "fitReference";
+}
 
 async function fetchJson(url) {
   const resp = await fetch(atlasPrefix + url);

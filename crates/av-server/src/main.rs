@@ -32,6 +32,10 @@ struct Settings {
     #[arg(long, env = "AV_FEMALE_DIR")]
     female_dir: Option<PathBuf>,
 
+    /// Optional experimental composite with separate structure IDs and sessions.
+    #[arg(long, env = "AV_FITTED_DIR")]
+    fitted_dir: Option<PathBuf>,
+
     /// Private Watch output directory. Set to "off" to disable capture storage.
     #[arg(long, env = "AV_DEMO_DIR", default_value = "logs/demo")]
     demo_dir: PathBuf,
@@ -88,28 +92,33 @@ async fn main() -> Result<()> {
         None
     };
 
+    let optional = [
+        ("/female", settings.female_dir.as_ref(), "HRA United Female"),
+        (
+            "/fitted",
+            settings.fitted_dir.as_ref(),
+            "Female reconstruction",
+        ),
+    ];
     #[cfg(target_os = "linux")]
-    let _female_lock = settings
-        .female_dir
-        .as_ref()
-        .map(|dir| av_core::output::lock_directory(dir, false))
-        .transpose()?;
-    let female = if let Some(dir) = settings.female_dir {
+    let mut _locks = Vec::new();
+    let mut catalogs = Vec::new();
+    for (prefix, dir, expected) in optional {
+        let Some(dir) = dir else { continue };
+        #[cfg(target_os = "linux")]
+        _locks.push(av_core::output::lock_directory(dir, false)?);
         let m = AtlasManifest::from_json_str(&fs::read_to_string(dir.join("manifest.json"))?)?;
         anyhow::ensure!(
-            m.provenance.dataset_name == "HRA United Female",
-            "Expected a female HRA catalog"
+            m.provenance.dataset_name == expected,
+            "Expected {expected} for {prefix}"
         );
         if settings.check_publishable {
-            av_core::output::verify(&dir, &m, true)?;
+            av_core::output::verify(dir, &m, true)?;
         }
-        let mut f = AppState::from_manifest(settings.web_dir.clone(), dir, Some(m))?;
-        f.catalog_prefix = "/female";
-        f.female_available = true;
-        Some(f)
-    } else {
-        None
-    };
+        let mut catalog = AppState::from_manifest(settings.web_dir.clone(), dir.clone(), Some(m))?;
+        catalog.catalog_prefix = prefix;
+        catalogs.push(catalog);
+    }
     if settings.check_publishable {
         let atlas = manifest
             .as_ref()
@@ -117,7 +126,10 @@ async fn main() -> Result<()> {
         return av_core::output::verify(&settings.baked_dir, atlas, true);
     }
     let mut state = AppState::from_manifest(settings.web_dir, settings.baked_dir, manifest)?;
-    state.female_available = female.is_some();
+    for catalog in catalogs.iter_mut().chain(std::iter::once(&mut state)) {
+        catalog.female_available = settings.female_dir.is_some();
+        catalog.fitted_available = settings.fitted_dir.is_some();
+    }
     if settings.demo_dir != std::path::Path::new("off") {
         info!(path = %settings.demo_dir.display(), "Watch capture directory");
         state.demo = Some(demo::Store::new(settings.demo_dir).into());
@@ -140,23 +152,26 @@ async fn main() -> Result<()> {
     }
 
     let heartbeat = state.heartbeat.clone();
-    let sessions = state.sessions.clone();
-    let female_sessions = female.as_ref().map(|f| f.sessions.clone());
+    let sessions: Vec<_> = catalogs
+        .iter()
+        .chain(std::iter::once(&state))
+        .map(|catalog| catalog.sessions.clone())
+        .collect();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            sessions.expire().await;
-            if let Some(sessions) = &female_sessions {
+            for sessions in &sessions {
                 sessions.expire().await;
             }
         }
     });
     let mut router = build_router(state).await?;
-    if let Some(female) = female {
-        let routes = av_server::catalog_routes(&female)
+    for catalog in catalogs {
+        let prefix = catalog.catalog_prefix;
+        let routes = av_server::catalog_routes(&catalog)
             .layer(tower_http::compression::CompressionLayer::new().no_br())
-            .with_state(female);
-        router = router.nest_service("/female", routes);
+            .with_state(catalog);
+        router = router.nest_service(prefix, routes);
     }
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
     let addr = listener.local_addr()?;

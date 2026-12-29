@@ -98,3 +98,30 @@ distances range from 0.311 to 4.716 mm. Of 920 paired names, the vagus
 nerve has a reversed center order. The global side test flags 23 labels.
 These are review items. Clinical alignment and full vascular and neural
 continuity have not been established.
+
+## Local preview
+
+For all three views, first bake the [two independent catalogs](study-tools.md#hra-united-female)
+and run both fetch scripts above. Point `--fit-z` at the directory containing
+the v4 `raw_scene_meta.json`, `raw_geometry.glb` and `translations.csv`.
+
+```bash
+cargo run --release -p av-bake -- --hra-female data/hra/3d-vh-f-united.glb \
+  --fit-sources data/female-fit --fit-z assets/raw \
+  --ta2-csv data/z-anatomy/TA2.csv --out-dir assets/fitted --publishable
+node scripts/verify_fit.mjs
+AV_BAKED_DIR=assets/fitted node scripts/verify_m7.mjs
+cargo run --release -p av-server -- --bind 127.0.0.1:18664 \
+  --baked-dir assets/baked --female-dir assets/female --fitted-dir assets/fitted
+```
+
+Open [the reconstruction](http://127.0.0.1:18664/?atlas=fitted) or choose
+**Systems → Female · reconstruction** before entering XR. The inspector
+distinguishes HRA, registered Denver and donor anatomy. Each switch loads
+a separate scene, API, quiz session namespace and preparation store.
+The server advertises `fitted_available` when `--fitted-dir` or
+`AV_FITTED_DIR` is set. The optional reconstruction is outside the default
+OCI image. You can serve it from a separate read-only mount.
+
+With all three catalogs running and Playwright installed, use
+`AV_TEST_URL=http://127.0.0.1:18664 AV_FITTED_DIR=assets/fitted node scripts/verify_study_browser.mjs`.

@@ -1955,15 +1955,19 @@ async function boot() {
     atlasSource: manifest.provenance.source_sha256,
   };
   ui.setBuildHeader(build);
-  if (build.female_available) {
+  if (build.female_available || build.fitted_available) {
     const picker = document.getElementById("atlas-picker");
     picker.hidden = false;
+    document.getElementById("fit-notice").hidden = atlasPrefix !== "/fitted";
     for (const link of picker.querySelectorAll("a")) {
       const target = new URL(location.href);
-      if (link.dataset.atlas === "female") target.searchParams.set("atlas", "female");
+      const key = link.dataset.atlas;
+      link.hidden = key !== "male" && !build[key + "_available"];
+      if (link.hidden) continue;
+      if (key !== "male") target.searchParams.set("atlas", key);
       else target.searchParams.delete("atlas");
       link.href = target.href;
-      if (Boolean(atlasPrefix) === (link.dataset.atlas === "female")) link.setAttribute("aria-current","page");
+      if (key === (atlasPrefix.slice(1) || "male")) link.setAttribute("aria-current", "page");
     }
   }
   workerLoader.schemaVersion=manifest.schema_version;

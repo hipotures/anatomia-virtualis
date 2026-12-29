@@ -1,6 +1,7 @@
 // Desktop UI controller built on The Mechanics design grammar.
 // Keeps UI/menu language (`uiLang`) cleanly separated from anatomical nomenclature (`lang`).
 
+import { registrationLabel } from "./api.js";
 import { DISSECTION_LAYERS } from "./dissection.js";
 import { bodyPresetLabel, tUi } from "./i18n.js";
 
@@ -899,6 +900,7 @@ export class AtlasUI {
           <span><strong>EN:</strong> ${escapeHtml(s.name_en)}</span>
         </div>
         <div class="av-tags av-mono">
+          ${registrationLabel(s) ? `<span class="av-tag" data-registration>${escapeHtml(this.t(registrationLabel(s)))}</span>` : ""}
           <span class="av-tag">${escapeHtml(ta2Tag)}</span>
           <span class="av-tag">${escapeHtml(s.system_id)}</span>
           <span class="av-tag">${escapeHtml(s.region_id)}</span>

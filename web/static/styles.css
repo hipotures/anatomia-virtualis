@@ -592,5 +592,7 @@ html:not([data-av-layout="mobile"]) #inspector-panel:has(#quiz-hud[hidden]):has(
   gap: 4px;
   margin-bottom: 8px;
 }
+#atlas-picker [hidden] { display: none; }
+#fit-notice { color: #e8c68a; line-height: 1.4; }
 #atlas-picker a { flex: 1 1 auto; text-decoration: none; }
 #atlas-picker [aria-current] { color: #66ced6; border-color: currentColor; }

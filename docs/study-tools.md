@@ -109,6 +109,7 @@ IDs and preparation stores. The Z-Anatomy tour is unavailable in the HRA catalog
 with an opaque suit. Channel 9 identifies this exterior. It shares the
 internal coordinate system and stays outside search and quizzes.
 No female assets are fetched by the default client.
+See [the reconstruction guide](female-reconstruction.md) for the optional composite catalog and its alignment checks.
 
 The importer checks the exact GLB digest before applying HRA attribution.
 It preserves each original glTF node name in `za_name`, applies node

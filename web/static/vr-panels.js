@@ -5,6 +5,7 @@
 // - Roll-free observer-facing orientation helper.
 // - On-panel A-Z VR search keyboard (LA/PL/EN) with zero desktop keyboard required.
 
+import { registrationLabel } from "./api.js";
 import { bodyPresetLabel } from "./i18n.js";
 import {
   FRAME_BUDGET_72HZ_MS,
@@ -1073,7 +1074,9 @@ export class VrPanelRig {
     } else {
       drawText(c, "PROVENANCE & ATTRIBUTION", 20, 668, { size: 15, font: MONO, color: "#94a3b8" });
     }
-    drawText(c, `License: ${s.license_tag}`, 20, 700, { size: 18, font: MONO, color: "#e2e8f0" });
+    const fitLabel = registrationLabel(s);
+    const license = "License: " + s.license_tag + (fitLabel ? " · " + m.t(fitLabel) : "");
+    drawText(c, license, 20, 700, { size: 18, font: MONO, color: "#e2e8f0" });
     drawText(c, clipText(c, detail.attribution?.title || s.attribution_id, p.pw - 40), 20, 730, {
       size: 17,
       color: "#cbd5e1",
