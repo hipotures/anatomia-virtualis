@@ -1,7 +1,15 @@
+import { eyeTag } from "./eyes.js";
+
 // Some atlas tissue IDs cover both ducts and solid organs. Only positive
 // source matches get a solid cut. Reuse the spare W byte on non-fiber parts.
-export function solidOrgan(name) {
-  return /\b(liver|pancreas|spleen|prostate|thymus|gland|lobe of (left|right) lung)\b/i.test(name);
+export function surfaceTag(name, tissue) {
+  if (tissue === 7) return 32;
+  if ((tissue === 20 || tissue === 21) &&
+      /\b(liver|pancreas|spleen|prostate|thymus|gland|lobe of (left|right) lung)\b/i.test(name))
+    return 64;
+  if (tissue === 22 && /\b(oesophagus|stomach|duodenum|jejunum|colon|appendix)\b/i.test(name))
+    return 96;
+  return eyeTag(name);
 }
 
 // With uniform scale, the inverse linear transform is the transpose divided

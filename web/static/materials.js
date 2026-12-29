@@ -483,6 +483,14 @@ ${selectInit}
         avTint = vec3(1.02,1.04,1.08) + .21 * frost;
         avTissueRough = .27 + .05 * frost;
         avHeight = frost * .00012 * avDetailFade;
+      } else if (avTissueId >= 11. && avTissueId <= 14. && uAvPaletteMode < .5) {
+        // Keep the vessel class hue while softening glossy highlights.
+        float grain = avNoise3(avP * 260.) - .5;
+        avTint = vec3(.87,.99,1.) + .20 * grain;
+        vec3 muted = mix(shadedRgb, vec3(dot(shadedRgb, vec3(.30,.54,.16))), .22);
+        shadedRgb = mix(shadedRgb, muted, avDetailFade);
+        avTissueRough = .39 + .04 * grain;
+        avHeight = .00007 * grain * avDetailFade;
       } else if (avTissueId >= 20. && avTissueId <= 22. && uAvPaletteMode < .5) {
         float lobe = avNoise3(avP * 64.) - .5;
         float grain = avNoise3(avP * 260.) - .5;
@@ -490,7 +498,15 @@ ${selectInit}
         avDetailNoise = lobe * .68 + grain * .32;
         avTint = vec3(1.) + avDetailNoise * vec3(.36,.58,.64);
         avHeight = (.00045*lobe + (.00017+.00036*lung)*grain) * avDetailFade;
-        avTissueRough = .30 + lung * .13 + .06 * grain;
+        avTissueRough = .39 + lung * .09 + .08 * grain;
+        if (avTissueId == 22. && vAvFlow.w > .7) {
+          // A fine, low-contrast surface pattern on digestive mucosa.
+          float fold = avNoise3(avP * 158. + 1.3 * grain) - .5;
+          float crease = 1. - smoothstep(.015,.085,abs(fold));
+          float resolved = 1. - smoothstep(.00045,.0019,avPxSize);
+          avTint *= vec3(.92,.93,.95) - vec3(.05,.20,.17) * crease * resolved;
+          avHeight -= .000073 * crease * resolved * avDetailFade;
+        }
       } else {
         avDetailNoise = avNoise3(avP * 55.0) - 0.5;
         avTint = mix(vec3(0.94, 0.93, 0.92), vec3(1.05, 1.05, 1.03), avDetailNoise + 0.5);

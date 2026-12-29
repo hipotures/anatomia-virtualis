@@ -25,9 +25,9 @@ import {
 } from "./camera-bounds.js";
 import { createStudioLights } from "./studio-lights.js";
 import { buildLab, installLighting } from "./lighting.js";
-import { solidOrgan } from "./cut-surface.js";
+import { surfaceTag } from "./cut-surface.js";
 import { sectionPlanes } from "./sections.js";
-import { eyeBounds, eyeTag } from "./eyes.js";
+import { eyeBounds } from "./eyes.js";
 import { DissectionHistory } from "./dissection-history.js";
 import {
   clipTissueSide,
@@ -1601,7 +1601,7 @@ export class AnatomyScene {
       if (!part.flow) {
         const structure = this.structuresById.get(part.structureId);
         const axis = structure?.fiber_axis || [0, 1, 0];
-        const tag = structure?.primary_tissue === 7 ? 32 : solidOrgan(part.zaName) ? 64 : eyeTag(part.zaName);
+        const tag = surfaceTag(part.zaName, structure?.primary_tissue);
         const packed = axis.map((c) => Math.round(c * 127));
         for (let i = 0; i < flow.length; i += 4) {
           flow.set(packed, i);

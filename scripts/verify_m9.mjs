@@ -5,7 +5,7 @@ import {
   getEnvironmentCameraBounds,
 } from "../web/static/camera-bounds.js";
 import { intersectRayAabb } from "../web/static/picking.js";
-import { solidOrgan } from "../web/static/cut-surface.js";
+import { surfaceTag } from "../web/static/cut-surface.js";
 import { contours } from "../web/static/section-worker.js";
 import { decodePreparation } from "../web/static/preparations.js";
 import { computeOrbitYawDelta } from "../web/static/vr-logic.js";
@@ -16,10 +16,16 @@ for (const inv of [Infinity, -Infinity]) {
   for (const x of [-2, 2])
     assert.equal(intersectRayAabb(x, 0, 3, inv, Infinity, -1, -1, -1, -1, 1, 1, 1, 10), -1);
 }
-for (const name of ["Liver", "Left medial segment of liver (IV)", "Superior lobe of left lung", "Thyroid gland"])
-  assert.equal(solidOrgan(name), true, name);
-for (const name of ["Bile duct", "Pancreatic duct", "Urinary bladder", "Apical bronchus of left lung", "Gallbladder"])
-  assert.equal(solidOrgan(name), false, name);
+for (const name of ["Liver", "Left medial segment of liver (IV)", "Thyroid gland"])
+  assert.equal(surfaceTag(name, 20), 64, name);
+for (const name of ["Bile duct", "Pancreatic duct", "Urinary bladder", "Gallbladder"])
+  assert.equal(surfaceTag(name, 20), 0, name);
+assert.equal(surfaceTag("Apical bronchus of left lung", 21), 0);
+assert.equal(surfaceTag("Superior lobe of left lung", 21), 64);
+assert.equal(surfaceTag("Ascending colon", 22), 96);
+assert.equal(surfaceTag("Tongue", 22), 0);
+assert.equal(surfaceTag("Femur.r", 7), 32);
+assert.equal(surfaceTag("Cornea.l", 24), -127);
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const vertices = [0, 0, 1, -1, 0, -1, 1, 0, -1, 0, 1, -1];
 const triangles = [0, 1, 2, 0, 2, 3, 0, 3, 1];

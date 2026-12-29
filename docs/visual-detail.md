@@ -84,6 +84,10 @@ parenchyma and mucosa use different grain and roughness. The signed height
 gradient is bounded and fades with pixel footprint. These procedural features
 are illustrations. They never alter silhouettes, measurements or hit testing.
 
+Vessels retain their class hue with softer, broader highlights. Selected
+digestive structures such as the stomach and colon have fine procedural
+relief, gated by the source name as other structures share tissue ID 22.
+
 ## Cut surfaces
 
 With the Realistic palette and full shader quality, flat screens shade
