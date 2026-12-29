@@ -153,6 +153,8 @@ Built with Rust (edition 2024), Laravel Rust, Axum, and Tokio, serving both the 
 | Watch captures | `POST /api/v1/demo-runs`, `POST /api/v1/demo-runs/{id}/shots/{scene}`, `POST /api/v1/demo-runs/{id}/finish` | [Private scene uploads and local review](demo-scenarios.md#5-server-capture-and-review) with a per-run bearer token and no download routes |
 | Remote session SSE | `GET /api/v1/session/{code}/events`, `POST /api/v1/session/{code}/command` | Optional desktop-to-headset live control (highlight structure, trigger explode/preset, push quiz pin) |
 
+The browser validates the build, systems and manifest source digests, schema versions and shard metadata before mounting. A disagreement triggers one fresh catalog request. Persistent failures expose a retry button, including on mobile. Exercise stale manifest, stale shard metadata and persistent mismatch with `node scripts/verify_catalog.mjs` against a running server using `AV_TEST_URL`.
+
 ## 6. WebXR client and GPU rendering architecture (`web/`)
 
 Target performance budget on Meta Quest 3 (Meta Quest Browser, stereo):

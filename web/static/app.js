@@ -4,8 +4,7 @@
 
 import {
   atlasPrefix,
-  fetchBuildInfo,
-  fetchManifest,
+  fetchCatalog,
   fetchStructureDetail,
   fetchSystems,
   generateQuiz,
@@ -44,6 +43,15 @@ import {
 } from "./vr-logic.js";
 import { VrPanelRig } from "./vr-panels.js";
 import { ShardWorkerLoader } from "./worker-loader.js";
+
+function showAtlasRetry() {
+  const retry = document.getElementById("atlas-retry");
+  retry.textContent = document.documentElement.lang === "pl"
+    ? "Nie udało się załadować atlasu. Spróbuj ponownie"
+    : "Atlas failed to load. Retry";
+  retry.hidden = false;
+  retry.onclick = () => location.reload();
+}
 
 async function boot() {
   const sceneEl = document.getElementById("av-scene");
@@ -421,6 +429,10 @@ async function boot() {
     }
     renderInspectionStatus();
     if (showProgress) ui.setLoadingStatus("");
+    const failed = [...lodQueue.systems.values()].some(rec =>
+      !rec.loading && rec.loadedLod !== rec.desiredLod);
+    if (failed) showAtlasRetry();
+    else document.getElementById("atlas-retry").hidden = true;
 
     if (showProgress && loaded > 0) {
       const totalMs = (performance.now() - t0).toFixed(0);
@@ -1954,11 +1966,7 @@ async function boot() {
 
   ui.setLoadingStatus("Loading catalog manifest…");
 
-  const [build, systemsResp, manifest] = await Promise.all([
-    fetchBuildInfo(),
-    fetchSystems(),
-    fetchManifest(),
-  ]);
+  const [build, systemsResp, manifest] = await fetchCatalog();
 
   atlasIdentity = {
     buildCommit: build.source_commit ?? null,
@@ -2112,6 +2120,7 @@ async function boot() {
 
 boot().catch((err) => {
   console.error("Bootstrap error:", err);
+  showAtlasRetry();
   const el = document.getElementById("loading-status");
   if (el) {
     el.hidden = false;

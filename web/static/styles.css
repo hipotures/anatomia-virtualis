@@ -413,6 +413,17 @@ a-scene canvas {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
 
+#atlas-retry[hidden] { display: none; }
+#atlas-retry {
+  position: fixed;
+  z-index: 10000;
+  top: 45%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90vw;
+  white-space: normal;
+}
+
 .av-loading-bar {
   font-size: 0.68rem;
   color: #38bdf8;

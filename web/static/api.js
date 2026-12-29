@@ -9,24 +9,41 @@ export function registrationLabel(s) {
   return "fitReference";
 }
 
-async function fetchJson(url) {
-  const resp = await fetch(atlasPrefix + url);
+async function fetchJson(url, cache = "default") {
+  const resp = await fetch(atlasPrefix + url, { cache });
   if (!resp.ok) {
     throw new Error(`API ${resp.status} for ${url}`);
   }
   return resp.json();
 }
 
-export function fetchBuildInfo() {
-  return fetchJson("/api/v1/build");
-}
-
 export function fetchSystems() {
-  return fetchJson("/api/v1/systems");
+  return fetchJson("/api/v1/systems", "no-store");
 }
 
-export function fetchManifest() {
-  return fetchJson("/api/v1/manifest");
+export async function fetchCatalog() {
+  // Only the first attempt can reuse a cached manifest. Source digests
+  // alone cannot distinguish two different LOD bakes of the same input.
+  for (const cache of ["default", "reload"]) {
+    const [build, systems, manifest] = await Promise.all([
+      fetchJson("/api/v1/build", "no-store"),
+      fetchSystems(),
+      fetchJson("/api/v1/manifest", cache),
+    ]);
+    const source = build.provenance?.source_sha256;
+    if (!source || ![systems, manifest].every(m =>
+      m.schema_version === build.schema_version && m.provenance?.source_sha256 === source)) continue;
+    if (build.structure_count !== manifest.structures.length ||
+        systems.systems.length !== manifest.systems.length) continue;
+    const aligned = systems.systems.every(sys => {
+      const meta = manifest.systems.find(s => s.id === sys.id);
+      return meta && Object.keys(meta.shards).length === Object.keys(sys.shards).length &&
+        Object.entries(sys.shards).every(([lod, shard]) =>
+          meta.shards[lod]?.sha256 === shard.sha256 && meta.shards[lod]?.file === shard.file);
+    });
+    if (aligned) return [build, systems, manifest];
+  }
+  throw new Error("Atlas metadata changed during loading");
 }
 
 export function searchStructures({ q = "", lang = "all", system = "", region = "", limit = 25 } = {}) {
