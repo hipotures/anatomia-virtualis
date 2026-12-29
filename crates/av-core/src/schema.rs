@@ -290,6 +290,9 @@ pub struct BakeReport {
     pub unmatched_retained: usize,
     pub filtered_counts: FilteredCounts,
     pub orphans: Vec<OrphanEntry>,
+    /// Source labels whose geometry lies entirely across the sagittal plane.
+    #[serde(default)]
+    pub laterality_mismatches: Vec<String>,
     pub excluded: Vec<ExcludedEntry>,
     pub system_stats: Vec<SystemBakeStats>,
     pub total_raw_triangles: u64,

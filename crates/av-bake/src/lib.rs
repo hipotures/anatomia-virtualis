@@ -530,6 +530,18 @@ pub fn build_catalog(
         unmatched_retained,
         filtered_counts,
         orphans,
+        laterality_mismatches: manifest
+            .structures
+            .iter()
+            .filter(|s| match s.laterality {
+                av_core::schema::Laterality::Left => s.bbox_max[0] < 0.,
+                av_core::schema::Laterality::Right => s.bbox_min[0] > 0.,
+                _ => false,
+            })
+            .map(|s| s.za_name.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         excluded,
         system_stats: Vec::new(),
         total_raw_triangles: 0,
@@ -1095,6 +1107,27 @@ mod tests {
         assert_eq!(pub_report.excluded.len(), 3); // Kidney (NC), Cochlea (NC-SA), Arcuate fasciculus (UW)
         assert_eq!(pub_report.orphans.len(), 1); // Mystery_ossicle.l never silently dropped
         assert_eq!(pub_report.filtered_counts.labels_jg, 3); // 2 upstream + 1 Sternum.j
+
+        let mut reversed = raw_meta.clone();
+        let left = reversed
+            .objects
+            .iter_mut()
+            .find(|o| o.za_name == "Femur.l.001")
+            .unwrap();
+        left.bbox_min[0] = -0.2;
+        left.bbox_max[0] = -0.1;
+        let (_, flags) = build_catalog(
+            &reversed,
+            &ta2_rows,
+            &translations,
+            LicenseProfile::Publishable,
+            &opts,
+        );
+        assert!(
+            flags
+                .laterality_mismatches
+                .contains(&"Femur.l.001".to_string())
+        );
 
         let (all_manifest, all_report) = build_catalog(
             &raw_meta,
