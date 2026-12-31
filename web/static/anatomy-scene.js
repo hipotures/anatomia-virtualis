@@ -1630,6 +1630,7 @@ export class AnatomyScene {
       geo.setAttribute("avAxis", new THREE.BufferAttribute(flow, 4, true));
       geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
       geo.userData.faceBounds=part.faceBounds;
+      geo.userData.expands = part.expands;
       geo.computeBoundingBox();
       geo.computeBoundingSphere();
 
@@ -3921,8 +3922,16 @@ float avNoise3(vec3 x) {
     return off;
   }
 
+  // A controller ray originates at the hand, but the apparent strand radius
+  // depends on the viewer. Synthetic geometry probes have no viewing camera.
+  _pickCamera(raycaster) {
+    const xr = this.sceneEl.renderer.xr;
+    return xr?.isPresenting ? xr.getCamera() : raycaster.camera;
+  }
+
   pickWithRay(raycaster, { maxDistance = Infinity } = {}) {
     if (this.surface?.visible) return null;
+    const camera = this._pickCamera(raycaster);
     if (this.splitState) {
       const sp = this.splitState;
       this.pivotGroup.updateMatrixWorld(true);
@@ -3949,6 +3958,7 @@ float avNoise3(vec3 x) {
       this._splitRayA.direction.copy(raycaster.ray.direction);
       const hitA = this.picker.pick(this._splitRayA, this.pivotGroup, this.systems, {
         clipPlane: [this._splitClipA],
+        camera, viewShift: this._splitTmpShift.set(wx, wy, wz),
         maxDistance,
       });
       if (hitA) {
@@ -3968,6 +3978,7 @@ float avNoise3(vec3 x) {
       this._splitRayB.direction.copy(raycaster.ray.direction);
       const hitB = this.picker.pick(this._splitRayB, this.pivotGroup, this.systems, {
         clipPlane: [this._splitClipB],
+        camera, viewShift: this._splitTmpShift.set(-wx, -wy, -wz),
         maxDistance: maxDistB,
       });
       if (hitB) {
@@ -3985,7 +3996,7 @@ float avNoise3(vec3 x) {
 
     const clipPlane = this.clipPlanes.length ? this.clipPlanes : null;
     const res = this.picker.pick(raycaster.ray, this.pivotGroup, this.systems, {
-      clipPlane,
+      clipPlane, camera,
       maxDistance,
     });
     this.telemetry.pickMsP95 = this.picker.pickMsP95;
@@ -4384,6 +4395,7 @@ float avNoise3(vec3 x) {
 
   pickAllWithRay(raycaster, { maxDistance = Infinity, maxHits = 24 } = {}) {
     if (this.surface?.visible) return [];
+    const camera = this._pickCamera(raycaster);
     if (this.splitState) {
       const sp = this.splitState;
       this.pivotGroup.updateMatrixWorld(true);
@@ -4401,6 +4413,7 @@ float avNoise3(vec3 x) {
       this._splitRayA.origin.set(raycaster.ray.origin.x - wx, raycaster.ray.origin.y - wy, raycaster.ray.origin.z - wz);
       this._splitRayA.direction.copy(raycaster.ray.direction);
       const hitsA = this.picker.pickAll(this._splitRayA, this.pivotGroup, this.systems, {
+        camera, viewShift: this._splitTmpShift.set(wx, wy, wz),
         clipPlane: [this._splitClipA], maxDistance, maxHits,
       });
       for (const h of hitsA) { h.point.x += wx; h.point.y += wy; h.point.z += wz; }
@@ -4408,6 +4421,7 @@ float avNoise3(vec3 x) {
       this._splitRayB.origin.set(raycaster.ray.origin.x + wx, raycaster.ray.origin.y + wy, raycaster.ray.origin.z + wz);
       this._splitRayB.direction.copy(raycaster.ray.direction);
       const hitsB = this.picker.pickAll(this._splitRayB, this.pivotGroup, this.systems, {
+        camera, viewShift: this._splitTmpShift.set(-wx, -wy, -wz),
         clipPlane: [this._splitClipB], maxDistance, maxHits,
       });
       for (const h of hitsB) { h.point.x -= wx; h.point.y -= wy; h.point.z -= wz; }
@@ -4424,7 +4438,7 @@ float avNoise3(vec3 x) {
 
     const clipPlane = this.clipPlanes.length ? this.clipPlanes : null;
     return this.picker.pickAll(raycaster.ray, this.pivotGroup, this.systems, {
-      clipPlane, maxDistance, maxHits,
+      clipPlane, maxDistance, maxHits, camera,
     });
   }
 

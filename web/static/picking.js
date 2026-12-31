@@ -6,24 +6,34 @@
 //   grab/scale/rotation requires zero AABB rebuilds.
 // - Level 1 tests per-system AABBs; Level 2 tests per-structure AABBs and sorts
 //   candidates ascending by entry distance (`tMin`, clamped to 0 when ray starts inside).
-// - Level 3 runs exact triangle intersection only on surviving candidates via a single
-//   reused scratch `THREE.Mesh`, early-terminating as soon as `candidate.tMin > bestDist`
-//   and rejecting clipped faces while continuing to search interior triangles.
+// - Level 3 runs Three.js triangle tests on surviving face blocks, including the
+//   displayed strand offsets. Clipped faces never hide a deeper valid hit.
 
+import { MAX_STRAND_OFFSET, strandOffset } from "./materials.js";
 
+// Each inverse transform row maps a world-space displacement onto one local
+// axis. The longest row conservatively covers all axes, including nonuniform scale.
+function strandPadding(inverseLinear) {
+  const m = inverseLinear.elements;
+  return MAX_STRAND_OFFSET * Math.sqrt(Math.max(
+    m[0] ** 2 + m[3] ** 2 + m[6] ** 2,
+    m[1] ** 2 + m[4] ** 2 + m[7] ** 2,
+    m[2] ** 2 + m[5] ** 2 + m[8] ** 2
+  ));
+}
 
 /**
  * Pure ray-AABB slab intersection returning entry distance `tMin >= 0` or `-1` on miss.
  * Returns `0` when the ray origin lies inside the box.
  */
-export function intersectRayAabb(ox, oy, oz, invDx, invDy, invDz, minX, minY, minZ, maxX, maxY, maxZ, maxDist) {
+export function intersectRayAabb(ox, oy, oz, invDx, invDy, invDz, minX, minY, minZ, maxX, maxY, maxZ, maxDist, pad = 0) {
   let enter = 0;
   let exit = maxDist;
   for (let axis = 0; axis < 3; axis++) {
     const o = axis === 0 ? ox : axis === 1 ? oy : oz;
     const inv = axis === 0 ? invDx : axis === 1 ? invDy : invDz;
-    const min = axis === 0 ? minX : axis === 1 ? minY : minZ;
-    const max = axis === 0 ? maxX : axis === 1 ? maxY : maxZ;
+    const min = (axis === 0 ? minX : axis === 1 ? minY : minZ) - pad;
+    const max = (axis === 0 ? maxX : axis === 1 ? maxY : maxZ) + pad;
     if (!Number.isFinite(inv)) {
       if (o < min || o > max) return -1;
       continue;
@@ -40,11 +50,9 @@ export class AnatomyPicker {
   constructor(THREE) {
     this.THREE = THREE;
     this._systemBuckets = new Map(); // systemId -> bucket
-    this._scratchMesh = new THREE.Mesh(
-      new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
-    );
-    this._scratchRaycaster = new THREE.Raycaster();
+    this._triangle = new THREE.Triangle();
+    this._viewMat = new THREE.Matrix4();
+    this._invLinear = new THREE.Matrix3();
     this._invRootMat = new THREE.Matrix4();
     this._localRay = new THREE.Ray();
     this._partRay = new THREE.Ray();
@@ -250,355 +258,157 @@ export class AnatomyPicker {
     return limit * this._tmpPoint.copy(this._localRay.direction).applyMatrix3(linear).length();
   }
 
-  /**
-   * Intersect a world-space ray against all visible anatomical structures.
-   * Returns `{ structureId, point, normal, distance }` in world space, or `null`.
-   */
-  pick(worldRay, rootGroup, systemsMap, { clipPlane = null, maxDistance = Infinity } = {}) {
-    const t0 = performance.now();
-    rootGroup.updateMatrixWorld(true);
-    this._invRootMat.copy(rootGroup.matrixWorld).invert();
-
-    // Transform world ray into `rootGroup` local space; track world/local distance ratio
-    // so `maxDistance` (e.g. a nearer VR panel distance) works accurately at any scale.
-    this._localRay.copy(worldRay).applyMatrix4(this._invRootMat);
-    const localOrigin = this._localRay.origin;
-    const localDir = this._localRay.direction;
-
-    // World distance per unit of normalized localRay direction
-    this._tmpPoint
-      .copy(localOrigin)
-      .add(localDir)
-      .applyMatrix4(rootGroup.matrixWorld);
-    const worldUnitLen = this._tmpPoint.distanceTo(worldRay.origin) || 1.0;
-    const maxLocalDist = Number.isFinite(maxDistance) ? maxDistance / worldUnitLen : Infinity;
-
-    const ox = localOrigin.x;
-    const oy = localOrigin.y;
-    const oz = localOrigin.z;
-    const invDx = 1 / localDir.x;
-    const invDy = 1 / localDir.y;
-    const invDz = 1 / localDir.z;
-
-    const candidates = this._candidates;
-    candidates.length = 0;
-
-    for (const [systemId, bucket] of this._systemBuckets.entries()) {
-      const rec = systemsMap.get(systemId);
-      if (!rec?.batchedMesh) continue;
-      this._syncBucket(bucket, rec);
-      if (!bucket.systemVisible || !Number.isFinite(bucket.sysMinX)) continue;
-
-      const sysT = intersectRayAabb(
-        ox,
-        oy,
-        oz,
-        invDx,
-        invDy,
-        invDz,
-        bucket.sysMinX,
-        bucket.sysMinY,
-        bucket.sysMinZ,
-        bucket.sysMaxX,
-        bucket.sysMaxY,
-        bucket.sysMaxZ,
-        maxLocalDist
-      );
-      if (sysT < 0) continue;
-
-      const { count, liveBounds, visibleFlags } = bucket;
-      for (let i = 0; i < count; i++) {
-        if (!visibleFlags[i]) continue;
-        const o = i * 6;
-        const t = intersectRayAabb(
-          ox,
-          oy,
-          oz,
-          invDx,
-          invDy,
-          invDz,
-          liveBounds[o],
-          liveBounds[o + 1],
-          liveBounds[o + 2],
-          liveBounds[o + 3],
-          liveBounds[o + 4],
-          liveBounds[o + 5],
-          maxLocalDist
-        );
-        if (t >= 0) {
-          candidates.push({ bucket, rec, index: i, tMin: t });
-        }
-      }
-    }
-
-    if (candidates.length === 0) {
-      this._recordPickDuration(performance.now() - t0);
-      return null;
-    }
-
-    if (candidates.length > 1) {
-      candidates.sort((a, b) => a.tMin - b.tMin || a.bucket.structureIds[a.index] - b.bucket.structureIds[b.index]);
-    }
-
-    let bestWorldDist = maxDistance;
-    let bestLocalDist = maxLocalDist;
-    let bestResult = null;
-    const scratchMesh = this._scratchMesh;
-    const scratchRc = this._scratchRaycaster;
-    scratchMesh.matrixWorld.identity();
-
-    for (let c = 0; c < candidates.length; c++) {
-      const cand = candidates[c];
-      // Early out: no remaining AABB can possibly beat our closest valid triangle hit.
-      if (cand.tMin > bestLocalDist + 1e-5) {
-        break;
-      }
-
-      const { bucket, rec, index } = cand;
-      const instId = bucket.instanceIds[index];
-      const structId = bucket.structureIds[index];
-      const geo = bucket.geometries[index];
-      if (!geo) continue;
-
-      rec.batchedMesh.getMatrixAt(instId, this._partMat);
-      this._invPartMat.copy(this._partMat).invert();
-      this._partRay.copy(this._localRay).applyMatrix4(this._invPartMat);
-
-      scratchRc.ray.copy(this._partRay);
-      scratchRc.near = 0;
-      scratchRc.far = this._partDistance(bestLocalDist);
-      scratchMesh.geometry = geo;
-      // Match the visible faces in normal, split and transparent modes. An
-      // invisible backface must not intercept a ray aimed at a deeper organ.
-      scratchMesh.material.side = rec.batchedMesh.material.side;
-
-      const blocks = geo.userData.faceBounds;
-      const hits = [];
-      if (!blocks) {
-        scratchMesh.raycast(scratchRc, hits);
-      } else {
-        const { origin: o, direction: d } = scratchRc.ray;
-        const bInvDx = 1 / d.x;
-        const bInvDy = 1 / d.y;
-        const bInvDz = 1 / d.z;
-        const { start, count } = geo.drawRange;
-        try {
-          for (let offset = 0; offset < blocks.length; offset += 6) {
-            if (
-              intersectRayAabb(
-                o.x,
-                o.y,
-                o.z,
-                bInvDx,
-                bInvDy,
-                bInvDz,
-                blocks[offset],
-                blocks[offset + 1],
-                blocks[offset + 2],
-                blocks[offset + 3],
-                blocks[offset + 4],
-                blocks[offset + 5],
-                scratchRc.far
-              ) < 0
-            ) {
-              continue;
-            }
-            geo.setDrawRange(offset * 32, 192);
-            scratchMesh.raycast(scratchRc, hits);
-          }
-        } finally {
-          geo.setDrawRange(start, count);
-        }
-      }
-      hits.sort((a,b)=>a.distance-b.distance);
-      if (hits.length === 0) continue;
-
-      this._worldMat.multiplyMatrices(rootGroup.matrixWorld, this._partMat);
-      this._normalMat.getNormalMatrix(this._worldMat);
-
-      for (let h = 0; h < hits.length; h++) {
-        const hit = hits[h];
-        this._tmpPoint.copy(hit.point).applyMatrix4(this._worldMat);
-        if (clipPlane && clipPlane.some(p => p.distanceToPoint(this._tmpPoint) < 0)) {
-          continue;
-        }
-        const worldDist = this._tmpPoint.distanceTo(worldRay.origin);
-        const isCloser =
-          worldDist < bestWorldDist - 1e-6 ||
-          (Math.abs(worldDist - bestWorldDist) <= 1e-6 &&
-            bestResult !== null &&
-            structId < bestResult.structureId);
-        if (isCloser) {
-          bestWorldDist = worldDist;
-          bestLocalDist = worldDist / worldUnitLen;
-          if (hit.face?.normal) {
-            this._tmpNormal.copy(hit.face.normal).applyMatrix3(this._normalMat).normalize();
-          } else {
-            this._tmpNormal.set(0, 1, 0);
-          }
-          bestResult = {
-            structureId: structId,
-            point: this._tmpPoint.clone(),
-            normal: this._tmpNormal.clone(),
-            distance: worldDist,
-          };
-          break; // hits within a single mesh are sorted nearest-first
-        }
-      }
-    }
-
-    this._recordPickDuration(performance.now() - t0);
-    return bestResult;
+  // Apply the PBR shader's displacement only to vertices in candidate blocks.
+  // Normalizing in world space is equivalent to normalizing in rigid eye space.
+  _offsetVertex(v, i, attributes, mv) {
+    const depth = -(mv[2] * v.x + mv[6] * v.y + mv[10] * v.z + mv[14]);
+    const offset = strandOffset(attributes.avTissue.array[4 * i], depth);
+    if (!offset) return;
+    this._tmpNormal.fromBufferAttribute(attributes.normal, i)
+      .applyNormalMatrix(this._normalMat).applyMatrix3(this._invLinear);
+    v.addScaledVector(this._tmpNormal, offset);
   }
 
-  /**
-   * On-demand depth stack pick: returns up to `maxHits` unique visible structures
-   * intersected by `worldRay`, sorted ascending by world distance (nearest first).
-   * Never call this in per-frame hover loops; reserve for Alt+Scroll / "Next Behind".
-   */
-  pickAll(worldRay, rootGroup, systemsMap, { clipPlane = null, maxDistance = Infinity, maxHits = 24 } = {}) {
+  _castPart(geo, side, eye, viewShift, clipPlane, limit) {
+    const ray = this._partRay;
+    const { origin: o, direction: d } = ray;
+    const ix = 1 / d.x, iy = 1 / d.y, iz = 1 / d.z;
+    const { a, b, c } = this._triangle;
+    const { position } = geo.attributes;
+    const indices = geo.index.array;
+    const blocks = geo.userData.faceBounds;
+    const pad = eye ? strandPadding(this._invLinear) : 0;
+    let mv;
+    if (eye) {
+      // Split uses an unshifted ray/plane pair. Restore the actual translation
+      // for view depth alone, before applying the eye's inverse pose.
+      this._viewMat.copy(this._worldMat);
+      if (viewShift) {
+        this._viewMat.elements[12] += viewShift.x;
+        this._viewMat.elements[13] += viewShift.y;
+        this._viewMat.elements[14] += viewShift.z;
+      }
+      mv = this._viewMat.premultiply(eye.matrixWorldInverse).elements;
+    }
+
+    let best = null;
+    // The worker packs one bounding box per 64 contiguous triangles.
+    const stride = blocks ? 192 : indices.length;
+    for (let start = 0, k = 0; start < indices.length; start += stride, k += 6) {
+      if (blocks && intersectRayAabb(o.x, o.y, o.z, ix, iy, iz,
+        blocks[k], blocks[k + 1], blocks[k + 2], blocks[k + 3], blocks[k + 4], blocks[k + 5],
+        limit, pad) < 0) continue;
+      const end = Math.min(start + stride, indices.length);
+      for (let i = start; i < end; i += 3) {
+        a.fromBufferAttribute(position, indices[i]);
+        b.fromBufferAttribute(position, indices[i + 1]);
+        c.fromBufferAttribute(position, indices[i + 2]);
+        if (eye) {
+          this._offsetVertex(a, indices[i], geo.attributes, mv);
+          this._offsetVertex(b, indices[i + 1], geo.attributes, mv);
+          this._offsetVertex(c, indices[i + 2], geo.attributes, mv);
+        }
+        const point = side === this.THREE.BackSide
+          ? ray.intersectTriangle(c, b, a, true, this._tmpPoint)
+          : ray.intersectTriangle(a, b, c, side === this.THREE.FrontSide, this._tmpPoint);
+        if (!point) continue;
+        const distance = point.distanceTo(o);
+        if (distance > limit) continue;
+        point.applyMatrix4(this._worldMat);
+        if (clipPlane?.some(p => p.distanceToPoint(point) < 0)) continue;
+        limit = distance;
+        best ??= { point: new this.THREE.Vector3(), normal: new this.THREE.Vector3() };
+        best.point.copy(point);
+        this._triangle.getNormal(best.normal).applyNormalMatrix(this._normalMat);
+      }
+    }
+    return best;
+  }
+
+  /** Nearest visible hit, with its point, face normal and distance in world space. */
+  pick(worldRay, rootGroup, systemsMap, options = {}) {
+    const start = performance.now();
+    const [hit] = this._query(worldRay, rootGroup, systemsMap, options, 1);
+    this._recordPickDuration(performance.now() - start);
+    return hit ?? null;
+  }
+
+  /** Depth stack for Alt+Scroll / Next Behind. One nearest hit per structure. */
+  pickAll(worldRay, rootGroup, systemsMap, options = {}) {
+    return this._query(worldRay, rootGroup, systemsMap, options, options.maxHits ?? 24);
+  }
+
+  _query(worldRay, rootGroup, systemsMap, { clipPlane, camera, viewShift, maxDistance = Infinity }, maxHits) {
+    if (maxHits < 1) return [];
     rootGroup.updateMatrixWorld(true);
     this._invRootMat.copy(rootGroup.matrixWorld).invert();
     this._localRay.copy(worldRay).applyMatrix4(this._invRootMat);
-    const localOrigin = this._localRay.origin;
-    const localDir = this._localRay.direction;
-
-    this._tmpPoint
-      .copy(localOrigin)
-      .add(localDir)
-      .applyMatrix4(rootGroup.matrixWorld);
-    const worldUnitLen = this._tmpPoint.distanceTo(worldRay.origin) || 1.0;
-    const maxLocalDist = Number.isFinite(maxDistance) ? maxDistance / worldUnitLen : Infinity;
-
-    const ox = localOrigin.x;
-    const oy = localOrigin.y;
-    const oz = localOrigin.z;
-    const invDx = 1 / localDir.x;
-    const invDy = 1 / localDir.y;
-    const invDz = 1 / localDir.z;
-
+    const { origin: o, direction: d } = this._localRay;
+    const ix = 1 / d.x, iy = 1 / d.y, iz = 1 / d.z;
+    const worldUnitLen = this._tmpPoint.copy(o).add(d).applyMatrix4(rootGroup.matrixWorld)
+      .distanceTo(worldRay.origin) || 1;
+    let limit = maxDistance / worldUnitLen;
+    const pad = camera ? strandPadding(this._invLinear.setFromMatrix4(this._invRootMat)) : 0;
     const candidates = this._candidates;
     candidates.length = 0;
 
-    for (const [systemId, bucket] of this._systemBuckets.entries()) {
+    for (const [systemId, bucket] of this._systemBuckets) {
       const rec = systemsMap.get(systemId);
       if (!rec?.batchedMesh) continue;
       this._syncBucket(bucket, rec);
       if (!bucket.systemVisible || !Number.isFinite(bucket.sysMinX)) continue;
-      if (
-        intersectRayAabb(
-          ox, oy, oz, invDx, invDy, invDz,
-          bucket.sysMinX, bucket.sysMinY, bucket.sysMinZ,
-          bucket.sysMaxX, bucket.sysMaxY, bucket.sysMaxZ,
-          maxLocalDist
-        ) < 0
-      ) continue;
+      if (intersectRayAabb(o.x, o.y, o.z, ix, iy, iz,
+        bucket.sysMinX, bucket.sysMinY, bucket.sysMinZ,
+        bucket.sysMaxX, bucket.sysMaxY, bucket.sysMaxZ, limit, pad) < 0) continue;
 
-      const { count, liveBounds, visibleFlags } = bucket;
+      const { count, liveBounds: box, visibleFlags, geometries, structureIds } = bucket;
       for (let i = 0; i < count; i++) {
         if (!visibleFlags[i]) continue;
-        const o = i * 6;
-        const t = intersectRayAabb(
-          ox, oy, oz, invDx, invDy, invDz,
-          liveBounds[o], liveBounds[o + 1], liveBounds[o + 2],
-          liveBounds[o + 3], liveBounds[o + 4], liveBounds[o + 5],
-          maxLocalDist
-        );
-        if (t >= 0) {
-          candidates.push({ bucket, rec, index: i, tMin: t });
-        }
+        // Ghost shaders keep the original width. A separately drawn selection
+        // still uses the solid tissue shader when its system is in X-Ray.
+        const material = rec.fastMesh?.visible && rec.fastSkipId === structureIds[i]
+          ? rec.fastSolidMaterial : rec.batchedMesh.material;
+        const expand = camera && geometries[i].userData.expands && material !== rec.ghostMaterial;
+        const k = i * 6;
+        const tMin = intersectRayAabb(o.x, o.y, o.z, ix, iy, iz,
+          box[k], box[k + 1], box[k + 2], box[k + 3], box[k + 4], box[k + 5],
+          limit, expand ? pad : 0);
+        if (tMin >= 0) candidates.push({ bucket, rec, i, tMin, expand, side: material.side });
       }
     }
-
-    if (candidates.length === 0) return [];
-    candidates.sort((a, b) => a.tMin - b.tMin || a.bucket.structureIds[a.index] - b.bucket.structureIds[b.index]);
+    candidates.sort((a, b) => a.tMin - b.tMin || a.bucket.structureIds[a.i] - b.bucket.structureIds[b.i]);
 
     const results = [];
-    const scratchMesh = this._scratchMesh;
-    const scratchRc = this._scratchRaycaster;
-    scratchMesh.matrixWorld.identity();
-
-    for (let c = 0; c < candidates.length; c++) {
-      const cand = candidates[c];
-      // Once we already have maxHits sorted results, stop as soon as no later AABB can beat the farthest.
-      if (results.length >= maxHits && cand.tMin > results[maxHits - 1].distance / worldUnitLen + 1e-5) {
-        break;
-      }
-
-      const { bucket, rec, index } = cand;
-      const instId = bucket.instanceIds[index];
-      const structId = bucket.structureIds[index];
-      const geo = bucket.geometries[index];
-      if (!geo) continue;
-
-      rec.batchedMesh.getMatrixAt(instId, this._partMat);
+    for (const { bucket, rec, i, tMin, expand, side } of candidates) {
+      if (tMin > limit + 1e-5) break;
+      rec.batchedMesh.getMatrixAt(bucket.instanceIds[i], this._partMat);
       this._invPartMat.copy(this._partMat).invert();
       this._partRay.copy(this._localRay).applyMatrix4(this._invPartMat);
-
-      scratchRc.ray.copy(this._partRay);
-      scratchRc.near = 0;
-      scratchRc.far = this._partDistance(maxLocalDist);
-      scratchMesh.geometry = geo;
-      scratchMesh.material.side = rec.batchedMesh.material.side;
-
-      const blocks = geo.userData.faceBounds;
-      const hits = [];
-      if (!blocks) {
-        scratchMesh.raycast(scratchRc, hits);
-      } else {
-        const { origin: o, direction: d } = scratchRc.ray;
-        const bInvDx = 1 / d.x;
-        const bInvDy = 1 / d.y;
-        const bInvDz = 1 / d.z;
-        const { start, count } = geo.drawRange;
-        try {
-          for (let offset = 0; offset < blocks.length; offset += 6) {
-            if (
-              intersectRayAabb(
-                o.x, o.y, o.z, bInvDx, bInvDy, bInvDz,
-                blocks[offset], blocks[offset + 1], blocks[offset + 2],
-                blocks[offset + 3], blocks[offset + 4], blocks[offset + 5],
-                scratchRc.far
-              ) < 0
-            ) continue;
-            geo.setDrawRange(offset * 32, 192);
-            scratchMesh.raycast(scratchRc, hits);
-          }
-        } finally {
-          geo.setDrawRange(start, count);
-        }
-      }
-      if (hits.length === 0) continue;
-      hits.sort((a, b) => a.distance - b.distance);
-
+      const partLimit = this._partDistance(limit);
       this._worldMat.multiplyMatrices(rootGroup.matrixWorld, this._partMat);
       this._normalMat.getNormalMatrix(this._worldMat);
+      if (expand) this._invLinear.copy(this._normalMat).transpose();
 
-      for (let h = 0; h < hits.length; h++) {
-        const hit = hits[h];
-        this._tmpPoint.copy(hit.point).applyMatrix4(this._worldMat);
-        if (clipPlane && clipPlane.some(p => p.distanceToPoint(this._tmpPoint) < 0)) {
-          continue;
-        }
-        const worldDist = this._tmpPoint.distanceTo(worldRay.origin);
-        if (worldDist > maxDistance) break;
-        if (hit.face?.normal) {
-          this._tmpNormal.copy(hit.face.normal).applyMatrix3(this._normalMat).normalize();
-        } else {
-          this._tmpNormal.set(0, 1, 0);
-        }
-        results.push({
-          structureId: structId,
-          point: this._tmpPoint.clone(),
-          normal: this._tmpNormal.clone(),
-          distance: worldDist,
-        });
-        break; // Nearest unclipped hit per structure.
+      // A laser can touch a strand visible to either eye. Keep the nearest
+      // surface across both views and test non-expanding parts only once.
+      const eyes = expand && camera.cameras?.length ? camera.cameras : null;
+      let best = null;
+      for (let j = 0; j < (eyes?.length ?? 1); j++) {
+        const eye = expand ? (eyes?.[j] ?? camera) : null;
+        const hit = this._castPart(bucket.geometries[i], side, eye, viewShift, clipPlane, partLimit);
+        if (!hit) continue;
+        hit.distance = hit.point.distanceTo(worldRay.origin);
+        if (!best || hit.distance < best.distance) best = hit;
+      }
+      if (!best || best.distance > maxDistance) continue;
+      best.structureId = bucket.structureIds[i];
+      results.push(best);
+      results.sort((a, b) => a.distance - b.distance || a.structureId - b.structureId);
+      if (results.length >= maxHits) {
+        results.length = maxHits;
+        limit = results[maxHits - 1].distance / worldUnitLen;
       }
     }
-
-    results.sort((a, b) => a.distance - b.distance || a.structureId - b.structureId);
-    if (results.length > maxHits) results.length = maxHits;
     return results;
   }
 

@@ -13,6 +13,21 @@
 import { cutVertex, cutFragment } from "./cut-surface.js";
 import { eyeShader } from "./eyes.js";
 
+// Shared by the vertex shader and exact ray tests. Distances are view-space metres.
+const STRAND_START = 0.65, STRAND_END = 2.4;
+const NERVE_RATE = 0.00058, NERVE_LIMIT = 0.0019;
+const VESSEL_RATE = 0.00024, VESSEL_LIMIT = 0.00085;
+export const MAX_STRAND_OFFSET = Math.max(NERVE_LIMIT, VESSEL_LIMIT);
+
+export function strandOffset(id, depth) {
+  if (depth <= STRAND_START || (id !== 16 && (id < 11 || id > 14))) return 0;
+  const t = Math.min(1, (depth - STRAND_START) / (STRAND_END - STRAND_START));
+  const ramp = t * t * (3 - 2 * t);
+  return id === 16
+    ? Math.min(NERVE_LIMIT, depth * NERVE_RATE * ramp)
+    : Math.min(VESSEL_LIMIT, depth * VESSEL_RATE * ramp);
+}
+
 // One deterministic, repeating 128 KiB volume shared by all material variants.
 export function createGrainTexture(THREE) {
   const data = new Uint8Array(32 ** 3 * 4);
@@ -310,12 +325,12 @@ ${cutVertex}
   // shimmer at mid/far zoom while smoothly fading to 0.0 mm up close (< 0.65 m).
   float avVtid = floor(avTissue.r * 255.0 + 0.5);
   float avViewDist = max(0.0, -mvPosition.z);
-  float avFarRamp = smoothstep(0.65, 2.4, avViewDist);
+  float avFarRamp = smoothstep(${STRAND_START}, ${STRAND_END}, avViewDist);
   float avInflate = 0.0;
   if (abs(avVtid - 16.0) < 0.5) {
-    avInflate = clamp(avViewDist * 0.00058 * avFarRamp, 0.0, 0.0019);
+    avInflate = clamp(avViewDist * ${NERVE_RATE} * avFarRamp, 0.0, ${NERVE_LIMIT});
   } else if (avVtid >= 10.5 && avVtid <= 14.5) {
-    avInflate = clamp(avViewDist * 0.00024 * avFarRamp, 0.0, 0.00085);
+    avInflate = clamp(avViewDist * ${VESSEL_RATE} * avFarRamp, 0.0, ${VESSEL_LIMIT});
   }
   if (avInflate > 0.0) {
     vec3 avViewN = normalize(transformedNormal);
