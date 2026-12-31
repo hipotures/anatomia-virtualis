@@ -69,6 +69,12 @@ the external iliac veins. Unverified internal iliac artery branches remain
 in the omission report. These meshes meet as separate selectable parts.
 Surface contact does not establish a continuous lumen or blood flow.
 
+At the neck, HRA retains both proximal left common carotid and subclavian
+segments, regardless of TA2 availability. The donor continues from the
+upper segment to the distal fork or axillary artery. On the right the
+retained brachiocephalic segment determines both donor takeoffs. These
+local corrections apply only to the fitted reconstruction.
+
 ## Rendering budget
 
 Full reconstructions use an 8.7% target for LOD1 except for the narrow

@@ -22,7 +22,28 @@ pub(super) fn bridge(name: &str) -> bool {
     )
 }
 
-fn guide(name: &str) -> Option<(usize, &'static [Station])> {
+// Some HRA neck segments have no TA2 code and others have a generic
+// one. Require the exact side-specific proximal coverage before cutting
+// back a longer donor. A changed reference needs new measurements.
+pub(super) fn check_coverage(reference: &av_core::schema::AtlasManifest) -> Result<()> {
+    for (name, y) in [
+        ("VH_F_left_common_carotid_artery_a", 1356.),
+        ("VH_F_left_common_carotid_artery_b", 1404.),
+        ("VH_F_left_subclavian_artery_a", 1362.),
+        ("VH_F_left_subclavian_artery_b", 1390.),
+        ("VH_F_brachiocephalic_artery_b", 1407.),
+    ] {
+        ensure!(
+            reference.structures.iter().any(|s| s.za_name == name
+                && s.system_id == "vascular"
+                && (s.bbox_max[1] * 1000. - y).abs() < 1.),
+            "Unexpected native segment coverage at {name}"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn guide(name: &str) -> Option<(usize, &'static [Station])> {
     // At the aortic bifurcation both sides begin at the same section.
     // The last common and first external rings share the same target.
     // Leave the femoral ports at their donor positions.
@@ -87,20 +108,70 @@ fn guide(name: &str) -> Option<(usize, &'static [Station])> {
         "Left brachiocephalic vein" => (
             19,
             &[
-                [0., 17.5, 1371., -44., 4.2],
+                [0., 13.7, 1374., -46.5, 4.2],
                 [6., 6., 1365., -36.5, 4.6],
                 [12., -13., 1360., -40., 5.],
                 [15., -27., 1352., -46., 5.3],
-                [18., -31., 1340., -58., 8.],
+                [18., -32., 1335., -59., 6.7],
             ],
         ),
         "Right brachiocephalic vein" => (
             13,
             &[
-                [0., -36., 1368., -45., 4.],
+                [0., -33.2, 1374., -46.5, 4.4],
                 [5., -39., 1358., -48., 5.],
                 [9., -37., 1348., -53., 6.],
-                [12., -31., 1340., -58., 8.],
+                [12., -32., 1335., -59., 6.7],
+            ],
+        ),
+        // HRA keeps the proximal segments, even where A and B have no
+        // TA2 match. Retain the distal donor to the original bifurcation
+        // or axillary port. Indices refer to the untrimmed donor.
+        "Left common carotid artery" => (
+            25,
+            &[
+                [15., 10., 1398., -37., 2.5],
+                [18., 11., 1412., -39., 3.1],
+                [22., 17., 1435., -47., 3.7],
+                [24., 19.8, 1446.4, -47.4, 3.8],
+            ],
+        ),
+        "Right common carotid artery" => (
+            19,
+            &[
+                [12., -35., 1401., -47.5, 2.5],
+                [15., -37., 1425., -48., 3.5],
+                [18., -39.8, 1446.4, -47.4, 3.8],
+            ],
+        ),
+        "Left subclavian artery" => (
+            25,
+            &[
+                [8., 17., 1385., -68., 3.1],
+                [11., 23., 1390., -67., 3.],
+                [16., 40., 1386., -62., 2.5],
+                [20., 53., 1380., -63., 2.3],
+                [24., 65.2, 1371.1, -66.7, 2.2],
+            ],
+        ),
+        "Right subclavian artery" => (
+            19,
+            &[
+                [0., -31., 1374., -52., 2.6],
+                [4., -38., 1377., -62., 2.8],
+                [10., -54., 1381., -64., 2.7],
+                [14., -69., 1379., -63., 2.6],
+                [18., -84.5, 1371.1, -66.7, 2.6],
+            ],
+        ),
+        "Right subclavian vein" => (
+            19,
+            &[
+                [0., -97.2, 1358.1, -64.7, 3.1],
+                [6., -82., 1368., -58., 3.2],
+                [11., -59., 1371., -54., 3.6],
+                [15., -43., 1368., -49., 3.7],
+                [18., -35., 1365., -46., 3.6],
             ],
         ),
         _ => return None,
@@ -165,10 +236,23 @@ pub(super) fn align(name: &str, ext: &mut ExtractedGlbMesh) -> Result<()> {
     ext.tri_material_slots = slots;
     mesh.positions = mesh.positions[first * WIDTH..(last + 1) * WIDTH].to_vec();
     let sections: Vec<_> = (first..=last).map(|i| section(stations, i)).collect();
-    let centre_of =
-        |ring: &[[f32; 3]]| ring.iter().copied().map(Vec3::from).sum::<Vec3>() / WIDTH as f32;
-    let source_centres: Vec<_> = mesh.positions.chunks_exact(WIDTH).map(centre_of).collect();
-    for (i, ring) in mesh.positions.chunks_exact_mut(WIDTH).enumerate() {
+    let centre_of = |ring: &[[f32; 3]; WIDTH]| {
+        ring.iter().copied().map(Vec3::from).sum::<Vec3>() / WIDTH as f32
+    };
+    let source_centres: Vec<_> = mesh
+        .positions
+        .as_chunks::<WIDTH>()
+        .0
+        .iter()
+        .map(centre_of)
+        .collect();
+    for (i, ring) in mesh
+        .positions
+        .as_chunks_mut::<WIDTH>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
         let (target, radius) = sections[i];
         let axis = sections[(i + 1).min(last - first)].0 - sections[i.saturating_sub(1)].0;
         let centre = source_centres[i];
@@ -196,6 +280,19 @@ pub(super) fn align(name: &str, ext: &mut ExtractedGlbMesh) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn neck_continuations_keep_the_distal_rim() {
+        for name in [
+            "Left common carotid artery",
+            "Right common carotid artery",
+            "Left subclavian artery",
+        ] {
+            let (n, segments) = guide(name).unwrap();
+            assert!(segments[0][0] > 0.);
+            assert_eq!(segments.last().unwrap()[0] as usize, n - 1);
+        }
+    }
+
     #[test]
     fn only_reviewed_iliac_segments_are_admitted() {
         for suffix in ["l", "r"] {

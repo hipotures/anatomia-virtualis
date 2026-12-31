@@ -264,11 +264,7 @@ fn register(point: Vec3, name: &str) -> Vec3 {
 
 // Preserve complete cross sections where the two sources meet.
 pub(crate) fn preserve(name: &str) -> bool {
-    vessels::bridge(name)
-        || matches!(
-            name,
-            "Left common carotid artery" | "Right common carotid artery" | "Left subclavian artery"
-        )
+    vessels::guide(name).is_some()
 }
 
 fn missing(obj: &RawObjectMeta) -> bool {
@@ -420,7 +416,9 @@ pub fn add(
         )
         .0
     };
-    let native: HashSet<_> = catalog(&scene.0, true)
+    let reference = catalog(&scene.0, true);
+    vessels::check_coverage(&reference)?;
+    let native: HashSet<_> = reference
         .structures
         .into_iter()
         .filter_map(|s| s.ta2_code)
