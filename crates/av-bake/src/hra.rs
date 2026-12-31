@@ -74,7 +74,12 @@ fn classify(system: &str, name: &str) -> (&'static str, &'static str) {
             return ("Muscular system", "Tendon");
         }
         "VH_F_meniscus_L" | "VH_F_meniscus_R" => return ("Joints", "Cartilage"),
-        "VH_F_pulmonary_artery_L" | "VH_F_pulmonary_artery_R" => {
+        "VH_F_aortic_arch"
+        | "VH_F_celiac_trunk"
+        | "VH_F_left_marginal_branch"
+        | "VH_F_posterior_left_ventricular_branch" => return ("Cardiovascular", "Artery"),
+        "VH_F_coronary_sinus" => return ("Cardiovascular", "Vein"),
+        "VH_F_pulmonary_trunk" | "VH_F_pulmonary_artery_L" | "VH_F_pulmonary_artery_R" => {
             return ("Cardiovascular", "Pulmonary artery");
         }
         _ if name.starts_with("VH_F_pulmonary_vein_") => {
@@ -453,6 +458,27 @@ fn disputed_source_blocks_a_lexical_match_without_losing_provenance() {
     assert_eq!(raw.label, "Left marginal artery");
     assert_eq!(raw.ontology_id, "FMA:3902");
     assert_eq!(raw.source_organ, "VH_F_Heart&lf;");
+}
+
+#[test]
+fn cardiac_materials_distinguish_vessels_from_valves_and_walls() {
+    for (name, material) in [
+        ("VH_F_aortic_arch", "Artery"),
+        ("VH_F_celiac_trunk", "Artery"),
+        ("VH_F_left_marginal_branch", "Artery"),
+        ("VH_F_posterior_left_ventricular_branch", "Artery"),
+        ("VH_F_coronary_sinus", "Vein"),
+        ("VH_F_pulmonary_trunk", "Pulmonary artery"),
+        ("VH_F_pulmonary_valve", "Organ"),
+        ("VH_F_aortic_valve", "Organ"),
+        ("VH_F_left_ventricle", "Organ"),
+    ] {
+        assert_eq!(
+            classify("VH_F_circulatory_system", name),
+            ("Cardiovascular", material),
+            "{name}"
+        );
+    }
 }
 
 #[test]

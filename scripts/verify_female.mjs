@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { surfaceTag } from "../web/static/cut-surface.js";
+import { decodeShardGlb } from "../web/static/glb-meshopt.js";
 const base = process.env.AV_FEMALE_DIR || "assets/female";
 const read = file => JSON.parse(readFileSync(base + "/" + file));
 const m = read("manifest.json"), b = read("build_report.json");
@@ -29,6 +30,33 @@ for (const [node, label, ontology_id, source_organ] of [
 }
 assert.deepEqual(m.structures.filter(s => s.ta2_code === "4252").map(s => s.za_name),
   ["VH_F_superior_mesenteric_artery"]);
+// Check every indexed corner after compression. Include both sides of
+// the arch and pulmonary seams plus chamber walls and valves as controls.
+const cardiacTissues = {
+  ascending_aorta:11, aortic_arch:11, descending_aorta_a:11, descending_aorta_b:11,
+  celiac_trunk:11, left_marginal_branch:11, posterior_left_ventricular_branch:11,
+  coronary_sinus:12, inferior_mesenteric_vein:12, superior_rectal_vein:12,
+  pulmonary_trunk:13, pulmonary_artery_L:13, pulmonary_artery_R:13,
+  pulmonary_vein_R_inf:14, pulmonary_vein_L_sup:14,
+  aortic_valve:20, pulmonary_valve:20, mitral_valve:20, tricuspid_valve:20,
+  left_ventricle:20, right_ventricle:20, left_cardiac_atrium:20, right_cardiac_atrium:20,
+};
+for (const dir of [base, process.env.AV_FITTED_DIR].filter(Boolean)) {
+  const atlas = dir === base ? m : JSON.parse(readFileSync(dir + "/manifest.json"));
+  const { shards } = atlas.systems.find(s => s.id === "vascular");
+  for (const lod of ["lod0", "lod1"]) {
+    const bytes = readFileSync(dir + "/" + shards[lod].file);
+    const { parts } = await decodeShardGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    for (const [node, tissue] of Object.entries(cardiacTissues)) {
+      const name = "VH_F_" + node, context = dir + " " + lod + " " + name;
+      assert.equal(atlas.structures.find(s => s.za_name === name)?.primary_tissue, tissue, context);
+      const part = parts.find(p => p.zaName === name);
+      assert.ok(part?.hasTissueAttribute && part.indices.length, context);
+      assert.ok(part.indices.every(i => part.tissue[4 * i] === tissue), context);
+      assert.equal(surfaceTag(name, tissue), 0, context);
+    }
+  }
+}
 assert.deepEqual([20,21,22].map(t => m.structures.filter(s =>
   s.primary_tissue === t && surfaceTag(s.za_name,t) > 0).length), [17,20,16]);
 for (const [part,tissue,tag] of [
