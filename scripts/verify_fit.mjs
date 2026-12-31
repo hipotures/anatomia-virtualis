@@ -58,6 +58,12 @@ if (m.provenance.dataset_revision.includes("+za.")) {
   const nativeCodes = new Set(m.structures.filter(s=>/^VH/.test(s.za_name)).map(s=>s.ta2_code).filter(Boolean));
   assert.ok(!m.structures.some(s=>!/^VH/.test(s.za_name)&&nativeCodes.has(s.ta2_code)));
   const audit = b.registration;
+  for (const [side, suffix] of [["left","L"],["right","R"]]) {
+    for (const part of ["VastusMedialis", "VastusLateralis"]) {
+      const pair = `VHF:${side}-${part} / VH_F_tendon_of_quadriceps_femoris_${suffix}`;
+      assert.ok(Number.isInteger(audit.unsupported_transition_gap_um[pair]), pair);
+    }
+  }
   const outside = Object.values(audit.outside_samples).reduce((a,b)=>a+b,0);
   assert.ok(audit.envelope_samples > 200000);
   assert.ok(outside / audit.envelope_samples < 0.015, "Envelope fit regressed");

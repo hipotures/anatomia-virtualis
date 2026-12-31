@@ -382,6 +382,9 @@ pub struct RegistrationAudit {
     pub outside_samples: BTreeMap<String, usize>,
     pub bone_crossings: BTreeMap<String, Vec<String>>,
     pub joint_vertex_gap_um: BTreeMap<String, u32>,
+    /// Reviewed muscle-to-tendon spans without a separately identified donor transition.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unsupported_transition_gap_um: BTreeMap<String, u32>,
     pub pair_height_delta_um: BTreeMap<String, u32>,
     pub reversed_pairs: Vec<String>,
 }

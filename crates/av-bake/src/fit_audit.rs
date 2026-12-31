@@ -121,6 +121,19 @@ pub(crate) fn measure(
             .joint_vertex_gap_um
             .insert(format!("{a} / {b}"), gap(get(a)?, get(b)?));
     }
+    // HRA provides the quadriceps tendon but the Denver segmentation
+    // supplies no separate sheets for either vastus. Keep both sources
+    // intact and make these unsupported spans visible to every rebake.
+    for (side, suffix) in [("left", "L"), ("right", "R")] {
+        let tendon = format!("VH_F_tendon_of_quadriceps_femoris_{suffix}");
+        for part in ["VastusMedialis", "VastusLateralis"] {
+            let muscle = format!("VHF:{side}-{part}");
+            audit.unsupported_transition_gap_um.insert(
+                format!("{muscle} / {tendon}"),
+                gap(get(&muscle)?, get(&tendon)?),
+            );
+        }
+    }
     Ok(audit)
 }
 

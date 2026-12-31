@@ -260,6 +260,20 @@ fn ankle_offset(p: Vec3) -> Vec3 {
     Vec3::ZERO
 }
 
+// The source tendon fans out into two different heights. Match its
+// proximal sheet to the distal Denver calf contours on each side,
+// leaving the calcaneal insertion and both muscle bellies unchanged.
+fn calf_offset(p: Vec3) -> Vec3 {
+    let w = ramp(p.y, 100., 223.);
+    let lateral = ramp((p.x + 9.).abs(), 101., 125.);
+    let (medial, outer) = if p.x > 0. {
+        (Vec3::new(0., 51., -4.), Vec3::new(-1., 46., -9.))
+    } else {
+        (Vec3::new(0., 45., -4.), Vec3::new(-2., 43., -15.))
+    };
+    w * medial.lerp(outer, lateral)
+}
+
 fn local_offset(q: Vec3, name: &str) -> Vec3 {
     let p = q * 1000.;
     let left = p.x > -9.;
@@ -296,7 +310,12 @@ fn local_offset(q: Vec3, name: &str) -> Vec3 {
     } else {
         Vec3::ZERO
     };
-    delta * 0.001
+    let tendon = if matches!(name, "Calcaneal tendon.l" | "Calcaneal tendon.r") {
+        calf_offset(p)
+    } else {
+        Vec3::ZERO
+    };
+    (delta + tendon) * 0.001
 }
 
 // The medial edges of the donor aponeuroses leave a narrow gap along

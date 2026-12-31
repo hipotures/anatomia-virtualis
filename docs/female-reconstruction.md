@@ -81,6 +81,16 @@ clavicles and the proximal femoral, genitofemoral and sciatic nerve runs
 have side-specific corrections against the retained bones. These are
 rest-pose adjustments and do not simulate movement.
 
+The proximal sheet of each Z-Anatomy calcaneal tendon is registered to
+the two distal calf contours in Denver. The heel attachment and muscle
+bellies are unchanged by this step. This is a geometric approximation.
+At the knee, Denver lacks separate distal sheets for vastus lateralis
+and medialis. The Z-Anatomy material patches belong to other complete
+muscle meshes and do not supply standalone replacements. The baker keeps
+the HRA quadriceps tendon and Denver muscle surfaces intact. It reports
+the four unsupported spans in `registration.unsupported_transition_gap_um`
+as sampled vertex distances. Do not interpret these as tendon lengths.
+
 ## Rendering budget
 
 Full reconstructions use an 8.7% target for LOD1 except for the narrow
