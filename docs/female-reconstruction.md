@@ -53,11 +53,21 @@ derived from the pinned files, donor digests and registration revision.
 Muscles, selected joints and limb, neck and head vessels, nerves, brain
 structures and peripheral lymph nodes use the same deformation field as
 the donor skeleton. The baker excludes duplicate TA2 concepts, ocular
-muscles, donor pelvic groups and sex-specific anatomy. Major organs use
+muscles, most donor pelvic groups and sex-specific anatomy. Major organs use
 HRA. The vascular and neural trees are partial and may have gaps near
 the transitions. The donor's retained muscle attachment patches follow
 their parent bones. Only the original source relationships are shown.
 No nerve or attachment relationships are inferred for Denver muscles.
+
+Revision `+za.8` also admits eight named vascular segments. The common
+and external iliac arteries join the descending aorta to the femoral
+arteries on each side. The external iliac veins stop at the existing HRA
+common iliac veins. The brachiocephalic veins run from the subclavian
+confluences to the superior vena cava. The baker registers the original
+donor rings along measured guides and removes the overlapping portions of
+the external iliac veins. Unverified internal iliac artery branches remain
+in the omission report. These meshes meet as separate selectable parts.
+Surface contact does not establish a continuous lumen or blood flow.
 
 ## Rendering budget
 

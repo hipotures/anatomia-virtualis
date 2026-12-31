@@ -1,6 +1,7 @@
 //! Static rest-pose registration for the published Z-Anatomy template.
 //! Station coordinates are in millimetres. A shared deformation is
-//! followed by a local seam correction for the linea alba.
+//! followed by local corrections for specific seams.
+mod vessels;
 use crate::{
     BakeOptions, LicenseProfile, Ta2Row, attachments, fit, hra, read_geometry, source_catalog,
 };
@@ -261,6 +262,15 @@ fn register(point: Vec3, name: &str) -> Vec3 {
     q
 }
 
+// Preserve complete cross sections where the two sources meet.
+pub(crate) fn preserve(name: &str) -> bool {
+    vessels::bridge(name)
+        || matches!(
+            name,
+            "Left common carotid artery" | "Right common carotid artery" | "Left subclavian artery"
+        )
+}
+
 fn missing(obj: &RawObjectMeta) -> bool {
     let name = obj.za_name.trim_end_matches(".l").trim_end_matches(".r");
     let has = |col: &str| obj.za_collections.iter().any(|c| c == col);
@@ -337,7 +347,8 @@ fn missing(obj: &RawObjectMeta) -> bool {
                 )
         }
         Some("5: Cardiovascular system") => {
-            (peripheral
+            (preserve(&obj.za_name)
+                || peripheral
                 || has("Head")
                 || has("Neck")
                 || lower.contains("axillary")
@@ -418,7 +429,7 @@ pub fn add(
     let eligible: HashSet<_> = donor
         .structures
         .iter()
-        .filter(|s| s.region_id != av_core::schema::RegionId::Pelvis)
+        .filter(|s| s.region_id != av_core::schema::RegionId::Pelvis || vessels::bridge(&s.za_name))
         .filter(|s| s.ta2_code.as_ref().is_none_or(|c| !native.contains(c)))
         .map(|s| s.za_name.as_str())
         .collect();
@@ -473,15 +484,19 @@ pub fn add(
         let mut ext = meshes
             .remove(name)
             .with_context(|| format!("Missing donor geometry {name}"))?;
-        let mut min = Vec3::splat(f32::INFINITY);
-        let mut max = -min;
         for pos in &mut ext.mesh.positions {
             let q = register(Vec3::from(*pos), name);
             ensure!(q.is_finite(), "Invalid donor point on {name}");
-            min = min.min(q);
-            max = max.max(q);
             *pos = q.into();
         }
+        vessels::align(name, &mut ext)?;
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for &p in &ext.mesh.positions {
+            min = min.min(p.into());
+            max = max.max(p.into());
+        }
+        obj.polygon_count = u32::try_from(ext.mesh.indices.len() / 3)?;
         obj.bbox_min = min.into();
         obj.bbox_max = max.into();
         fit::normals(&mut ext.mesh)?;
