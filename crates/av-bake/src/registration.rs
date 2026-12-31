@@ -242,6 +242,63 @@ fn map(point: Vec3) -> Vec3 {
     core.lerp(arm(p), arm_weight) * 0.001
 }
 
+// Local residuals in the HRA frame, calibrated separately on each side.
+// The ankle offset follows all tissues across the joint, fading before
+// the metatarsals and the shaft. Keep the sole at the original height.
+fn ankle_offset(p: Vec3) -> Vec3 {
+    if p.y < 190. {
+        let w = ramp(p.y, 23., 67.)
+            * (1. - ramp(p.y, 110., 190.))
+            * (1. - ramp(p.z, -55., 35.))
+            * ramp(p.z, -165., -113.);
+        return w * if p.x > 0. {
+            Vec3::new(11., -1., 1.)
+        } else {
+            Vec3::new(-15., -1., 0.)
+        };
+    }
+    Vec3::ZERO
+}
+
+fn local_offset(q: Vec3, name: &str) -> Vec3 {
+    let p = q * 1000.;
+    let left = p.x > -9.;
+    let medial = (p.x + 9.).abs();
+    let delta = if p.y < 190. {
+        ankle_offset(p)
+    } else if name.starts_with("Clavicle.") || name.contains("sternoclavicular") {
+        // Leave the acromial end fixed.
+        let w = 1. - ramp(medial, 30., 96.);
+        w * if left {
+            Vec3::new(4.5, 4.5, -4.5)
+        } else {
+            Vec3::new(-3.5, 2.5, -3.5)
+        }
+    } else if name.starts_with("Femoral nerve.") || name.starts_with("Genitofemoral nerve.") {
+        let w = (1. - ramp(medial, 32., 75.)) * ramp(p.y, 980., 1030.);
+        w * if left {
+            Vec3::new(6., 0., 10.)
+        } else {
+            Vec3::new(-4., 5., 0.)
+        }
+    } else if name.starts_with("Sciatic nerve.") {
+        // The three proximal runs pass the sacrum at different depths.
+        // Taper before the distal branches and behind the ischial surface.
+        let upper = ramp(p.y, 856., 882.);
+        let posterior = ramp(-p.z, 133., 151.);
+        let shift = if left { 5. } else { 6.5 };
+        let lower = ramp(p.y, 720., 764.) * (1. - ramp(p.y, 815., 850.));
+        Vec3::new(
+            (if left { 4. } else { -6. }) * ramp(p.y, 899., 922.),
+            0.,
+            upper * (shift + 3. * posterior) - 6. * lower,
+        )
+    } else {
+        Vec3::ZERO
+    };
+    delta * 0.001
+}
+
 // The medial edges of the donor aponeuroses leave a narrow gap along
 // the reference omentum. Preserve the organ and fit the linea alba to
 // those edges, allowing for the coarser triangle spacing at LOD1.
@@ -259,7 +316,7 @@ fn register(point: Vec3, name: &str) -> Vec3 {
                 &[[865., 0.008], [932., 0.007], [975., 0.004], [1018., 0.006]],
             )[1];
     }
-    q
+    q + local_offset(q, name)
 }
 
 // Preserve complete cross sections where the two sources meet.
@@ -508,6 +565,25 @@ pub fn add(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_registration_keeps_remote_endpoints_fixed() {
+        for (p, name) in [
+            ([0.14, 0.01, -0.1], "Calcaneus.l"),
+            ([-0.14, 0.1, 0.05], "Metatarsal.r"),
+            ([0.15, 1.35, -0.08], "Clavicle.l"),
+            ([-0.12, 0.6, -0.08], "Sciatic nerve.r"),
+            ([0.08, 0.9, -0.09], "Femoral nerve.l"),
+        ] {
+            assert_eq!(local_offset(p.into(), name), Vec3::ZERO);
+        }
+        let ankle = Vec3::new(0.13, 0.09, -0.09);
+        assert_eq!(
+            local_offset(ankle, "Talus.l"),
+            local_offset(ankle, "Tibial nerve.l")
+        );
+        assert!(local_offset(ankle, "Talus.l").x > 0.);
+    }
+
     #[test]
     fn shoulder_fingers_and_ankles_stay_on_their_own_side() {
         for x in [-1., 1.] {

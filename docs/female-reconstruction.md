@@ -75,6 +75,12 @@ upper segment to the distal fork or axillary artery. On the right the
 retained brachiocephalic segment determines both donor takeoffs. These
 local corrections apply only to the fitted reconstruction.
 
+Around the ankle all donor tissues follow the same lateral correction.
+The sole and forefoot fade back to the original placement. The medial
+clavicles and the proximal femoral, genitofemoral and sciatic nerve runs
+have side-specific corrections against the retained bones. These are
+rest-pose adjustments and do not simulate movement.
+
 ## Rendering budget
 
 Full reconstructions use an 8.7% target for LOD1 except for the narrow
