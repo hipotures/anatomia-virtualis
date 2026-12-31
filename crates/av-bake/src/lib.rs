@@ -461,6 +461,9 @@ fn source_catalog(
                     .and_then(|dn| ta2_lookup.get(&dn.canonical_key).copied())
             });
 
+        // A lexical match cannot settle a source conflict, even if a future
+        // TA2 table contains the exact node name or its display label.
+        let ta2_match = ta2_match.filter(|_| obj.identity_conflict.is_none());
         let (ta2_code, name_en, name_la, name_pl, ta2_sys) = if let Some(ta2) = ta2_match {
             matched_structures += 1;
             let pl = if !ta2.name_pl.is_empty() {
@@ -485,7 +488,11 @@ fn source_catalog(
             orphans.push(OrphanEntry {
                 za_name: obj.za_name.clone(),
                 normalized_key: norm.canonical_key.clone(),
-                reason: "no matching TA2.csv Latin/English entry".to_string(),
+                reason: if obj.identity_conflict.is_some() {
+                    "Unverified source identity, TA2 mapping withheld".into()
+                } else {
+                    "no matching TA2.csv Latin/English entry".into()
+                },
             });
             if !options.retain_unmatched_geometry || is_placeholder_noise(&norm.canonical_key) {
                 continue;
@@ -555,6 +562,7 @@ fn source_catalog(
             id,
             ta2_code,
             za_name: obj.za_name.clone(),
+            identity_conflict: obj.identity_conflict.clone(),
             // The right member of this source pair lacks its suffix.
             laterality: if obj.za_name == "Ulnopisiform ligament" && obj.bbox_max[0] < 0. {
                 av_core::schema::Laterality::Right

@@ -13,6 +13,22 @@ assert.equal(b.surface_inputs.VH_F_skin.surface_channel, 9);
 assert.ok(m.surface.triangle_count > 0 && m.surface.triangle_count < 150000);
 assert.ok(!m.structures.some(s=>s.za_name === "VH_F_skin"));
 assert.equal(m.structures.length, new Set(m.structures.map(s=>s.za_name)).size);
+const disputed = m.structures.filter(s => s.identity_conflict);
+assert.equal(disputed.length, 3);
+for (const [node, label, ontology_id, source_organ] of [
+  ["left_marginal_branch", "Left marginal artery", "FMA:3902", "VH_F_Heart&lf;"],
+  ["inferior_mesenteric_vein", "superior mesenteric artery", "UBERON:0001182", "3d-vh-f-blood-vasculature&lf;"],
+  ["superior_rectal_vein", "superior rectal artery", "UBERON:0035040", "3d-vh-f-blood-vasculature&lf;"],
+]) {
+  const s = disputed.find(s => s.za_name === "VH_F_" + node);
+  assert.deepEqual(s?.identity_conflict, {label, ontology_id, source_organ}, node);
+  assert.equal(s.ta2_code, null);
+  assert.equal(s.name_en, "Unverified · " + node.replaceAll("_", " "));
+  assert.match(s.name_pl, /^Niezweryfikowane · /);
+  assert.ok(b.orphans.some(o => o.za_name === s.za_name && o.reason.includes("withheld")));
+}
+assert.deepEqual(m.structures.filter(s => s.ta2_code === "4252").map(s => s.za_name),
+  ["VH_F_superior_mesenteric_artery"]);
 assert.deepEqual([20,21,22].map(t => m.structures.filter(s =>
   s.primary_tissue === t && surfaceTag(s.za_name,t) > 0).length), [17,20,16]);
 for (const [part,tissue,tag] of [

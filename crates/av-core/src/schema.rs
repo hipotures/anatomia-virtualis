@@ -37,6 +37,14 @@ pub struct FilteredCounts {
     pub auxiliary_overlays: u32,
 }
 
+/// Unmodified HRA metadata for a disputed identity. The source node ID is `za_name`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentityConflict {
+    pub label: String,
+    pub ontology_id: String,
+    pub source_organ: String,
+}
+
 /// Raw object metadata emitted by `scripts/extract_z_anatomy.py` alongside `raw_geometry.glb`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RawObjectMeta {
@@ -44,6 +52,8 @@ pub struct RawObjectMeta {
     pub za_name: String,
     #[serde(default)]
     pub za_data_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_conflict: Option<IdentityConflict>,
     pub za_collections: Vec<String>,
     #[serde(default)]
     pub root_system_collection: Option<String>,
@@ -188,6 +198,8 @@ pub struct StructureRecord {
     pub id: u32,
     pub ta2_code: Option<String>,
     pub za_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_conflict: Option<IdentityConflict>,
     pub laterality: Laterality,
     pub system_id: String,
     pub region_id: RegionId,

@@ -826,10 +826,10 @@ export class AtlasUI {
       btn.className = "av-search-item";
 
       const title = document.createElement("span");
-      title.textContent = this.formatName(hit);
+      title.textContent = (hit.identity_conflict ? "⚠ " : "") + this.formatName(hit);
       // Only annotate hits that still match the active manifest after an update.
       const part = structuresById?.get(hit.id);
-      if (part && part.za_name === hit.za_name && ["left", "right"].includes(part.laterality)) {
+      if (!hit.identity_conflict && part && part.za_name === hit.za_name && ["left", "right"].includes(part.laterality)) {
         const side = this.t(part.laterality === "left" ? "searchLeft" : "searchRight");
         title.textContent += sourceSideConflict(part)
           ? ` · ⚠ ${this.t("searchCheckSide")} (${side})`
@@ -908,7 +908,8 @@ export class AtlasUI {
       <div class="av-section">
         <h2 class="av-inspector-title">${escapeHtml(primary)}</h2>
         <div class="av-inspector-names">
-          <span><strong>LA:</strong> ${escapeHtml(s.name_la)}</span>
+          ${s.identity_conflict ? `<span data-identity-conflict>⚠ ${escapeHtml(this.t("identityConflict"))}</span>`
+            : `<span><strong>LA:</strong> ${escapeHtml(s.name_la)}</span>`}
           <span><strong>PL:</strong> ${escapeHtml(s.name_pl)}</span>
           <span><strong>EN:</strong> ${escapeHtml(s.name_en)}</span>
         </div>
@@ -947,6 +948,10 @@ export class AtlasUI {
           ${escapeHtml(s.license_tag)} · ${escapeHtml(detail.attribution?.title || s.attribution_id)}
         </div>
         <div class="av-subtitle av-mono">ID: ${escapeHtml(s.za_name)}</div>
+        ${s.identity_conflict ? `<div class="av-subtitle av-mono">
+          ${escapeHtml(this.t("rawSourceLabel"))} · ${escapeHtml(s.identity_conflict.label)}
+          · ${escapeHtml(s.identity_conflict.ontology_id)} · ${escapeHtml(s.identity_conflict.source_organ)}
+        </div>` : ""}
       </div>
 
       <div class="av-disclaimer">

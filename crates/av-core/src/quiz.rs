@@ -79,6 +79,10 @@ pub struct QuizSession {
     pub questions: Vec<QuizQuestion>,
 }
 
+fn undisputed(s: &StructureRecord) -> bool {
+    s.identity_conflict.is_none() && !s.side_conflict()
+}
+
 /// Generate a deterministic (when `seed` is provided) or seeded Pin Quiz set.
 pub fn generate_quiz(catalog: &AtlasCatalog, req: &QuizGenerateRequest) -> QuizSession {
     let seed = req.seed.unwrap_or_else(default_time_seed);
@@ -101,7 +105,7 @@ pub fn generate_quiz(catalog: &AtlasCatalog, req: &QuizGenerateRequest) -> QuizS
             {
                 return false;
             }
-            s.ta2_code.is_some() && !s.side_conflict()
+            s.ta2_code.is_some() && undisputed(s)
         })
         .collect();
 
@@ -231,8 +235,7 @@ fn build_choices(
 
     // Backfill from full catalog if filtered system had < 4 distinct structures
     if choices.len() < 4 {
-        let mut fallback: Vec<&StructureRecord> =
-            all.iter().filter(|s| !s.side_conflict()).collect();
+        let mut fallback: Vec<&StructureRecord> = all.iter().filter(|s| undisputed(s)).collect();
         shuffle(&mut fallback, rng);
         for d in fallback {
             if choices.len() >= 4 {
@@ -302,6 +305,7 @@ mod tests {
             id,
             ta2_code: Some(ta2.to_string()),
             za_name: za.to_string(),
+            identity_conflict: None,
             laterality: lat,
             system_id: "skeletal".to_string(),
             region_id: RegionId::LowerLimb,
@@ -389,6 +393,40 @@ mod tests {
             study: Default::default(),
             attributions: vec![],
         })
+    }
+
+    #[test]
+    fn disputed_identities_are_excluded_even_with_a_code_or_during_backfill() {
+        let mut manifest = test_catalog().manifest().clone();
+        for (s, name) in manifest.structures[2..].iter_mut().zip([
+            "VH_F_left_marginal_branch",
+            "VH_F_inferior_mesenteric_vein",
+            "VH_F_superior_rectal_vein",
+        ]) {
+            s.za_name = name.into();
+            s.identity_conflict = Some(crate::schema::IdentityConflict {
+                label: "Conflicting label".into(),
+                ontology_id: "fixture".into(),
+                source_organ: "fixture".into(),
+            });
+        }
+        manifest.structures[4].ta2_code = None;
+        let catalog = AtlasCatalog::new(manifest);
+        for mode in [QuizMode::IdentifyPin, QuizMode::FindStructure] {
+            let quiz = generate_quiz(
+                &catalog,
+                &QuizGenerateRequest {
+                    mode,
+                    seed: Some(12),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(quiz.total_candidates, 2);
+            assert_eq!(quiz.questions.len(), 1);
+            let question = &quiz.questions[0];
+            assert!(question.target_id < 2);
+            assert!(question.choices.iter().all(|c| c.structure_id < 2));
+        }
     }
 
     #[test]

@@ -21,6 +21,30 @@ try {
       },name);
       await page.waitForFunction(name=>document.getElementById("inspector-body").textContent.includes(name),name);
     };
+    const checkIdentities = async () => {
+      const { bad, codes, quizIds, warned } = await page.evaluate(async () => {
+        const { ui, manifest } = __AV__;
+        const { generateQuiz } = await import("/static/api.js");
+        const bad = manifest.structures.filter(s => s.identity_conflict);
+        const quizIds = [];
+        for (const mode of ["identify_pin", "find_structure"]) {
+          for (const [region, seed] of [["thorax", 1], ["thorax", 12], ["abdomen", 3]]) {
+            const quiz = await generateQuiz({mode, region, seed, system:"vascular", lang:"pl", count:20});
+            for (const q of quiz.questions) quizIds.push(q.target_id, ...q.choices.map(c => c.structure_id));
+          }
+        }
+        await ui.handlers.onSearch("VH_F_inferior_mesenteric_vein");
+        const warned = document.querySelector("#search-results").textContent.includes("⚠ Unverified");
+        ui.renderSearchResults([]);
+        return { bad:bad.map(s => s.id), codes:bad.map(s => s.ta2_code), quizIds, warned };
+      });
+      assert.deepEqual(codes, [null,null,null]);
+      assert.ok(quizIds.length && quizIds.every(id => !bad.includes(id)));
+      assert.ok(warned);
+      await pick("VH_F_left_marginal_branch");
+      assert.match(await page.locator("[data-identity-conflict]").textContent(), /uncertain/);
+      assert.match(await page.locator("#inspector-body").textContent(), /FMA:3902/);
+    };
     const checkEyes = async () => {
       const eyes = await page.evaluate(() => {
         const { scene, manifest } = __AV__;
@@ -122,6 +146,7 @@ try {
       assert.equal(await page.locator("#cutaneous-row").evaluate(el=>el.hidden),true);
       const ligaments = await searchTitles("3835");
       assert.equal(ligaments.filter(t => t.includes("⚠ Check source side")).length, 2);
+      await checkIdentities();
       await checkEyes();
       await pick("VH_F_left_ovary");
       await page.evaluate(()=>__AV__.scene.surface.set(true));
@@ -140,6 +165,7 @@ try {
         await ready();
         assert.equal(await page.evaluate(()=>__AV__.manifest.provenance.dataset_name),"Female reconstruction");
         assert.equal(await fitted.getAttribute("aria-current"), "page");
+        await checkIdentities();
         await checkEyes();
         await checkCutaneous();
         assert.equal(await page.locator("#fit-notice").evaluate(el=>el.hidden),false);

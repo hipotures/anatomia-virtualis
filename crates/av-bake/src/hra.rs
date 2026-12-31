@@ -3,7 +3,9 @@
 use crate::{ExtractedGlbMesh, IndexedMesh};
 use anyhow::{Context, Result, ensure};
 use av_core::license::LicenseClassification;
-use av_core::schema::{AttributionRecord, Laterality, RawObjectMeta, RawSceneMeta, sha256_hex};
+use av_core::schema::{
+    AttributionRecord, IdentityConflict, Laterality, RawObjectMeta, RawSceneMeta, sha256_hex,
+};
 use glam::{Mat3, Mat4, Vec3};
 
 const DIGEST: &str = "95f0c3d2f918582608692ca1139e8bdb18c147a16470e9ee9af8b276bd77c422";
@@ -168,6 +170,29 @@ fn weld(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, mut indices: Vec<u32>)
     IndexedMesh::from_pos_nrm_idx(vertices, normals, indices)
 }
 
+// Keep the raw extras separate from the display name. In v1.10 the two
+// vein nodes repeat arterial metadata and the cardiac branch loses its
+// identity if "Left" is removed for the general TA2 lookup.
+fn identity_conflict(name: &str, extras: &serde_json::Value) -> Result<Option<IdentityConflict>> {
+    if !matches!(
+        name,
+        "VH_F_left_marginal_branch" | "VH_F_inferior_mesenteric_vein" | "VH_F_superior_rectal_vein"
+    ) {
+        return Ok(None);
+    }
+    let raw = |key: &str| {
+        extras[key]
+            .as_str()
+            .map(str::to_owned)
+            .with_context(|| format!("Missing HRA {key} for {name}"))
+    };
+    Ok(Some(IdentityConflict {
+        label: raw("label")?,
+        ontology_id: raw("ontologyid")?,
+        source_organ: raw("glb_file_of_single_organs")?,
+    }))
+}
+
 fn visit(
     node: gltf::Node<'_>,
     parent: Mat4,
@@ -202,13 +227,17 @@ fn visit(
         out.2.push(name.into());
         return Ok(());
     }
+    let conflict = identity_conflict(name, &extras)?;
     let mut label = extras["label"]
         .as_str()
         .filter(|s| !s.is_empty() && *s != "-")
         .map(str::to_owned)
         .unwrap_or_else(|| name.trim_start_matches("VH_F_").replace('_', " "));
     let node_side = side(name);
-    if matches!(node_side, Laterality::Left | Laterality::Right) {
+    if conflict.is_some() {
+        let node_label = name.trim_start_matches("VH_F_").replace('_', " ");
+        label = format!("Unverified · {node_label}");
+    } else if matches!(node_side, Laterality::Left | Laterality::Right) {
         for side in ["Left ", "Right ", "left ", "right "] {
             label = label.replace(side, "");
         }
@@ -308,6 +337,7 @@ fn visit(
         node_name: name.into(),
         za_name: name.into(),
         za_data_name: Some(label),
+        identity_conflict: conflict,
         za_collections: cols,
         root_system_collection: Some(root.into()),
         parent_za_name: None,
@@ -377,6 +407,52 @@ pub fn decode(bytes: &[u8], supplement: bool) -> Result<Scene> {
     );
     out.2.sort();
     Ok(out)
+}
+
+#[test]
+fn disputed_source_blocks_a_lexical_match_without_losing_provenance() {
+    let name = "VH_F_left_marginal_branch";
+    let extras = serde_json::json!({
+        "label": "Left marginal artery",
+        "ontologyid": "FMA:3902",
+        "glb_file_of_single_organs": "VH_F_Heart&lf;",
+    });
+    let mut scene: RawSceneMeta = serde_json::from_str(include_str!(
+        "../../../fixtures/synthetic/raw_scene_meta.json"
+    ))
+    .unwrap();
+    scene.objects.truncate(1);
+    let obj = &mut scene.objects[0];
+    obj.za_name = name.into();
+    obj.za_data_name = Some("Unverified · left marginal branch".into());
+    obj.identity_conflict = identity_conflict(name, &extras).unwrap();
+    let rows = [av_core::terminology::Ta2Row {
+        ta2_code: "fixture".into(),
+        name_en: name.into(),
+        name_la: String::new(),
+        name_pl: String::new(),
+        system_id: String::new(),
+        parent_ta2_code: None,
+    }];
+    let (manifest, report) = crate::source_catalog(
+        &scene,
+        &rows,
+        &Default::default(),
+        crate::LicenseProfile::Publishable,
+        &crate::BakeOptions {
+            retain_unmatched_geometry: true,
+            ..Default::default()
+        },
+        true,
+    );
+    assert_eq!(report.unmatched_retained, 1);
+    let part = &manifest.structures[0];
+    assert_eq!(part.ta2_code, None);
+    assert_eq!(part.name_pl, "Niezweryfikowane · gałąź brzeżna lewa");
+    let raw = part.identity_conflict.as_ref().unwrap();
+    assert_eq!(raw.label, "Left marginal artery");
+    assert_eq!(raw.ontology_id, "FMA:3902");
+    assert_eq!(raw.source_organ, "VH_F_Heart&lf;");
 }
 
 #[test]

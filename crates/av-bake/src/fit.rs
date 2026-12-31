@@ -255,6 +255,7 @@ fn add_muscles(scene: &mut hra::Scene, dir: &Path) -> Result<()> {
             node_name: name.clone(),
             za_name: name.clone(),
             za_data_name: Some(muscle_label(&part.name)),
+            identity_conflict: None,
             za_collections: vec!["Lower limb".into()],
             root_system_collection: Some("Muscular system".into()),
             parent_za_name: None,
