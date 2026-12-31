@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
+mod tubes;
+
 const DEFAULT_LOD1_RATIO: f32 = 0.11;
 
 /// Fixed world-space quantization scale (`0.1 mm` per `i16` unit; covers `±3.2767 m`).
@@ -209,6 +211,16 @@ fn reduce(mesh: &IndexedMesh, lod: LodLevel, lod1_ratio: f32) -> IndexedMesh {
         LodLevel::Lod1 => (24usize, lod1_ratio, 0.0030f32, 0.018f32),
     };
 
+    if matches!(lod, LodLevel::Lod0 | LodLevel::Lod1)
+        && let Some(reduced) = tubes::reduce(
+            mesh,
+            lod,
+            ((raw_tris as f32 * ratio).round() as usize).max(min_tris_floor),
+        )
+    {
+        return reduced;
+    }
+
     // Keep reduction targets tied to the source rather than the denser work mesh.
     let refined = crate::subdivision::refine(mesh, lod);
     let mesh = refined.as_ref().unwrap_or(mesh);
@@ -382,7 +394,12 @@ fn build_with_ratio(
     let mut pin_anchors_map: HashMap<u32, Vec<PinAnchor>> = HashMap::with_capacity(entries.len());
 
     for entry in entries {
-        let simp = reduce(entry.mesh, lod, lod1_ratio(entry.za_name));
+        // The guided vessels need their exact rims and bends even during focus transitions.
+        let simp = if crate::registration::preserve(entry.za_name) {
+            Cow::Borrowed(entry.mesh)
+        } else {
+            Cow::Owned(reduce(entry.mesh, lod, lod1_ratio(entry.za_name)))
+        };
         let (final_mesh, degen_removed) = filter_post_quantization_degenerates(&simp, entry.mesh)
             .with_context(|| {
             format!(

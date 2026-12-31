@@ -10,6 +10,7 @@
 //       Biceps Muscle+Tendon, Pectoralis Muscle+Tendon, Liver Organ+Ligament,
 //       Superficial transverse metacarpal ligament -> Ligament, Radial artery vs veins)
 //     - Exact surface `pin_anchors` distance to decoded triangles (`p50 / p95 / max <= 0.5 mm`)
+//     - Unique curve faces, retained branches and closed reference sections
 //     - Optional signed flow, tendon weights and on-demand exterior channel boundaries
 //     - Total LOD1 triangle budget (`<= 800,000`) and shard byte footprint
 
@@ -18,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { decodeShardGlb } from "../web/static/glb-meshopt.js";
+import { contours } from "../web/static/section-worker.js";
 import { sanitizePrefs } from "../web/static/i18n.js";
 import { PALETTE_MODES, TISSUE_TABLE, cyclePaletteMode, paletteModeIndex } from "../web/static/materials.js";
 
@@ -180,9 +182,59 @@ function sampleAbdomen(part, wall, omentum) {
   }
 }
 
+// The manifest doesn't carry the Blender object type. Test all donor curves
+// when the extraction is available and the bilateral controls on every bake.
+const donorPath = process.env.AV_RAW_META || "./assets/raw/raw_scene_meta.json";
+const donorCurves = new Set(fs.existsSync(donorPath)
+  ? JSON.parse(fs.readFileSync(donorPath, "utf8")).objects
+    .filter((obj) => obj.object_type === "CURVE").map((obj) => obj.za_name)
+  : []);
+
+// [first horizontal plane in mm, exclusive end, disconnected source splines].
+// The lower edge of the usable interval moves with the registration.
+const controls = new Map([
+  ["Genitofemoral nerve", [fitted ? 985 : 1016, 1070, 2]],
+  ["Lateral femoral cutaneous nerve", [560, 1040, 3]],
+  ["Anterior cutaneous branches of femoral nerve", [510, 800, 1]],
+  ["Tibial nerve", [200, 395, 1]],
+  ["Femoral artery", [fitted ? 560 : 566, 845, 1]],
+  ["Great saphenous vein", [200, 810, 2]],
+  ["Sciatic nerve", [575, 800, 3]],
+]);
+
+function checkTube(part, lod, control) {
+  const { indices, positions, zaName } = part;
+  const seen = new Set();
+  const parent = Uint32Array.from({ length: positions.length / 3 }, (_, i) => i);
+  function root(v) {
+    while (parent[v] !== v) v = parent[v] = parent[parent[v]];
+    return v;
+  }
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = [indices[i], indices[i + 1], indices[i + 2]].sort((x, y) => x - y);
+    // An unordered triple also catches two coincident walls of opposite winding.
+    const face = [a, b, c].join(",");
+    assert.ok(!seen.has(face), `${zaName} (${lod}) repeated face ${face}`);
+    seen.add(face);
+    parent[root(b)] = root(a);
+    parent[root(c)] = root(a);
+  }
+  if (!control) return;
+  const [start, end, branches] = control;
+  assert.equal(new Set(parent.map(root)).size, branches, `${zaName} (${lod}) disconnected runs`);
+  // Avoid the 0.1 mm packing grid. At least one closed loop is expected.
+  // Open contours from cut ends of shorter branches are legitimate.
+  for (let y = start + 0.037; y < end; y++) {
+    const lines = contours(positions, indices, [1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,0,-y/1000,1]);
+    assert.ok(lines.some((line) => line.closed), `${zaName} (${lod}) no closed section at ${y} mm`);
+  }
+}
+
 const tissuesByZa = new Map(); // za_name -> Set<tissueId> on LOD0
 for (const lod of ["lod1", "lod0"]) {
   const wall = new Map(), omentum = new Map();
+  const testedControls = new Set();
+  let tubeCount = 0;
   let totalTris = 0;
   let totalBytes = 0;
   let degenerateTris = 0;
@@ -203,6 +255,14 @@ for (const lod of ["lod1", "lod0"]) {
 
     for (const part of decoded.parts) {
       assert.equal(part.hasTissueAttribute, true, `${sys.id} (${lod}) missing _AV_TISSUE`);
+      if (sys.id === "vascular" || sys.id === "nervous") {
+        const control = controls.get(part.zaName.replace(/\.[lr]$/, ""));
+        if (control || donorCurves.has(part.zaName)) {
+          checkTube(part, lod, control);
+          tubeCount++;
+          if (control) testedControls.add(part.zaName);
+        }
+      }
       if (fitted) {
         sampleAbdomen(part, wall, omentum);
         if (lod === "lod0") sampleFlanks(part);
@@ -304,6 +364,8 @@ for (const lod of ["lod1", "lod0"]) {
     }
   }
 
+  assert.equal(testedControls.size, controls.size * 2, `${lod} missing bilateral tube controls`);
+  console.log(`[PASS] ${lod} unique faces on ${tubeCount} curves, branches and sections on ${testedControls.size} controls`);
   anchorDistsMm.sort((a, b) => a - b);
   const p50 = anchorDistsMm[Math.floor(anchorDistsMm.length * 0.5)] ?? 0;
   const p95 = anchorDistsMm[Math.floor(anchorDistsMm.length * 0.95)] ?? 0;
