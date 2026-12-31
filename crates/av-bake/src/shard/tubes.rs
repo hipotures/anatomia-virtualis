@@ -1,6 +1,6 @@
 //! Reduce Blender bevel curves along their length. Collapsing arbitrary edges
 //! of these thin walls can leave just two coincident, opposite-facing sheets.
-use super::{IndexedMesh, LodLevel, TissueKind, compact_and_optimize_mesh};
+use super::{IndexedMesh, LodLevel, TissueKind, compact_and_optimize_mesh, quantize_pos};
 use glam::Vec3;
 use std::collections::BinaryHeap;
 
@@ -73,6 +73,12 @@ struct Ring {
 }
 
 impl Ring {
+    fn collapses(&self, phase: usize) -> bool {
+        let packed = |k: usize| self.points[k].to_array().map(quantize_pos);
+        let first = packed(phase);
+        (phase + 2..SIDES).step_by(2).all(|k| packed(k) == first)
+    }
+
     fn new(coords: &[[f32; 3]; SIDES]) -> Self {
         let points = coords.map(Vec3::from);
         let center = points.iter().sum::<Vec3>() / SIDES as f32;
@@ -185,10 +191,18 @@ pub(super) fn reduce(mesh: &IndexedMesh, lod: LodLevel, target_tris: usize) -> O
     let keep = select(&rings, &runs, (target_tris + strip_tris / 2) / strip_tris);
     let mut indices = caps.to_vec();
     for Run { start, end, flip } in runs {
+        // A retinal branch can be narrower than the packing grid. Rotate
+        // the four samples together if this saves a collapsed end ring.
+        let phase = usize::from(
+            step == 2
+                && (rings[start].collapses(0) || rings[end].collapses(0))
+                && !rings[start].collapses(1)
+                && !rings[end].collapses(1),
+        );
         let mut a = start * SIDES;
         for ring in (start + 1..=end).filter(|&j| keep[j]) {
             let b = ring * SIDES;
-            for k in (0..SIDES).step_by(step) {
+            for k in (phase..SIDES).step_by(step) {
                 let j = (k + SIDES - step) % SIDES;
                 let [x, y, u, v] = [a + k, a + j, b + k, b + j].map(|i| i as u32);
                 if flip {
@@ -283,6 +297,19 @@ mod tests {
                 assert!((y - x).cross(z - x).dot(normal) > 0.);
             }
         }
+    }
+
+    #[test]
+    fn a_sub_grid_rim_uses_the_surviving_samples() {
+        let mut source = IndexedMesh::from_pos_nrm_idx(vec![], vec![], vec![]);
+        append(&mut source, 6, |i| [0., i as f32]);
+        for [x, _, z] in &mut source.positions {
+            // Rotated 60 µm radius. Even vertices round to the centre.
+            let scale = 0.15 * std::f32::consts::FRAC_1_SQRT_2;
+            (*x, *z) = ((*x - *z) * scale, (*x + *z) * scale);
+        }
+        let result = simplify_for_lod(&source, LodLevel::Lod1);
+        assert_walls(&result, 8);
     }
 
     #[test]
