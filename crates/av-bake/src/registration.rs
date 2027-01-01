@@ -244,14 +244,27 @@ fn map(point: Vec3) -> Vec3 {
 }
 
 // Local residuals in the HRA frame, calibrated separately on each side.
-// The ankle offset follows all tissues across the joint, fading before
-// the metatarsals and the shaft. Keep the sole at the original height.
-fn ankle_offset(p: Vec3) -> Vec3 {
+// Recenter the hindfoot and the branches on the dorsum together.
+// The medial and lateral malleoli belong to the fixed HRA bones.
+// Taper the shift below them for the surrounding soft tissue.
+fn ankle_offset(p: Vec3, name: &str) -> Vec3 {
     if p.y < 190. {
-        let w = ramp(p.y, 23., 67.)
-            * (1. - ramp(p.y, 110., 190.))
-            * (1. - ramp(p.z, -55., 35.))
-            * ramp(p.z, -165., -113.);
+        let follows_foot = name.starts_with("Talus.")
+            || name.starts_with("Calcaneus.")
+            || name.starts_with("Calcaneal tendon.")
+            || name.contains("talocalcaneal")
+            || name.starts_with("Talocalcaneal")
+            || name.contains("dorsal cutaneous nerve of foot")
+            || name.starts_with("Superficial fibular nerve.")
+            || name.starts_with("Dorsalis pedis artery.")
+            || name.starts_with("Lateral tarsal artery.")
+            || name.starts_with("Tendon of extensor digitorum longus.");
+        let top = if follows_foot {
+            1. - ramp(p.y, 110., 190.)
+        } else {
+            1. - ramp(p.y, 36., 65.)
+        };
+        let w = ramp(p.y, 23., 67.) * top * (1. - ramp(p.z, -55., 35.)) * ramp(p.z, -165., -113.);
         return w * if p.x > 0. {
             Vec3::new(11., -1., 1.)
         } else {
@@ -280,7 +293,7 @@ fn local_offset(q: Vec3, name: &str) -> Vec3 {
     let left = p.x > -9.;
     let medial = (p.x + 9.).abs();
     let delta = if p.y < 190. {
-        ankle_offset(p)
+        ankle_offset(p, name)
     } else if name.starts_with("Clavicle.") || name.contains("sternoclavicular") {
         // Leave the acromial end fixed.
         let w = 1. - ramp(medial, 30., 96.);
@@ -604,10 +617,13 @@ mod tests {
             assert_eq!(local_offset(p.into(), name), Vec3::ZERO);
         }
         let ankle = Vec3::new(0.13, 0.09, -0.09);
-        assert_eq!(
-            local_offset(ankle, "Talus.l"),
-            local_offset(ankle, "Tibial nerve.l")
-        );
+        for name in [
+            "Great saphenous vein.l",
+            "Small saphenous vein.l",
+            "Sural nerve.l",
+        ] {
+            assert_eq!(local_offset(ankle, name), Vec3::ZERO);
+        }
         assert!(local_offset(ankle, "Talus.l").x > 0.);
     }
 
