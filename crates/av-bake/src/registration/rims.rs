@@ -244,3 +244,46 @@ pub(super) fn finish(scene: &mut crate::hra::Scene) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ring(z: f32) -> [[f32; 3]; 8] {
+        std::array::from_fn(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            [c * 0.006, s * 0.006, z]
+        })
+    }
+
+    #[test]
+    fn shared_branch_edge_cancels_but_ambiguous_outlets_fail() {
+        let half = |z, start: usize| {
+            let mut p = ring(z);
+            p.rotate_left(start);
+            IndexedMesh::from_pos_nrm_idx(
+                p[..5].to_vec(),
+                vec![[0., 0., 1.]; 5],
+                vec![0, 1, 2, 0, 2, 3, 0, 3, 4],
+            )
+        };
+        let sections = [half(0., 0), half(0., 4), half(0.001, 0), half(0.001, 4)];
+        let outlet = perimeter(sections[..2].iter(), Vec3::ZERO, 6.).unwrap();
+        assert_eq!(outlet.len(), 8);
+        assert!(ring(0.).iter().all(|v| outlet.contains(v)));
+        assert!(perimeter(sections.iter(), Vec3::ZERO, 6.).is_err());
+        assert!(perimeter(sections.iter(), Vec3::ZERO, 3.).is_err());
+    }
+
+    #[test]
+    fn reflected_continuation_keeps_cyclic_order_and_rejects_a_large_gap() {
+        let reference = ring(0.);
+        let mut donor = ring(0.001);
+        donor.reverse();
+        donor.rotate_left(3);
+        let expected = donor.map(|[x, y, _]| [x, y, 0.]);
+        snap(&mut donor, &reference).unwrap();
+        assert_eq!(donor, expected);
+        assert!(snap(&mut ring(0.006), &reference).is_err());
+    }
+}
