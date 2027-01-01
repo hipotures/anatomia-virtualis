@@ -194,10 +194,10 @@ pub fn analyze_and_populate_surface_attributes(mesh: &mut IndexedMesh) -> MeshAn
 /// multi-tissue material seams (splits into per-tissue buckets simplified with `LockBorder`
 /// so muscle/tendon and bone/cartilage boundaries stay crisp with zero tissue bleed).
 pub fn simplify_for_lod(mesh: &IndexedMesh, lod: LodLevel) -> IndexedMesh {
-    reduce(mesh, lod, DEFAULT_LOD1_RATIO)
+    reduce(mesh, lod, DEFAULT_LOD1_RATIO, false)
 }
 
-fn reduce(mesh: &IndexedMesh, lod: LodLevel, lod1_ratio: f32) -> IndexedMesh {
+fn reduce(mesh: &IndexedMesh, lod: LodLevel, lod1_ratio: f32, lock_rims: bool) -> IndexedMesh {
     let raw_tris = mesh.indices.len() / 3;
     if raw_tris == 0 || mesh.positions.is_empty() {
         return mesh.clone();
@@ -302,7 +302,7 @@ fn reduce(mesh: &IndexedMesh, lod: LodLevel, lod1_ratio: f32) -> IndexedMesh {
                 .min(bucket_tris as f32) as usize
         };
 
-        let opts = if multi_tissue {
+        let opts = if multi_tissue || lock_rims {
             SimplifyOptions::ErrorAbsolute | SimplifyOptions::LockBorder
         } else {
             SimplifyOptions::ErrorAbsolute
@@ -398,7 +398,12 @@ fn build_with_ratio(
         let simp = if crate::registration::preserve(entry.za_name) {
             Cow::Borrowed(entry.mesh)
         } else {
-            Cow::Owned(reduce(entry.mesh, lod, lod1_ratio(entry.za_name)))
+            Cow::Owned(reduce(
+                entry.mesh,
+                lod,
+                lod1_ratio(entry.za_name),
+                crate::registration::rims::locked(entry.za_name),
+            ))
         };
         let (final_mesh, degen_removed) = filter_post_quantization_degenerates(&simp, entry.mesh)
             .with_context(|| {

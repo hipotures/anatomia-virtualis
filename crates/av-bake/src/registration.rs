@@ -1,6 +1,7 @@
 //! Static rest-pose registration for the published Z-Anatomy template.
 //! Station coordinates are in millimetres. A shared deformation is
 //! followed by local corrections for specific seams.
+pub(crate) mod rims;
 mod vessels;
 use crate::{
     BakeOptions, LicenseProfile, Ta2Row, attachments, fit, hra, read_geometry, source_catalog,
@@ -284,7 +285,7 @@ fn local_offset(q: Vec3, name: &str) -> Vec3 {
         // Leave the acromial end fixed.
         let w = 1. - ramp(medial, 30., 96.);
         w * if left {
-            Vec3::new(4.5, 4.5, -4.5)
+            Vec3::new(10., 4., 6.)
         } else {
             Vec3::new(-3.5, 2.5, -3.5)
         }
@@ -470,6 +471,19 @@ fn verify_pose(meta: &RawSceneMeta) -> Result<()> {
     Ok(())
 }
 
+fn bounds(obj: &mut RawObjectMeta, mesh: &crate::IndexedMesh) -> Result<()> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = -min;
+    for &p in &mesh.positions {
+        min = min.min(p.into());
+        max = max.max(p.into());
+    }
+    obj.polygon_count = u32::try_from(mesh.indices.len() / 3)?;
+    obj.bbox_min = min.into();
+    obj.bbox_max = max.into();
+    Ok(())
+}
+
 pub fn add(
     scene: &mut hra::Scene,
     dir: &Path,
@@ -564,19 +578,13 @@ pub fn add(
             *pos = q.into();
         }
         vessels::align(name, &mut ext)?;
-        let mut min = Vec3::splat(f32::INFINITY);
-        let mut max = -min;
-        for &p in &ext.mesh.positions {
-            min = min.min(p.into());
-            max = max.max(p.into());
-        }
-        obj.polygon_count = u32::try_from(ext.mesh.indices.len() / 3)?;
-        obj.bbox_min = min.into();
-        obj.bbox_max = max.into();
+        rims::join(name, &mut ext, &scene.1)?;
+        bounds(&mut obj, &ext.mesh)?;
         fit::normals(&mut ext.mesh)?;
         scene.0.objects.push(obj);
         scene.1.push(ext);
     }
+    rims::finish(scene)?;
     scene.2.sort();
     Ok(format!("{}:{}", sha256_hex(&glb), sha256_hex(&metadata)))
 }

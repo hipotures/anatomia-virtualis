@@ -820,16 +820,16 @@ fn write_geometry(
         manifest.provenance.source_sha256 =
             sha256_hex(format!("{}:{hash}:fit.3", report.extraction_sha256).as_bytes());
         if let Some(donor) = donor_digest {
-            manifest.provenance.dataset_revision.push_str("+za.8");
+            manifest.provenance.dataset_revision.push_str("+za.9");
             manifest.provenance.source_sha256 = sha256_hex(
-                format!("{}:{donor}:za.8", manifest.provenance.source_sha256).as_bytes(),
+                format!("{}:{donor}:za.9", manifest.provenance.source_sha256).as_bytes(),
             );
             for record in &mut manifest.attributions {
                 if matches!(
                     record.id.as_str(),
                     "z-anatomy-bodyparts3d" | "dundee-cranial-nerves"
                 ) {
-                    record.notes.push_str(&format!(" Approximate non-linear registration of selected Z-Anatomy meshes to HRA. Source GLB and metadata SHA-256: {donor}."));
+                    record.notes.push_str(&format!(" Approximate non-linear registration of selected Z-Anatomy meshes to HRA. Iliac and brachiocephalic vessel transitions include HRA United Female v1.10 boundaries. Source GLB and metadata SHA-256: {donor}."));
                 }
             }
         }
