@@ -302,6 +302,16 @@ fn local_offset(q: Vec3, name: &str) -> Vec3 {
         } else {
             Vec3::new(-3.5, 2.5, -3.5)
         }
+    } else if name.starts_with("Internal jugular vein.") {
+        // Route the confluences clear of the HRA carotid and
+        // brachiocephalic artery. Keep the cranial ends fixed.
+        if left {
+            Vec3::new(3., 0., 7.) * (1. - ramp(p.y, 1409., 1450.))
+        } else {
+            Vec3::new(-6., 0., 0.) * (1. - ramp(p.y, 1405., 1432.))
+        }
+    } else if name == "Left subclavian vein" {
+        Vec3::new(2., -1., 6.) * (1. - ramp(p.x, 18., 45.))
     } else if name.starts_with("Femoral nerve.") || name.starts_with("Genitofemoral nerve.") {
         let w = (1. - ramp(medial, 32., 75.)) * ramp(p.y, 980., 1030.);
         w * if left {

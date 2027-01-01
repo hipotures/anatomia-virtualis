@@ -174,6 +174,12 @@ pub(super) fn finish(scene: &mut crate::hra::Scene) -> Result<()> {
         let vein = find(&format!("External iliac vein.{s}"))?;
         let fa = find(&format!("Femoral artery.{s}"))?;
         let fv = find(&format!("Femoral vein.{s}"))?;
+        let neck = find(if s == "l" {
+            "Left brachiocephalic vein"
+        } else {
+            "Right brachiocephalic vein"
+        })?;
+        let jugular = find(&format!("Internal jugular vein.{s}"))?;
         let common_end = if s == "l" { 6 * 8 } else { 12 * 8 };
         let vein_end = scene.1[fv]
             .mesh
@@ -185,13 +191,15 @@ pub(super) fn finish(scene: &mut crate::hra::Scene) -> Result<()> {
             (artery, 0, common, common_end),
             (artery, 18 * 8, fa, 0),
             (vein, 0, fv, vein_end),
+            // The subclavian enters from the side and keeps its own rim.
+            (neck, 0, jugular, 72 * 8),
         ] {
             let [a, b] = scene.1.get_disjoint_mut([src, dst])?;
             snap(
                 a.mesh
                     .positions
                     .get_mut(i..i + 8)
-                    .context("Missing iliac ring")?,
+                    .context("Missing vessel ring")?,
                 b.mesh
                     .positions
                     .get(j..j + 8)
@@ -199,7 +207,7 @@ pub(super) fn finish(scene: &mut crate::hra::Scene) -> Result<()> {
             )?;
             seams.extend([src, dst]);
         }
-        for i in [artery, vein] {
+        for i in [artery, vein, neck] {
             let ext = &mut scene.1[i];
             let obj = scene
                 .0
@@ -215,11 +223,7 @@ pub(super) fn finish(scene: &mut crate::hra::Scene) -> Result<()> {
     // Only shared vertices on the named segments receive a common normal.
     // The positions must coincide exactly before quantization.
     for (i, ext) in scene.1.iter().enumerate() {
-        if ext
-            .za_name
-            .as_deref()
-            .is_some_and(|s| locked(s) || s.ends_with("brachiocephalic vein"))
-        {
+        if ext.za_name.as_deref().is_some_and(locked) {
             seams.insert(i);
         }
     }
