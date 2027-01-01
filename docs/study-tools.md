@@ -142,6 +142,8 @@ use a fibrous membrane material within the nervous system. The colon
 appendage uses fat. Optic discs follow the ocular palette. Intervertebral
 disks and menisci use cartilage. The importer distinguishes quadriceps
 tendons from muscle and pulmonary vessels from the systemic palette.
+Named overrides keep the aortic arch, coeliac trunk, pulmonary trunk
+and coronary sinus consistent with their adjoining vessel classes.
 In realistic cuts the viewer recognizes 17 solid
 pancreatic, thymic and hepatic parts, 20 lung segments and 16 bowel parts
 by their exact HRA name patterns. Independent ducts, bronchi and
@@ -171,3 +173,12 @@ mobile search show the side of paired structures. A warning marks the
 source side as uncertain when the entire bounding box lies opposite it.
 Across catalogs, the quiz skips flagged targets and distractors, even
 when filling choices from another system. Search and dissection retain them.
+
+Both female catalogs also flag three disputed HRA identities. The nodes
+`VH_F_left_marginal_branch`, `VH_F_inferior_mesenteric_vein` and
+`VH_F_superior_rectal_vein` have no assigned TA2 code. Their optional
+`identity_conflict` object preserves `label`, `ontology_id` and `source_organ`
+from the source. The UI shows an unverified label and the original metadata.
+These records stay available for inspection and are excluded from both quiz
+modes, including fallback answers. Rebuild existing catalogs to populate
+the field.

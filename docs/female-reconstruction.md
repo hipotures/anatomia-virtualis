@@ -59,7 +59,7 @@ the transitions. The donor's retained muscle attachment patches follow
 their parent bones. Only the original source relationships are shown.
 No nerve or attachment relationships are inferred for Denver muscles.
 
-Revision `+za.8` also admits eight named vascular segments. The common
+Revision `+za.10` also admits eight named vascular segments. The common
 and external iliac arteries join the descending aorta to the femoral
 arteries on each side. The external iliac veins stop at the existing HRA
 common iliac veins. The brachiocephalic veins run from the subclavian
@@ -68,6 +68,10 @@ donor rings along measured guides and removes the overlapping portions of
 the external iliac veins. Unverified internal iliac artery branches remain
 in the omission report. These meshes meet as separate selectable parts.
 Surface contact does not establish a continuous lumen or blood flow.
+The baker matches the outside boundaries of six HRA outlets, retaining
+their exact vertex positions. The femoral, iliac and internal jugular
+continuations share donor rings. Each matched pair shares shading normals.
+The two subclavian veins still enter from the side with independent rims.
 
 At the neck, HRA retains both proximal left common carotid and subclavian
 segments, regardless of TA2 availability. The donor continues from the
@@ -75,8 +79,10 @@ upper segment to the distal fork or axillary artery. On the right the
 retained brachiocephalic segment determines both donor takeoffs. These
 local corrections apply only to the fitted reconstruction.
 
-Around the ankle all donor tissues follow the same lateral correction.
-The sole and forefoot fade back to the original placement. The medial
+The hindfoot and selected dorsal branches follow a lateral correction.
+The shift fades earlier in soft tissue near the fixed malleoli, preserving
+the courses of the saphenous veins. The sole and forefoot return to the
+original placement. The medial
 clavicles and the proximal femoral, genitofemoral and sciatic nerve runs
 have side-specific corrections against the retained bones. These are
 rest-pose adjustments and do not simulate movement.
@@ -93,14 +99,17 @@ as sampled vertex distances. Do not interpret these as tendon lengths.
 
 ## Rendering budget
 
-Full reconstructions use an 8.7% target for LOD1 except for the narrow
-linea alba, which retains a 45% target to avoid openings at the medial
-edges of the donor aponeuroses. Both levels keep the shared
-small-part floor, material boundaries and LOD0 settings. Baking fails above
+Full reconstructions use an 8.7% baseline target for LOD1. The narrow
+linea alba retains a 45% target to avoid openings at the medial edges
+of the donor aponeuroses. Recognized bevel curves retain whole cross
+sections along their length. Guided vessels retain their bends and
+the baker locks selected HRA borders. Baking fails above
 800,000 LOD1 triangles across the internal systems. The opaque contour is
 a separate on-demand view. To check both decoded levels, run
 `AV_BAKED_DIR=assets/fitted node scripts/verify_m7.mjs` after the full bake.
 The triangle limit is independent of the physical Quest frame-time test.
+See the [decoded geometry checks](geometry-fixes-2027-01-01.md) for the
+comparison against `+za.7` and remaining gaps.
 
 ## Registration diagnostics
 
@@ -140,7 +149,7 @@ both levels. It checks four posterior bands
 for gross protrusions at LOD0. The two lateral temporomandibular
 ligaments with conflicting source sides are listed in `omitted`.
 
-There are 1,191 candidate crossings on 370 structures. The nine sampled
+Revision `+za.7` had 1,191 candidate crossings on 370 structures. The nine sampled
 distances range from 0.311 to 4.716 mm. Of 920 paired names, the vagus
 nerve has a reversed center order. The global side test flags 23 labels.
 These are review items. Clinical alignment and full vascular and neural
@@ -158,6 +167,7 @@ cargo run --release -p av-bake -- --hra-female data/hra/3d-vh-f-united.glb \
   --ta2-csv data/z-anatomy/TA2.csv --out-dir assets/fitted --publishable
 node scripts/verify_fit.mjs
 AV_BAKED_DIR=assets/fitted node scripts/verify_m7.mjs
+AV_FITTED_DIR=assets/fitted cargo test --release -p av-bake --test fitted_geometry -- --ignored --nocapture
 cargo run --release -p av-server -- --bind 127.0.0.1:18664 \
   --baked-dir assets/baked --female-dir assets/female --fitted-dir assets/fitted
 ```

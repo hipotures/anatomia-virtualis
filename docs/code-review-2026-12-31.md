@@ -1,5 +1,7 @@
 # Anatomy geometry and picking review · 31 December 2026
 
+Follow-up on 1 January 2027 · [Repairs, before and after measurements, and remaining gaps](geometry-fixes-2027-01-01.md). The findings below describe the earlier build.
+
 **Fix the gaps and collapsed geometry before adjusting lighting.** In the female reconstruction both legs form separate islands in the vascular layer, even at high detail. The mobile reduction also flattens thin nerves in both the reconstruction and Z-Anatomy. I would suspend quiz questions involving the disputed HRA records below until the identities are verified.
 
 This review covers the working tree at `cf3379a`, including the existing XR edits (tracked diff SHA-256 prefix `11c2bb6fafbf`). It records observations and proposed fixes. The application and catalogs are unchanged. Coordinates and distances refer to the meshes in their assembled rest pose. These measurements establish geometry and software behavior only.
